@@ -114,7 +114,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type):
     type_code = ""
     match dt_type:
         case 0:
-            type_code = "93276" #SOS
+            type_code = "92759" #SOS
         case 1:
             type_code = "93285" #T3
         case 2:
