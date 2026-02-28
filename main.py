@@ -171,7 +171,7 @@ end_time_entry = ctk.CTkEntry(second_main, width=250)
 end_time_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
 end_time_entry.pack(pady=(5, 15), anchor="center")
 
-ctk.CTkLabel(second_main, text="Game ID", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
+ctk.CTkLabel(second_main, text="Game ID (Optional)", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
 gameid_entry = ctk.CTkEntry(second_main, width=200)
 gameid_entry.pack(pady=(5, 15), anchor="center")
 

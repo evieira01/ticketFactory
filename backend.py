@@ -69,6 +69,15 @@ def mute_request(table, floor, formatted_datetime, shift):
     response = requests.post(url, headers=headers, json=payload)
     print("Status Code:", response.status_code)
     print("Response:", response.text)
+    data = response.json()
+    key = data.get("key")
+    if key:
+        browse_url = f"https://jira.evolution.com/browse/{key}"
+        print("Opening:", browse_url)
+        webbrowser.open(browse_url)
+    else:
+        print("No key found in response.")
+        return -1
 
 def close_request(table, floor, formatted_datetime, shift):
     date_only = formatted_datetime[:10]
@@ -107,6 +116,15 @@ def close_request(table, floor, formatted_datetime, shift):
     response = requests.post(url, headers=headers, json=payload)
     print("Status Code:", response.status_code)
     print("Response:", response.text)
+    data = response.json()
+    key = data.get("key")
+    if key:
+        browse_url = f"https://jira.evolution.com/browse/{key}"
+        print("Opening:", browse_url)
+        webbrowser.open(browse_url)
+    else:
+        print("No key found in response.")
+        return -1
 
 def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type):
     date_only = startTime[:10]
