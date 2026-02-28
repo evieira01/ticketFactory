@@ -122,7 +122,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type):
         case 3:
             type_code = "93273" #Layout
         case _:
-            print("[REQUEST] Invalid type: " dt_type)
+            print("[REQUEST] Invalid type:", dt_type)
             return -1
         
 

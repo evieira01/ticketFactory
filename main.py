@@ -56,7 +56,6 @@ tabview = ctk.CTkTabview(root, width=360, border_width=1, border_color=("gray70"
 tabview.pack(expand=True, fill="both", padx=20, pady=(5, 20))
 
 tab_mute_close = tabview.add("Mute/Close")
-tab_sos = tabview.add("SOS")
 tab_downtime = tabview.add("Downtime")
 
 # Bigger tab buttons with visible separators between tabs
@@ -146,8 +145,16 @@ def close_tables():
 ctk.CTkButton(buttons_frame, text="Mute", width=140, height=40, command=mute_tables).pack(side="left", padx=(0, 10))
 ctk.CTkButton(buttons_frame, text="Close", width=140, height=40, command=close_tables).pack(side="left")
 
-# ------------------ TAB 2: SOS ------------------ #
-second_main = ctk.CTkFrame(tab_sos, fg_color="transparent")
+# ------------------ TAB 2: DOWNTIME ------------------ #
+# DT Type: SOS=0, T3 request=1, Wheel re-level=2, Layout Change=3
+DT_TYPE_OPTIONS = [
+    ("SOS", 0),
+    ("T3 request", 1),
+    ("Wheel re-level", 2),
+    ("Layout Change", 3),
+]
+
+second_main = ctk.CTkFrame(tab_downtime, fg_color="transparent")
 second_main.pack(expand=True, fill="both", padx=10, pady=10)
 
 ctk.CTkLabel(second_main, text="Table Number", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
@@ -166,7 +173,12 @@ end_time_entry.pack(pady=(5, 15), anchor="center")
 
 ctk.CTkLabel(second_main, text="Game ID", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
 gameid_entry = ctk.CTkEntry(second_main, width=200)
-gameid_entry.pack(pady=(5, 20), anchor="center")
+gameid_entry.pack(pady=(5, 15), anchor="center")
+
+ctk.CTkLabel(second_main, text="DT Type", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
+dt_type_var = ctk.StringVar(value=DT_TYPE_OPTIONS[0][0])
+dt_type_dropdown = ctk.CTkOptionMenu(second_main, width=200, variable=dt_type_var, values=[opt[0] for opt in DT_TYPE_OPTIONS])
+dt_type_dropdown.pack(pady=(5, 20), anchor="center")
 
 
 def create_downtime():
@@ -174,17 +186,13 @@ def create_downtime():
     start_time = start_time_entry.get()
     end_time = end_time_entry.get()
     game_id = gameid_entry.get()
-    backend.sos(table, start_time, end_time, game_id)
+    dt_type = next(v for label, v in DT_TYPE_OPTIONS if label == dt_type_var.get())
+    backend.dt(table, start_time, end_time, game_id, dt_type)
     table2_entry.delete(0, "end")
     gameid_entry.delete(0, "end")
 
 
-ctk.CTkButton(second_main, text="Create SOS", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_downtime).pack(anchor="center")
-
-# ------------------ TAB 3: DOWNTIME ------------------ #
-downtime_frame = ctk.CTkFrame(tab_downtime, fg_color="transparent")
-downtime_frame.pack(expand=True, fill="both", padx=10, pady=10)
-ctk.CTkLabel(downtime_frame, text="Work in progress", font=ctk.CTkFont(size=16), text_color="gray").pack(expand=True, anchor="center")
+ctk.CTkButton(second_main, text="Create Downtime", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_downtime).pack(anchor="center")
 
 # ------------------ INIT ------------------ #
 update_pat_button()
