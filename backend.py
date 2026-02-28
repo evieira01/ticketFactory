@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 import pytz
 import sys
 import os
+import webbrowser
+import threading
 url = "https://jira.evolution.com/rest/api/2/issue"
 GF = ""
 
@@ -145,6 +147,14 @@ def sos_request(table, floor, startTime, endTime, gameID, shift):
     response = requests.post(url, headers=headers, json=payload)
     print("Status Code:", response.status_code)
     print("Response:", response.text)
+    data = response.json()
+    key = data.get("key")
+    if key:
+        browse_url = f"https://jira.evolution.com/browse/{key}"
+        print("Opening:", browse_url)
+        webbrowser.open(browse_url)
+    else:
+        print("No key found in response.")
 
 def mute(tables, startTime):
     dt = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
@@ -165,7 +175,11 @@ def mute(tables, startTime):
                 shift = "92078"
             else:
                 shift = "92076"
-            mute_request(currentTable, currentGF, formatted, shift)
+            thread = threading.Thread(
+                target=run_mute_request,
+                args=(currentTable, currentGF, formatted, shift)
+            )
+            thread.start()
 
 def close(tables, startTime):
     dt = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
@@ -186,7 +200,11 @@ def close(tables, startTime):
                 shift = "92078"
             else:
                 shift = "92076"
-            close_request(currentTable, currentGF, formatted, shift)
+            thread = threading.Thread(
+                target=close_request,
+                args=(currentTable, currentGF, formatted, shift)
+            )
+            thread.start()
 
 def sos(table, startTime, endTime, gameID):
     dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
@@ -209,7 +227,11 @@ def sos(table, startTime, endTime, gameID):
             shift = "92078"
         else:
             shift = "92076"
-        sos_request(currentTable, currentGF, formattedA, formattedB, gameID, shift)
+        thread = threading.Thread(
+            target=sos_request,
+            args=(currentTable, currentGF, formattedA, formattedB, gameID, shift)
+        )
+        thread.start()
             
 def resource_path(filename):
     if hasattr(sys, "_MEIPASS"):  # Running from PyInstaller bundle
