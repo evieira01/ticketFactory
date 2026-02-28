@@ -57,6 +57,7 @@ tabview.pack(expand=True, fill="both", padx=20, pady=(5, 20))
 
 tab_mute_close = tabview.add("Mute/Close")
 tab_downtime = tabview.add("Downtime")
+tab_cleaning = tabview.add("Daily Cleaning")
 
 # Bigger tab buttons with visible separators between tabs
 tabview._segmented_button.configure(
@@ -193,6 +194,83 @@ def create_downtime():
 
 
 ctk.CTkButton(second_main, text="Create Downtime", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_downtime).pack(anchor="center")
+
+# ------------------ TAB 3: DAILY CLEANING ------------------ #
+cleaning_frame = ctk.CTkFrame(tab_cleaning, fg_color="transparent")
+cleaning_frame.pack(expand=True, fill="both", padx=10, pady=10)
+
+ctk.CTkLabel(cleaning_frame, text="Enter Table Number", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
+cleaning_table_entry = ctk.CTkEntry(cleaning_frame, width=200, placeholder_text="")
+cleaning_table_entry.pack(pady=(5, 10), anchor="center")
+
+ctk.CTkLabel(cleaning_frame, text="Selected Tables:", font=ctk.CTkFont(weight="bold")).pack(anchor="center", pady=(10, 5))
+
+selected_tables_cleaning = []
+
+
+def refresh_cleaning_tables_display():
+    cleaning_tables_listbox.delete(0, "end")
+    for t in selected_tables_cleaning:
+        cleaning_tables_listbox.insert("end", t)
+
+
+def remove_cleaning_table(event=None):
+    sel = cleaning_tables_listbox.curselection()
+    if sel:
+        idx = sel[0]
+        table_num = cleaning_tables_listbox.get(idx)
+        if table_num in selected_tables_cleaning:
+            selected_tables_cleaning.remove(table_num)
+            refresh_cleaning_tables_display()
+
+
+cleaning_tables_frame = ctk.CTkFrame(cleaning_frame, fg_color=("gray85", "gray25"), height=80, corner_radius=6)
+cleaning_tables_frame.pack(fill="x", pady=(0, 10))
+cleaning_tables_frame.pack_propagate(False)
+
+cleaning_tables_listbox = Listbox(cleaning_tables_frame, height=3, font=("Segoe UI", 10), relief="flat", bg="#3d3d3d",
+                                  fg="white", selectbackground="#1f6aa5", selectforeground="white", activestyle="none",
+                                  highlightthickness=0)
+cleaning_tables_scrollbar = Scrollbar(cleaning_tables_frame, orient="vertical", command=cleaning_tables_listbox.yview,
+                                      bg="#2b2b2b", troughcolor="#1a1a1a", activebackground="#1f6aa5")
+cleaning_tables_listbox.configure(yscrollcommand=cleaning_tables_scrollbar.set)
+cleaning_tables_listbox.pack(side="left", fill="both", expand=True, padx=(2, 0), pady=2)
+cleaning_tables_scrollbar.pack(side="right", fill="y", padx=(0, 2), pady=2)
+cleaning_tables_listbox.bind("<Double-Button-1>", remove_cleaning_table)
+
+
+def add_cleaning_table(event=None):
+    table_number = cleaning_table_entry.get().strip()
+    if table_number:
+        selected_tables_cleaning.append(table_number)
+        cleaning_table_entry.delete(0, "end")
+        refresh_cleaning_tables_display()
+
+
+cleaning_table_entry.bind("<Return>", add_cleaning_table)
+
+ctk.CTkLabel(cleaning_frame, text="Start Time (YYYY-MM-DD HH:MM)", font=ctk.CTkFont(weight="bold")).pack(anchor="center", pady=(15, 5))
+cleaning_start_time_entry = ctk.CTkEntry(cleaning_frame, width=250)
+cleaning_start_time_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
+cleaning_start_time_entry.pack(pady=(0, 15), anchor="center")
+
+ctk.CTkLabel(cleaning_frame, text="End Time (YYYY-MM-DD HH:MM)", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
+cleaning_end_time_entry = ctk.CTkEntry(cleaning_frame, width=250)
+cleaning_end_time_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
+cleaning_end_time_entry.pack(pady=(5, 20), anchor="center")
+
+
+def create_cleaning():
+    tables = list(selected_tables_cleaning)
+    start_time = cleaning_start_time_entry.get()
+    end_time = cleaning_end_time_entry.get()
+    selected_tables_cleaning.clear()
+    refresh_cleaning_tables_display()
+    for table in tables:
+        backend.dt(table, start_time, end_time, "", 4)
+
+
+ctk.CTkButton(cleaning_frame, text="Create Daily Cleaning", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_cleaning).pack(anchor="center")
 
 # ------------------ INIT ------------------ #
 update_pat_button()
