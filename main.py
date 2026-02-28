@@ -175,6 +175,8 @@ def create_downtime():
     end_time = end_time_entry.get()
     game_id = gameid_entry.get()
     backend.sos(table, start_time, end_time, game_id)
+    table2_entry.delete(0, "end")
+    gameid_entry.delete(0, "end")
 
 
 ctk.CTkButton(second_main, text="Create SOS", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_downtime).pack(anchor="center")
