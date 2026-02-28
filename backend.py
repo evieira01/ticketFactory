@@ -176,7 +176,7 @@ def mute(tables, startTime):
             else:
                 shift = "92076"
             thread = threading.Thread(
-                target=run_mute_request,
+                target=mute_request,
                 args=(currentTable, currentGF, formatted, shift)
             )
             thread.start()
