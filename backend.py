@@ -108,8 +108,24 @@ def close_request(table, floor, formatted_datetime, shift):
     print("Status Code:", response.status_code)
     print("Response:", response.text)
 
-def sos_request(table, floor, startTime, endTime, gameID, shift):
+def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type):
     date_only = startTime[:10]
+
+    type_code = ""
+    match dt_type:
+        case 0:
+            type_code = "93276" #SOS
+        case 1:
+            type_code = "93285" #T3
+        case 2:
+            type_code = "93286" #Wheel
+        case 3:
+            type_code = "93273" #Layout
+        case _:
+            print("[REQUEST] Invalid type: " dt_type)
+            return -1
+        
+
     headers = {
     "Authorization": f"Bearer {getPAT()}",
     "Content-Type": "application/json"
@@ -123,7 +139,7 @@ def sos_request(table, floor, startTime, endTime, gameID, shift):
             "customfield_64796": {"id": "92709"},
             "customfield_64862": {"id": "93202"},
             "customfield_64801": [{"id": "92737"}],
-            "customfield_18186": [{"id": "92759"}],
+            "customfield_18186": [{"id": type_code}],
 
             "customfield_54048": [gameID],
             "customfield_54540": [{"key": "BODATA-1345079"}],
@@ -142,6 +158,8 @@ def sos_request(table, floor, startTime, endTime, gameID, shift):
             "customfield_16861": date_only
         }
     }
+    if gameID.strip():
+        payload["fields"]["customfield_64243"] = {"id": "91586"}
 
 
     response = requests.post(url, headers=headers, json=payload)
@@ -155,6 +173,7 @@ def sos_request(table, floor, startTime, endTime, gameID, shift):
         webbrowser.open(browse_url)
     else:
         print("No key found in response.")
+        return -1
 
 def mute(tables, startTime):
     dt = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
@@ -206,14 +225,14 @@ def close(tables, startTime):
             )
             thread.start()
 
-def sos(table, startTime, endTime, gameID):
+def dt(table, startTime, endTime, gameID, dt_type):
     dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
     dtB = datetime.strptime(endTime, "%Y-%m-%d %H:%M")
     dtA_utc = dtA.replace(tzinfo=timezone.utc)
     dtB_utc = dtB.replace(tzinfo=timezone.utc)
     formattedA = dtA_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000") #Date in UTC
     formattedB = dtB_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000") #Date in UTC
-    print(f'[BACKEND] Request to SOS table {table} DT: {formattedA} - {formattedB}')
+    print(f'[BACKEND] Request to downtime table {table} DT: {formattedA} - {formattedB}')
     currentTable, currentGF = getTable(table) #table and gaming floor
     if currentTable == -1:
         print(f'[BACKEND] Table {table} not found, ignoring')
@@ -228,8 +247,8 @@ def sos(table, startTime, endTime, gameID):
         else:
             shift = "92076"
         thread = threading.Thread(
-            target=sos_request,
-            args=(currentTable, currentGF, formattedA, formattedB, gameID, shift)
+            target=dt_request,
+            args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, dt_type)
         )
         thread.start()
             
