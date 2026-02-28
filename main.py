@@ -1,148 +1,174 @@
-import tkinter as tk
+import customtkinter as ctk
+from tkinter import Listbox, Scrollbar
 from datetime import datetime
 import backend
 
+# ------------------ APPEARANCE ------------------ #
+ctk.set_appearance_mode("dark")
+ctk.set_default_color_theme("blue")
+
 # ------------------ MAIN WINDOW ------------------ #
-root = tk.Tk()
+root = ctk.CTk()
 root.title("Ticket Factory")
-root.geometry("350x400")
+root.geometry("400x560")
 root.resizable(False, False)
 
-# ------------------ NAVBAR ------------------ #
-navbar = tk.Frame(root, bg="#333")
-navbar.pack(fill="x")
+# ------------------ TOP BAR (PAT) ------------------ #
+top_frame = ctk.CTkFrame(root, fg_color="transparent")
+top_frame.pack(fill="x", padx=20, pady=(15, 5))
 
-# Container that holds all screens
-container = tk.Frame(root)
-container.pack(expand=True, fill="both")
 
-# Dictionary to store screens
-screens = {}
-
-def show_screen(name):
-    screen = screens[name]
-    screen.tkraise()
-
-# ------------------ SCREEN 1 ------------------ #
-screen1 = tk.Frame(container)
-screens["main"] = screen1
-screen1.grid(row=0, column=0, sticky="nsew")
-
-# ---------- PAT BUTTON ---------- #
 def open_pat_window():
-    pat_window = tk.Toplevel(root)
+    pat_window = ctk.CTkToplevel(root)
     pat_window.title("PAT Settings")
-    pat_window.geometry("300x150")
-    tk.Label(pat_window, text="PAT Settings", font=("Arial", 12, "bold")).pack(pady=10)
-    tk.Label(pat_window, text="Enter PAT:").pack()
-    pat_entry = tk.Entry(pat_window, width=30, show="*")
-    pat_entry.pack(pady=5)
+    pat_window.geometry("320x180")
+    pat_window.transient(root)
 
-    if backend.getPAT() != None:
+    ctk.CTkLabel(pat_window, text="PAT Settings", font=ctk.CTkFont(size=14, weight="bold")).pack(pady=(15, 10))
+    ctk.CTkLabel(pat_window, text="Enter PAT:").pack()
+    pat_entry = ctk.CTkEntry(pat_window, width=280, show="*")
+    pat_entry.pack(pady=8, padx=20)
+
+    if backend.getPAT() is not None:
         pat_entry.insert(0, backend.getPAT())
 
     def save_pat():
         new_pat = pat_entry.get().strip()
         backend.setPAT(new_pat)
-        updateBtn()
+        update_pat_button()
         pat_window.destroy()
 
-    tk.Button(pat_window, text="Save", command=save_pat).pack(pady=5)
+    ctk.CTkButton(pat_window, text="Save", command=save_pat).pack(pady=10)
 
-top_frame = tk.Frame(screen1)
-top_frame.pack(fill="x", pady=10)
 
-pat_button = tk.Button(top_frame, text="PAT", width=10, command=open_pat_window)
+def update_pat_button():
+    if backend.patDefined():
+        pat_button.configure(fg_color="#2d7d2d", hover_color="#236b23")
+    else:
+        pat_button.configure(fg_color="#c0392b", hover_color="#a93226")
+
+
+pat_button = ctk.CTkButton(top_frame, text="PAT", width=80, command=open_pat_window)
 pat_button.pack()
 
-# -------- Tables Input -------- #
-main_frame = tk.Frame(screen1)
-main_frame.pack(expand=True, fill="both", padx=20, pady=10)
+# ------------------ TABBED INTERFACE ------------------ #
+tabview = ctk.CTkTabview(root, width=360, border_width=1, border_color=("gray70", "gray30"))
+tabview.pack(expand=True, fill="both", padx=20, pady=(5, 20))
 
-tk.Label(main_frame, text="Enter Table Number", font=("Arial", 11, "bold")).pack()
-table_entry = tk.Entry(main_frame, width=15, justify="center")
-table_entry.pack(pady=(5, 10))
+tab_mute_close = tabview.add("Mute/Close")
+tab_sos = tabview.add("SOS")
+tab_downtime = tabview.add("Downtime")
 
-tk.Label(main_frame, text="Selected Tables:", font=("Arial", 11, "bold")).pack(anchor="w")
-selected_listbox = tk.Listbox(main_frame, height=5)
-selected_listbox.pack(fill="x", pady=(0, 10))
+# Bigger tab buttons with visible separators between tabs
+tabview._segmented_button.configure(
+    height=42,
+    font=ctk.CTkFont(size=14, weight="bold"),
+    border_width=4,
+)
+
+# ------------------ TAB 1: MUTE/CLOSE ------------------ #
+main_frame = ctk.CTkFrame(tab_mute_close, fg_color="transparent")
+main_frame.pack(expand=True, fill="both", padx=10, pady=10)
+
+ctk.CTkLabel(main_frame, text="Enter Table Number", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
+table_entry = ctk.CTkEntry(main_frame, width=200, placeholder_text="")
+table_entry.pack(pady=(5, 10), anchor="center")
+
+ctk.CTkLabel(main_frame, text="Selected Tables:", font=ctk.CTkFont(weight="bold")).pack(anchor="center", pady=(10, 5))
+
+selected_tables = []
+
+
+def refresh_tables_display():
+    tables_listbox.delete(0, "end")
+    for t in selected_tables:
+        tables_listbox.insert("end", t)
+
+
+def remove_table(event=None):
+    sel = tables_listbox.curselection()
+    if sel:
+        idx = sel[0]
+        table_num = tables_listbox.get(idx)
+        if table_num in selected_tables:
+            selected_tables.remove(table_num)
+            refresh_tables_display()
+
+
+tables_frame = ctk.CTkFrame(main_frame, fg_color=("gray85", "gray25"), height=120, corner_radius=6)
+tables_frame.pack(fill="x", pady=(0, 10))
+tables_frame.pack_propagate(False)
+
+tables_listbox = Listbox(tables_frame, height=3, font=("Segoe UI", 10), relief="flat", bg="#3d3d3d",
+                        fg="white", selectbackground="#1f6aa5", selectforeground="white", activestyle="none",
+                        highlightthickness=0)
+tables_scrollbar = Scrollbar(tables_frame, orient="vertical", command=tables_listbox.yview,
+                            bg="#2b2b2b", troughcolor="#1a1a1a", activebackground="#1f6aa5")
+tables_listbox.configure(yscrollcommand=tables_scrollbar.set)
+tables_listbox.pack(side="left", fill="both", expand=True, padx=(2, 0), pady=2)
+tables_scrollbar.pack(side="right", fill="y", padx=(0, 2), pady=2)
+tables_listbox.bind("<Double-Button-1>", remove_table)
+
 
 def add_table(event=None):
     table_number = table_entry.get().strip()
     if table_number:
-        selected_listbox.insert(tk.END, table_number)
-        table_entry.delete(0, tk.END)
+        selected_tables.append(table_number)
+        table_entry.delete(0, "end")
+        refresh_tables_display()
+
 
 table_entry.bind("<Return>", add_table)
 
-def remove_table(event):
-    index = selected_listbox.curselection()
-    if index:
-        selected_listbox.delete(index[0])
-
-selected_listbox.bind("<Double-Button-1>", remove_table)
-
-tk.Label(main_frame, text="Muted/closed time (YYYY-MM-DD HH:MM)", font=("Arial", 11, "bold")).pack(pady=(10, 5))
-datetime_entry = tk.Entry(main_frame, width=25, justify="center")
+ctk.CTkLabel(main_frame, text="Muted/closed time (YYYY-MM-DD HH:MM)", font=ctk.CTkFont(weight="bold")).pack(anchor="center", pady=(15, 5))
+datetime_entry = ctk.CTkEntry(main_frame, width=250)
 datetime_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
-datetime_entry.pack(pady=(0, 20))
+datetime_entry.pack(pady=(0, 15), anchor="center")
 
-buttons_frame = tk.Frame(main_frame)
-buttons_frame.pack()
+buttons_frame = ctk.CTkFrame(main_frame, fg_color="transparent")
+buttons_frame.pack(anchor="center", pady=(0, 10))
 
-def muteTables():
-    tables = list(selected_listbox.get(0, tk.END))
-    selected_listbox.delete(0, tk.END)
+
+def mute_tables():
+    tables = list(selected_tables)
+    selected_tables.clear()
+    refresh_tables_display()
     backend.mute(tables, datetime_entry.get())
 
-def closeTables():
-    tables = list(selected_listbox.get(0, tk.END))
-    selected_listbox.delete(0, tk.END)
+
+def close_tables():
+    tables = list(selected_tables)
+    selected_tables.clear()
+    refresh_tables_display()
     backend.close(tables, datetime_entry.get())
 
-tk.Button(buttons_frame, text="Mute", width=12, command=muteTables).grid(row=0, column=0, padx=10)
-tk.Button(buttons_frame, text="Close", width=12, command=closeTables).grid(row=0, column=1, padx=10)
 
-def updateBtn():
-    if backend.patDefined():
-        pat_button.config(bg="green", fg="black")
-    else:
-        pat_button.config(bg="red", fg="black")
+ctk.CTkButton(buttons_frame, text="Mute", width=140, height=40, command=mute_tables).pack(side="left", padx=(0, 10))
+ctk.CTkButton(buttons_frame, text="Close", width=140, height=40, command=close_tables).pack(side="left")
 
-updateBtn()
+# ------------------ TAB 2: SOS ------------------ #
+second_main = ctk.CTkFrame(tab_sos, fg_color="transparent")
+second_main.pack(expand=True, fill="both", padx=10, pady=10)
 
+ctk.CTkLabel(second_main, text="Table Number", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
+table2_entry = ctk.CTkEntry(second_main, width=200)
+table2_entry.pack(pady=(5, 15), anchor="center")
 
-# ------------------ SCREEN 2 ------------------ #
-screen2 = tk.Frame(container)
-screens["second"] = screen2
-screen2.grid(row=0, column=0, sticky="nsew")
-
-second_main = tk.Frame(screen2)
-second_main.pack(expand=True, fill="both", padx=20, pady=20)
-
-# -------- Table Number -------- #
-tk.Label(second_main, text="Table Number", font=("Arial", 11, "bold")).pack()
-table2_entry = tk.Entry(second_main, width=15, justify="center")
-table2_entry.pack(pady=(5, 15))
-
-# -------- Start Time -------- #
-tk.Label(second_main, text="Start Time (YYYY-MM-DD HH:MM)", font=("Arial", 11, "bold")).pack()
-start_time_entry = tk.Entry(second_main, width=25, justify="center")
+ctk.CTkLabel(second_main, text="Start Time (YYYY-MM-DD HH:MM)", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
+start_time_entry = ctk.CTkEntry(second_main, width=250)
 start_time_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
-start_time_entry.pack(pady=(5, 15))
+start_time_entry.pack(pady=(5, 15), anchor="center")
 
-# -------- End Time -------- #
-tk.Label(second_main, text="End Time (YYYY-MM-DD HH:MM)", font=("Arial", 11, "bold")).pack()
-end_time_entry = tk.Entry(second_main, width=25, justify="center")
+ctk.CTkLabel(second_main, text="End Time (YYYY-MM-DD HH:MM)", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
+end_time_entry = ctk.CTkEntry(second_main, width=250)
 end_time_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
-end_time_entry.pack(pady=(5, 15))
+end_time_entry.pack(pady=(5, 15), anchor="center")
 
-# -------- Game ID -------- #
-tk.Label(second_main, text="Game ID", font=("Arial", 11, "bold")).pack()
-gameid_entry = tk.Entry(second_main, width=20, justify="center")
-gameid_entry.pack(pady=(5, 20))
+ctk.CTkLabel(second_main, text="Game ID", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
+gameid_entry = ctk.CTkEntry(second_main, width=200)
+gameid_entry.pack(pady=(5, 20), anchor="center")
 
-# -------- Create Button -------- #
+
 def create_downtime():
     table = table2_entry.get()
     start_time = start_time_entry.get()
@@ -150,16 +176,16 @@ def create_downtime():
     game_id = gameid_entry.get()
     backend.sos(table, start_time, end_time, game_id)
 
-tk.Button(second_main, text="Create SOS", width=15, command=create_downtime).pack()
 
-# ------------------ NAVBAR BUTTONS ------------------ #
-tk.Button(navbar, text="Mute/Close", bg="#555", fg="white",
-          command=lambda: show_screen("main")).pack(side="left", padx=5, pady=5)
+ctk.CTkButton(second_main, text="Create SOS", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_downtime).pack(anchor="center")
 
-tk.Button(navbar, text="SOS", bg="#555", fg="white",
-          command=lambda: show_screen("second")).pack(side="left", padx=5, pady=5)
+# ------------------ TAB 3: DOWNTIME ------------------ #
+downtime_frame = ctk.CTkFrame(tab_downtime, fg_color="transparent")
+downtime_frame.pack(expand=True, fill="both", padx=10, pady=10)
+ctk.CTkLabel(downtime_frame, text="Work in progress", font=ctk.CTkFont(size=16), text_color="gray").pack(expand=True, anchor="center")
 
-# Show first screen by default
-show_screen("main")
+# ------------------ INIT ------------------ #
+update_pat_button()
+tabview.set("Mute/Close")
 
 root.mainloop()

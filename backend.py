@@ -128,7 +128,6 @@ def sos_request(table, floor, startTime, endTime, gameID, shift):
             "customfield_64652": [{"key": floor}],
             "customfield_64653": [{"key": table}],
 
-            "customfield_54048": [gameID],
             "customfield_64242": {"id": "91583"},
             "customfield_64244": {"id": "91588"},
             "customfield_18156": date_only, 
