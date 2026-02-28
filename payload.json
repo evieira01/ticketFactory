@@ -1,0 +1,26 @@
+    payload = {
+        "fields": {
+            "project": {"id": "45030"},
+            "issuetype": {"id": "36"},
+            "summary": "Table incident",
+            "priority": {"id": "3"},
+            "customfield_64796": {"id": "92709"},
+            "customfield_64862": {"id": "93202"},
+            "customfield_64801": [{"id": "92737"}],
+            "customfield_18186": [{"id": "93276"}],
+
+            "customfield_54540": [{"key": "BODATA-1345079"}],
+            "customfield_64651": [{"key": "BODATA-1413300"}],
+            "customfield_64652": [{"key": floor}],
+            "customfield_64653": [{"key": table}],
+
+            "customfield_64242": {"id": "91582"},
+            "customfield_64244": {"id": "91589"},
+            "customfield_18156": date_only, 
+            "customfield_17258": {"id": "17706"},
+            "customfield_12763": [{"id": "30602"}],
+            "customfield_64644": formatted_datetime,
+            "customfield_22051": {"id": shift},
+            "customfield_16861": date_only
+        }
+    }
