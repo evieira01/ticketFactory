@@ -79,7 +79,7 @@ def mute_request(table, floor, formatted_datetime, shift):
         print("No key found in response.")
         return -1
 
-def close_request(table, floor, formatted_datetime, shift):
+def close_request(table, floor, formatted_datetime, shift, tableName):
     date_only = formatted_datetime[:10]
     headers = {
     "Authorization": f"Bearer {getPAT()}",
@@ -100,6 +100,7 @@ def close_request(table, floor, formatted_datetime, shift):
             "customfield_64651": [{"key": "BODATA-1413300"}],
             "customfield_64652": [{"key": floor}],
             "customfield_64653": [{"key": table}],
+            "customfield_65442": tableName,
 
             "customfield_64242": {"id": "91582"},
             "customfield_64244": {"id": "91589"},
@@ -126,7 +127,7 @@ def close_request(table, floor, formatted_datetime, shift):
         print("No key found in response.")
         return -1
 
-def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type):
+def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableName):
     date_only = startTime[:10]
 
     type_code = ""
@@ -158,6 +159,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type):
             "customfield_64862": {"id": "93202"},
             "customfield_64801": [{"id": "92737"}],
             "customfield_18186": [{"id": type_code}],
+            "customfield_65442": tableName,
 
             "customfield_54048": [gameID],
             "customfield_54540": [{"key": "BODATA-1345079"}],
@@ -192,6 +194,57 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type):
     else:
         print("No key found in response.")
         return -1
+
+
+def cleaning_request(table, floor, startTime, endTime, gameID, shift, tableName):
+    date_only = startTime[:10]
+
+    headers = {
+    "Authorization": f"Bearer {getPAT()}",
+    "Content-Type": "application/json"
+    }
+    payload = {
+        "fields": {
+            "project": {"id": "45030"},
+            "issuetype": {"id": "36"},
+            "summary": "Table incident",
+            "priority": {"id": "3"},
+            "customfield_64796": {"id": "92707"},
+            "customfield_64797": {"id": "92712"}, #table closed
+            "customfield_64801": [{"id": "92737"}],
+            "customfield_65442": tableName,
+
+            "customfield_54540": [{"key": "BODATA-1345079"}],
+            "customfield_64651": [{"key": "BODATA-1413300"}],
+            "customfield_64652": [{"key": floor}],
+            "customfield_64653": [{"key": table}],
+
+            "customfield_64242": {"id": "91583"},
+            "customfield_64244": {"id": "91588"},
+            "customfield_18156": date_only, 
+            "customfield_17258": {"id": "17706"},
+            "customfield_12763": [{"id": "30602"}],
+            "customfield_64644": startTime,
+            "customfield_64645": endTime,
+            "customfield_22051": {"id": shift},
+            "customfield_16861": date_only
+        }
+    }
+
+
+    response = requests.post(url, headers=headers, json=payload)
+    print("Status Code:", response.status_code)
+    print("Response:", response.text)
+    data = response.json()
+    key = data.get("key")
+    if key:
+        browse_url = f"https://jira.evolution.com/browse/{key}"
+        print("Opening:", browse_url)
+        webbrowser.open(browse_url)
+    else:
+        print("No key found in response.")
+        return -1
+
 
 def mute(tables, startTime):
     dt = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
@@ -228,6 +281,9 @@ def close(tables, startTime):
         if currentTable == -1:
             print(f'[BACKEND] Table {x} not found, ignoring')
         else:
+            with open(resource_path("tables.json"), "r", encoding="utf-8") as f: #get table name from json
+                data = json.load(f)
+                tableName = data.get(x, -1)
             spanish_tz = pytz.timezone("Europe/Madrid")
             dt_spanish = dt_utc.astimezone(spanish_tz)
             hour = dt_spanish.hour
@@ -239,9 +295,10 @@ def close(tables, startTime):
                 shift = "92076"
             thread = threading.Thread(
                 target=close_request,
-                args=(currentTable, currentGF, formatted, shift)
+                args=(currentTable, currentGF, formatted, shift, tableName)
             )
             thread.start()
+
 
 def dt(table, startTime, endTime, gameID, dt_type):
     dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
@@ -255,6 +312,9 @@ def dt(table, startTime, endTime, gameID, dt_type):
     if currentTable == -1:
         print(f'[BACKEND] Table {table} not found, ignoring')
     else:
+        with open(resource_path("tables.json"), "r", encoding="utf-8") as f: #get table name from json
+            data = json.load(f)
+            tableName = data.get(table, -1)
         spanish_tz = pytz.timezone("Europe/Madrid")
         dt_spanish = dtA_utc.astimezone(spanish_tz)
         hour = dt_spanish.hour
@@ -264,11 +324,19 @@ def dt(table, startTime, endTime, gameID, dt_type):
             shift = "92078"
         else:
             shift = "92076"
-        thread = threading.Thread(
-            target=dt_request,
-            args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, dt_type)
-        )
-        thread.start()
+        
+        if dt_type != 4:
+            thread = threading.Thread(
+                target=dt_request,
+                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, dt_type, tableName)
+            )
+            thread.start()
+        else:
+            thread = threading.Thread(
+                target=cleaning_request,
+                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, tableName)
+            )
+            thread.start()
             
 def resource_path(filename):
     if hasattr(sys, "_MEIPASS"):  # Running from PyInstaller bundle
@@ -281,7 +349,7 @@ def getTable(x):
         case "2":
             with open(resource_path("juegosdeespectaculo.json"), "r") as f:
                 data = json.load(f)
-            return data.get(table_key, -1), "BODATA-1508588"
+            return data.get(table_key, -1), "BODATA-1508588"         
 
         case "3":
             with open(resource_path("catalunya.json"), "r") as f:
@@ -305,3 +373,4 @@ def getTable(x):
 
         case _:
             return -1
+
