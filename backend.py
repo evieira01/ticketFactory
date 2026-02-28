@@ -123,6 +123,7 @@ def sos_request(table, floor, startTime, endTime, gameID, shift):
             "customfield_64801": [{"id": "92737"}],
             "customfield_18186": [{"id": "92759"}],
 
+            "customfield_54048": [gameID],
             "customfield_54540": [{"key": "BODATA-1345079"}],
             "customfield_64651": [{"key": "BODATA-1413300"}],
             "customfield_64652": [{"key": floor}],
