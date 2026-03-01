@@ -49,4 +49,4 @@ Night: 92078
 Shift date -> customfield_16861
 "25/Feb/26"
 
-pyinstaller --onefile --add-data "juegosdeespectaculo.json;." --add-data "catalunya.json;." --add-data "andalucia.json;." --add-data "galicia.json;." --add-data "asturias.json;." main.py
+pyinstaller --onefile --add-data "juegosdeespectaculo.json;." --add-data "catalunya.json;." --add-data "andalucia.json;." --add-data "galicia.json;." --add-data "asturias.json;." --add-data "tables.json;." --icon=myicon.ico main.py
