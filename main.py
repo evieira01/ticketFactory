@@ -8,11 +8,8 @@ import pyperclip
 def play_sound():
     # SOUND HERE
     try:
-        import pygame
-        path = backend.resource_path("led.mp3")
-        pygame.mixer.init()
-        pygame.mixer.music.load(path)
-        pygame.mixer.music.play()
+        import winsound
+        winsound.PlaySound("SystemAsterisk", winsound.SND_ALIAS)
     except Exception:
         pass
     # SOUND HERE
