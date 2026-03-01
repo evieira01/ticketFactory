@@ -1,8 +1,20 @@
 import customtkinter as ctk
-from tkinter import Listbox, Scrollbar, Tk
+from tkinter import Listbox, Scrollbar
 from datetime import datetime
 import backend
 import pyperclip
+
+
+def play_sound():
+    # SOUND HERE
+    try:
+        import playsound
+        path = backend.resource_path("led.mp3")
+        playsound.playsound(path, block=False)
+    except Exception:
+        pass
+    # SOUND HERE
+
 
 # ------------------ APPEARANCE ------------------ #
 ctk.set_appearance_mode("dark")
@@ -40,6 +52,22 @@ def open_pat_window():
         pat_window.destroy()
 
     ctk.CTkButton(pat_window, text="Save", command=save_pat).pack(pady=10)
+
+
+def show_tickets_created_popup():
+    popup = ctk.CTkToplevel(root)
+    popup.title("")
+    popup.geometry("280x80")
+    popup.transient(root)
+    popup.overrideredirect(True)
+    frame = ctk.CTkFrame(popup, fg_color=("gray90", "gray20"), corner_radius=8, border_width=1, border_color=("gray70", "gray30"))
+    frame.pack(fill="both", expand=True, padx=8, pady=8)
+    ctk.CTkLabel(frame, text="Tickets created successfully.", font=ctk.CTkFont(size=13)).pack(expand=True, pady=15, padx=20)
+    popup.update_idletasks()
+    x = root.winfo_x() + (root.winfo_width() - popup.winfo_reqwidth()) // 2
+    y = root.winfo_y() + (root.winfo_height() - popup.winfo_reqheight()) // 2
+    popup.geometry(f"+{x}+{y}")
+    popup.after(1000, popup.destroy)
 
 
 def update_pat_button():
@@ -131,6 +159,7 @@ buttons_frame.pack(anchor="center", pady=(0, 10))
 
 
 def mute_tables():
+    play_sound()
     tables = list(selected_tables)
     selected_tables.clear()
     refresh_tables_display()
@@ -141,13 +170,16 @@ def mute_tables():
     print("Copied to clipboard: " + message)
     pyperclip.copy(message)
     #backend.mute(tables, datetime_entry.get())
+    show_tickets_created_popup()
 
 
 def close_tables():
+    play_sound()
     tables = list(selected_tables)
     selected_tables.clear()
     refresh_tables_display()
     backend.close(tables, datetime_entry.get())
+    show_tickets_created_popup()
 
 
 ctk.CTkButton(buttons_frame, text="Mute", width=140, height=40, command=mute_tables).pack(side="left", padx=(0, 10))
@@ -190,6 +222,7 @@ dt_type_dropdown.pack(pady=(5, 20), anchor="center")
 
 
 def create_downtime():
+    play_sound()
     table = table2_entry.get()
     start_time = start_time_entry.get()
     end_time = end_time_entry.get()
@@ -198,6 +231,7 @@ def create_downtime():
     backend.dt(table, start_time, end_time, game_id, dt_type)
     table2_entry.delete(0, "end")
     gameid_entry.delete(0, "end")
+    show_tickets_created_popup()
 
 
 ctk.CTkButton(second_main, text="Create Downtime", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_downtime).pack(anchor="center")
@@ -268,6 +302,7 @@ cleaning_end_time_entry.pack(pady=(5, 20), anchor="center")
 
 
 def create_cleaning():
+    play_sound()
     tables = list(selected_tables_cleaning)
     start_time = cleaning_start_time_entry.get()
     end_time = cleaning_end_time_entry.get()
@@ -275,6 +310,7 @@ def create_cleaning():
     refresh_cleaning_tables_display()
     for table in tables:
         backend.dt(table, start_time, end_time, "", 4)
+    show_tickets_created_popup()
 
 
 ctk.CTkButton(cleaning_frame, text="Create Daily Cleaning", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_cleaning).pack(anchor="center")
