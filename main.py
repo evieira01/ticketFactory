@@ -8,9 +8,11 @@ import pyperclip
 def play_sound():
     # SOUND HERE
     try:
-        import playsound
+        import pygame
         path = backend.resource_path("led.mp3")
-        playsound.playsound(path, block=False)
+        pygame.mixer.init()
+        pygame.mixer.music.load(path)
+        pygame.mixer.music.play()
     except Exception:
         pass
     # SOUND HERE
