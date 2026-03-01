@@ -1,7 +1,8 @@
 import customtkinter as ctk
-from tkinter import Listbox, Scrollbar
+from tkinter import Listbox, Scrollbar, Tk
 from datetime import datetime
 import backend
+import pyperclip
 
 # ------------------ APPEARANCE ------------------ #
 ctk.set_appearance_mode("dark")
@@ -133,7 +134,13 @@ def mute_tables():
     tables = list(selected_tables)
     selected_tables.clear()
     refresh_tables_display()
-    backend.mute(tables, datetime_entry.get())
+    message = "Hello @servicedesk, please add sticky note for following tables operating with no audio:"
+    for x in tables:
+        message = message + " " + x + ","
+    message = message[:-1] + ". Thank you!"
+    print("Copied to clipboard: " + message)
+    pyperclip.copy(message)
+    #backend.mute(tables, datetime_entry.get())
 
 
 def close_tables():
