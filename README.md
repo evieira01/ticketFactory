@@ -74,12 +74,13 @@ To **remove** a table from the list:
 
 What happens:
 
-- The app creates a ready message like:  
+- The app validates each table number.
+- For tables it recognizes, it creates a ready message like:  
   “Hello @servicedesk, please add sticky note for following tables operating with no audio: 1201, 2703, 1308. Thank you!”
-- The message is **copied to your clipboard**.
-- The selected tables list is cleared.
-- A small popup “Tickets created successfully.” appears for 1 second.
-- A short Windows sound plays.
+- The message (with only valid tables) is **copied to your clipboard**.
+- Only the valid tables are removed from the list; any invalid tables stay so you can fix them.
+- If some tables were not recognized, a popup appears listing those tables (and telling you that the message was still created for the others).
+- If all tables were valid, a small popup “Tickets created successfully.” appears for 1 second and a short Windows sound plays.
 
 You then **paste** the message (Ctrl+V) into your chat or ticketing channel.
 
@@ -91,10 +92,11 @@ You then **paste** the message (Ctrl+V) into your chat or ticketing channel.
 
 What happens:
 
-- The app sends a request to Jira to create **close** tickets for each selected table.
-- Uses the date and time you entered.
-- Clears the selected tables list.
-- Shows the success popup and plays the sound.
+- The app validates each table number first.
+- For tables it recognizes, it sends a request to Jira to create **close** tickets (using the date and time you entered).
+- Only the valid tables are removed from the list; any invalid tables stay so you can fix them.
+- If some tables were not recognized, a popup appears listing those tables and telling you that requests were still sent for the other tables.
+- If all tables were valid, it shows the success popup and plays the sound.
 
 ---
 
@@ -121,9 +123,9 @@ Use this tab when you need a **Downtime (DT)** ticket for a single table.
 
 What happens:
 
-- The app sends a request to Jira to create a Downtime ticket for that table.
-- The **Table Number** and **Game ID** boxes are cleared.
-- The popup appears and the sound plays.
+- The app checks that the table number exists.
+- If it does, it sends a request to Jira to create a Downtime ticket for that table, then clears the **Table Number** and **Game ID** boxes, and shows the popup and sound.
+- If the table number is not recognized, a popup appears telling you the table was not found and no request is sent.
 
 ---
 
@@ -156,9 +158,11 @@ Use the same `year-month-day hour:minute` format as other tabs.
 
 What happens:
 
-- The app sends a request to Jira to create **one ticket per table** in the list, marked as Daily Cleaning.
-- The selected tables list is cleared.
-- The popup appears and the sound plays.
+- The app validates each table number first.
+- For tables it recognizes, it sends a request to Jira to create **one ticket per table**, marked as Daily Cleaning.
+- Only the valid tables are removed from the list; any invalid tables stay so you can fix them.
+- If some tables were not recognized, a popup appears listing those tables and telling you that requests were still sent for the other tables.
+- If all tables were valid, the popup appears and the sound plays.
 
 ---
 
@@ -202,6 +206,7 @@ Important:
   - PAT button is green.
   - Date and time are entered in `YYYY‑MM‑DD HH:MM` format.
   - You are connected to the company network/VPN.
+- If the console shows a large HTML page (for example, an Okta sign‑in screen) instead of a small JSON response, it means Jira asked for an interactive login instead of accepting the token; in that case, sign in to Jira/Okta in your browser or contact your Jira administrator to confirm the correct authentication method.
 
 **No sound but tickets work**
 
