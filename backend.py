@@ -69,7 +69,11 @@ def mute_request(table, floor, formatted_datetime, shift):
     response = requests.post(url, headers=headers, json=payload)
     print("Status Code:", response.status_code)
     print("Response:", response.text)
-    data = response.json()
+    try:
+        data = response.json()
+    except ValueError:
+        print("[BACKEND] Non‑JSON response from Jira (mute_request) – possibly login page or HTML error.")
+        return -1
     key = data.get("key")
     if key:
         browse_url = f"https://jira.evolution.com/browse/{key}"
@@ -117,7 +121,11 @@ def close_request(table, floor, formatted_datetime, shift, tableName):
     response = requests.post(url, headers=headers, json=payload)
     print("Status Code:", response.status_code)
     print("Response:", response.text)
-    data = response.json()
+    try:
+        data = response.json()
+    except ValueError:
+        print("[BACKEND] Non‑JSON response from Jira (close_request) – possibly login page or HTML error.")
+        return -1
     key = data.get("key")
     if key:
         browse_url = f"https://jira.evolution.com/browse/{key}"
@@ -185,7 +193,11 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
     response = requests.post(url, headers=headers, json=payload)
     print("Status Code:", response.status_code)
     print("Response:", response.text)
-    data = response.json()
+    try:
+        data = response.json()
+    except ValueError:
+        print("[BACKEND] Non‑JSON response from Jira (dt_request) – possibly login page or HTML error.")
+        return -1
     key = data.get("key")
     if key:
         browse_url = f"https://jira.evolution.com/browse/{key}"
@@ -235,7 +247,11 @@ def cleaning_request(table, floor, startTime, endTime, gameID, shift, tableName)
     response = requests.post(url, headers=headers, json=payload)
     print("Status Code:", response.status_code)
     print("Response:", response.text)
-    data = response.json()
+    try:
+        data = response.json()
+    except ValueError:
+        print("[BACKEND] Non‑JSON response from Jira (cleaning_request) – possibly login page or HTML error.")
+        return -1
     key = data.get("key")
     if key:
         browse_url = f"https://jira.evolution.com/browse/{key}"

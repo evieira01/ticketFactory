@@ -72,6 +72,60 @@ def show_tickets_created_popup():
     popup.after(1000, popup.destroy)
 
 
+def show_tables_not_found_popup(missing_tables, had_success):
+    popup = ctk.CTkToplevel(root)
+    popup.title("Tables not found")
+    popup.geometry("340x180")
+    popup.transient(root)
+
+    frame = ctk.CTkFrame(
+        popup,
+        fg_color=("gray90", "gray20"),
+        corner_radius=8,
+        border_width=1,
+        border_color=("gray70", "gray30"),
+    )
+    frame.pack(fill="both", expand=True, padx=10, pady=10)
+
+    if len(missing_tables) == 1:
+        main_text = f"Table {missing_tables[0]} not found."
+    else:
+        main_text = "Tables " + ", ".join(missing_tables) + " not found."
+
+    ctk.CTkLabel(
+        frame,
+        text=main_text,
+        font=ctk.CTkFont(size=13, weight="bold"),
+        wraplength=300,
+        justify="center",
+    ).pack(pady=(10, 5), padx=10)
+
+    if had_success:
+        detail_text = "Requests were sent for the other tables."
+    else:
+        detail_text = "No requests were sent."
+
+    ctk.CTkLabel(
+        frame,
+        text=detail_text,
+        font=ctk.CTkFont(size=12),
+        wraplength=300,
+        justify="center",
+    ).pack(pady=(0, 10), padx=10)
+
+    ctk.CTkButton(
+        frame,
+        text="OK",
+        width=80,
+        command=popup.destroy,
+    ).pack(pady=(0, 10))
+
+    popup.update_idletasks()
+    x = root.winfo_x() + (root.winfo_width() - popup.winfo_reqwidth()) // 2
+    y = root.winfo_y() + (root.winfo_height() - popup.winfo_reqheight()) // 2
+    popup.geometry(f"+{x}+{y}")
+
+
 def update_pat_button():
     if backend.patDefined():
         pat_button.configure(fg_color="#2d7d2d", hover_color="#236b23")
@@ -163,25 +217,73 @@ buttons_frame.pack(anchor="center", pady=(0, 10))
 def mute_tables():
     play_sound()
     tables = list(selected_tables)
-    selected_tables.clear()
-    refresh_tables_display()
-    message = "Hello @servicedesk, please add sticky note for following tables operating with no audio:"
-    for x in tables:
-        message = message + " " + x + ","
-    message = message[:-1] + ". Thank you!"
-    print("Copied to clipboard: " + message)
-    pyperclip.copy(message)
-    #backend.mute(tables, datetime_entry.get())
-    show_tickets_created_popup()
+    valid_tables = []
+    missing_tables = []
+
+    for t in tables:
+        try:
+            current_table, _ = backend.getTable(t)
+        except Exception:
+            current_table = -1
+        if current_table == -1:
+            missing_tables.append(t)
+        else:
+            valid_tables.append(t)
+
+    if valid_tables:
+        # Remove only the valid tables from the list
+        for t in valid_tables:
+            if t in selected_tables:
+                selected_tables.remove(t)
+        refresh_tables_display()
+
+        message = "Hello @servicedesk, please add sticky note for following tables operating with no audio:"
+        for x in valid_tables:
+            message = message + " " + x + ","
+        message = message[:-1] + ". Thank you!"
+        print("Copied to clipboard: " + message)
+        pyperclip.copy(message)
+        #backend.mute(valid_tables, datetime_entry.get())
+
+        if missing_tables:
+            show_tables_not_found_popup(missing_tables, had_success=True)
+        else:
+            show_tickets_created_popup()
+    else:
+        if missing_tables:
+            show_tables_not_found_popup(missing_tables, had_success=False)
 
 
 def close_tables():
     play_sound()
     tables = list(selected_tables)
-    selected_tables.clear()
+    valid_tables = []
+    missing_tables = []
+
+    for t in tables:
+        try:
+            current_table, _ = backend.getTable(t)
+        except Exception:
+            current_table = -1
+        if current_table == -1:
+            missing_tables.append(t)
+        else:
+            valid_tables.append(t)
+
+    for t in valid_tables:
+        if t in selected_tables:
+            selected_tables.remove(t)
     refresh_tables_display()
-    backend.close(tables, datetime_entry.get())
-    show_tickets_created_popup()
+
+    if valid_tables:
+        backend.close(valid_tables, datetime_entry.get())
+        if missing_tables:
+            show_tables_not_found_popup(missing_tables, had_success=True)
+        else:
+            show_tickets_created_popup()
+    else:
+        if missing_tables:
+            show_tables_not_found_popup(missing_tables, had_success=False)
 
 
 ctk.CTkButton(buttons_frame, text="Mute", width=140, height=40, command=mute_tables).pack(side="left", padx=(0, 10))
@@ -225,10 +327,22 @@ dt_type_dropdown.pack(pady=(5, 20), anchor="center")
 
 def create_downtime():
     play_sound()
-    table = table2_entry.get()
+    table = table2_entry.get().strip()
     start_time = start_time_entry.get()
     end_time = end_time_entry.get()
     game_id = gameid_entry.get()
+    if not table:
+        return
+
+    try:
+        current_table, _ = backend.getTable(table)
+    except Exception:
+        current_table = -1
+
+    if current_table == -1:
+        show_tables_not_found_popup([table], had_success=False)
+        return
+
     dt_type = next(v for label, v in DT_TYPE_OPTIONS if label == dt_type_var.get())
     backend.dt(table, start_time, end_time, game_id, dt_type)
     table2_entry.delete(0, "end")
@@ -308,11 +422,34 @@ def create_cleaning():
     tables = list(selected_tables_cleaning)
     start_time = cleaning_start_time_entry.get()
     end_time = cleaning_end_time_entry.get()
-    selected_tables_cleaning.clear()
+    valid_tables = []
+    missing_tables = []
+
+    for t in tables:
+        try:
+            current_table, _ = backend.getTable(t)
+        except Exception:
+            current_table = -1
+        if current_table == -1:
+            missing_tables.append(t)
+        else:
+            valid_tables.append(t)
+
+    for t in valid_tables:
+        if t in selected_tables_cleaning:
+            selected_tables_cleaning.remove(t)
     refresh_cleaning_tables_display()
-    for table in tables:
-        backend.dt(table, start_time, end_time, "", 4)
-    show_tickets_created_popup()
+
+    if valid_tables:
+        for table in valid_tables:
+            backend.dt(table, start_time, end_time, "", 4)
+        if missing_tables:
+            show_tables_not_found_popup(missing_tables, had_success=True)
+        else:
+            show_tickets_created_popup()
+    else:
+        if missing_tables:
+            show_tables_not_found_popup(missing_tables, had_success=False)
 
 
 ctk.CTkButton(cleaning_frame, text="Create Daily Cleaning", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_cleaning).pack(anchor="center")
