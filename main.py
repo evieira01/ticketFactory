@@ -1,6 +1,7 @@
 import customtkinter as ctk
 from tkinter import Listbox, Scrollbar
 from datetime import datetime
+import os
 import backend
 import pyperclip
 
@@ -9,7 +10,9 @@ def play_sound():
     # SOUND HERE
     try:
         import winsound
-        winsound.PlaySound("SystemAsterisk", winsound.SND_ALIAS)
+        media_dir = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Media")
+        sound_path = os.path.join(media_dir, "Speech On.wav")
+        winsound.PlaySound(sound_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
     except Exception:
         pass
     # SOUND HERE
