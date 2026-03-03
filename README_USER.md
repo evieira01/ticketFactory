@@ -1,0 +1,206 @@
+## Ticket Factory – User Guide
+
+This guide explains how to use **Ticket Factory**. It is written for regular users, not programmers.
+
+---
+
+## 1. What this tool does
+
+Ticket Factory helps you quickly:
+
+- Copy ready‑made messages for **muted tables** (no audio).
+- Create Jira tickets to **close tables**.
+- Create **Downtime (DT)** tickets for a table.
+- Create **Daily Cleaning** tickets for multiple tables.
+
+You work in three tabs:
+
+- **Mute/Close**
+- **Downtime**
+- **Daily Cleaning**
+
+A short sound and a small popup confirm when tickets/actions are triggered.
+
+---
+
+## 2. First‑time setup – PAT
+
+To allow Ticket Factory to talk to Jira, you need a **Personal Access Token (PAT)**.
+
+1. Open Ticket Factory.
+2. Click the **`PAT`** button in the top‑left.
+3. In the **PAT Settings** window, paste or type your Jira PAT.
+4. Click **Save**.
+
+The `PAT` button color:
+
+- **Green** – a PAT is stored and detected.
+- **Red** – no PAT or invalid; tickets will not work.
+
+You usually only need to set this once, or when your PAT changes.
+
+---
+
+## 3. Tab “Mute/Close”
+
+Use this tab when:
+
+- You need to **mute** tables (no audio) and send a message to Service Desk.
+- You need to **close** tables via Jira.
+
+### 3.1 Select tables
+
+1. In **“Enter Table Number”**, type a table number (example: `X234567`).
+2. Press **Enter** on your keyboard.
+3. The table appears in **“Selected Tables”**.
+4. Repeat for all tables you want to include.
+
+To **remove** a table from the list:
+
+- Double‑click the table in the list.
+
+### 3.2 Date and time
+
+- In **“Muted/closed time (YYYY‑MM‑DD HH:MM)”**, set when the action applies.
+- Example format: `2026-03-01 14:30`.
+
+### 3.3 Mute
+
+1. Select one or more tables.
+2. Set the date and time.
+3. Click **Mute**.
+
+What happens:
+
+- The app creates a ready message like:  
+  “Hello @servicedesk, please add sticky note for following tables operating with no audio: X123456, X234567. Thank you!”
+- The message is **copied to your clipboard**.
+- The selected tables list is cleared.
+- A small popup “Tickets created successfully.” appears for 1 second.
+- A short Windows sound plays.
+
+You then **paste** the message (Ctrl+V) into your chat or ticketing channel.
+
+### 3.4 Close
+
+1. Select one or more tables.
+2. Set the date and time.
+3. Click **Close**.
+
+What happens:
+
+- The app creates Jira **close** tickets for each selected table.
+- Uses the date and time you entered.
+- Clears the selected tables list.
+- Shows the success popup and plays the sound.
+
+---
+
+## 4. Tab “Downtime”
+
+Use this tab when you need a **Downtime (DT)** ticket for a single table.
+
+### 4.1 Fill in the fields
+
+- **Table Number** – one table (e.g. `X234567`).
+- **Start Time (YYYY‑MM‑DD HH:MM)** – when downtime starts/started.
+- **End Time (YYYY‑MM‑DD HH:MM)** – when downtime ends/ended.
+- **Game ID (Optional)** – fill in if you know it; otherwise you can leave it empty.
+- **DT Type** – choose one from the dropdown:
+  - **SOS**
+  - **T3 request**
+  - **Wheel re-level**
+  - **Layout Change**
+
+### 4.2 Create Downtime
+
+1. Check that all fields are correct.
+2. Click **Create Downtime**.
+
+What happens:
+
+- A Downtime ticket is created in Jira for that table.
+- The **Table Number** and **Game ID** boxes are cleared.
+- The popup appears and the sound plays.
+
+---
+
+## 5. Tab “Daily Cleaning”
+
+Use this tab to create **Daily Cleaning** tickets for **multiple tables** at once.
+
+### 5.1 Select tables
+
+1. In **“Enter Table Number”**, type a table number.
+2. Press **Enter**.
+3. The table appears in the **Selected Tables** list for Daily Cleaning.
+4. Repeat for all tables.
+
+To **remove** a table:
+
+- Double‑click it in the list.
+
+### 5.2 Date and time
+
+- **Start Time (YYYY‑MM‑DD HH:MM)** – when cleaning starts/started.
+- **End Time (YYYY‑MM‑DD HH:MM)** – when cleaning ends/ended.
+
+Use the same `year-month-day hour:minute` format as other tabs.
+
+### 5.3 Create Daily Cleaning
+
+1. Make sure the table list and times are correct.
+2. Click **Create Daily Cleaning**.
+
+What happens:
+
+- The app creates **one ticket per table** in the list, marked as Daily Cleaning.
+- The selected tables list is cleared.
+- The popup appears and the sound plays.
+
+---
+
+## 6. Sounds and popups
+
+When you press any of these buttons:
+
+- **Mute**
+- **Close**
+- **Create Downtime**
+- **Create Daily Cleaning**
+
+The app will:
+
+- Play a short Windows sound.
+- Show a **“Tickets created successfully.”** popup for about 1 second.
+
+If you do not hear sound, check:
+
+- Your speaker volume.
+- Windows system sound settings.
+
+The popup still confirms that the action ran, even if you do not hear the sound.
+
+---
+
+## 7. Troubleshooting
+
+**PAT button is red**
+
+- PAT is missing or invalid.  
+  → Click **PAT**, paste a valid Jira token, and click **Save**.
+
+**No tickets appear in Jira**
+
+- Check that:
+  - PAT button is green.
+  - Date and time are entered in `YYYY‑MM‑DD HH:MM` format.
+  - You are connected to the company network/VPN.
+
+**No sound but tickets work**
+
+- Check your computer volume and system sounds.
+- Rely on the popup as confirmation.
+
+If problems continue, contact your local technical support or the developer of Ticket Factory and mention any error messages you see in the console window (if it is visible).
+
