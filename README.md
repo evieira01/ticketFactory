@@ -1,6 +1,8 @@
-## Ticket Factory – User Guide
+# Ticket Factory
 
-This guide explains how to use **Ticket Factory**. It is written for regular users, not programmers.
+Ticket Factory is a small desktop tool that helps you create and send consistent Jira requests for table incidents (mute/close, downtime, daily cleaning) with just a few clicks.
+
+This README is written for **regular users**, not programmers.
 
 ---
 
@@ -9,7 +11,7 @@ This guide explains how to use **Ticket Factory**. It is written for regular use
 Ticket Factory helps you quickly:
 
 - Copy ready‑made messages for **muted tables** (no audio).
-- Create Jira tickets to **close tables**.
+- Send Jira requests related to **closing tables**.
 - Create **Downtime (DT)** tickets for a table.
 - Create **Daily Cleaning** tickets for multiple tables.
 
@@ -50,7 +52,7 @@ Use this tab when:
 
 ### 3.1 Select tables
 
-1. In **“Enter Table Number”**, type a table number (example: `X234567`).
+1. In **“Enter Table Number”**, type a table number (example: `1201`).
 2. Press **Enter** on your keyboard.
 3. The table appears in **“Selected Tables”**.
 4. Repeat for all tables you want to include.
@@ -73,7 +75,7 @@ To **remove** a table from the list:
 What happens:
 
 - The app creates a ready message like:  
-  “Hello @servicedesk, please add sticky note for following tables operating with no audio: X123456, X234567. Thank you!”
+  “Hello @servicedesk, please add sticky note for following tables operating with no audio: 1201, 2703, 1308. Thank you!”
 - The message is **copied to your clipboard**.
 - The selected tables list is cleared.
 - A small popup “Tickets created successfully.” appears for 1 second.
@@ -89,7 +91,7 @@ You then **paste** the message (Ctrl+V) into your chat or ticketing channel.
 
 What happens:
 
-- The app creates Jira **close** tickets for each selected table.
+- The app sends a request to Jira to create **close** tickets for each selected table.
 - Uses the date and time you entered.
 - Clears the selected tables list.
 - Shows the success popup and plays the sound.
@@ -102,7 +104,7 @@ Use this tab when you need a **Downtime (DT)** ticket for a single table.
 
 ### 4.1 Fill in the fields
 
-- **Table Number** – one table (e.g. `X234567`).
+- **Table Number** – one table (e.g. `1201`).
 - **Start Time (YYYY‑MM‑DD HH:MM)** – when downtime starts/started.
 - **End Time (YYYY‑MM‑DD HH:MM)** – when downtime ends/ended.
 - **Game ID (Optional)** – fill in if you know it; otherwise you can leave it empty.
@@ -119,7 +121,7 @@ Use this tab when you need a **Downtime (DT)** ticket for a single table.
 
 What happens:
 
-- A Downtime ticket is created in Jira for that table.
+- The app sends a request to Jira to create a Downtime ticket for that table.
 - The **Table Number** and **Game ID** boxes are cleared.
 - The popup appears and the sound plays.
 
@@ -131,7 +133,7 @@ Use this tab to create **Daily Cleaning** tickets for **multiple tables** at onc
 
 ### 5.1 Select tables
 
-1. In **“Enter Table Number”**, type a table number.
+1. In **“Enter Table Number”**, type a table number (for example: `1201`, `2703`, `1308`).
 2. Press **Enter**.
 3. The table appears in the **Selected Tables** list for Daily Cleaning.
 4. Repeat for all tables.
@@ -154,7 +156,7 @@ Use the same `year-month-day hour:minute` format as other tabs.
 
 What happens:
 
-- The app creates **one ticket per table** in the list, marked as Daily Cleaning.
+- The app sends a request to Jira to create **one ticket per table** in the list, marked as Daily Cleaning.
 - The selected tables list is cleared.
 - The popup appears and the sound plays.
 
@@ -179,7 +181,11 @@ If you do not hear sound, check:
 - Your speaker volume.
 - Windows system sound settings.
 
-The popup still confirms that the action ran, even if you do not hear the sound.
+Important:
+
+- The popup/sound only means that **this app successfully sent the request to Jira**.
+- It does **not** guarantee that Jira actually created the ticket.
+- An error might still appear in the console window even if the popup and sound appear.
 
 ---
 
