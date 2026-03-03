@@ -1,6 +1,6 @@
 # Ticket Factory
 
-Ticket Factory is a small desktop tool that helps you create and send consistent Jira requests for table incidents (mute/close, downtime, daily cleaning) with just a few clicks.
+Ticket Factory is a small desktop tool that helps you create and send consistent Jira tickets for table incidents (mute/close, downtime, daily cleaning) with just a few clicks. This is a quick guide on how to use it.
 
 This README is written for **regular users**, not programmers.
 
@@ -10,8 +10,8 @@ This README is written for **regular users**, not programmers.
 
 Ticket Factory helps you quickly:
 
-- Copy ready‑made messages for **muted tables** (no audio).
-- Send Jira requests related to **closing tables**.
+- Create tickets and copy ready‑made messages for **muted tables** (no audio).
+- Create Jira tickets related to **closing tables**.
 - Create **Downtime (DT)** tickets for a table.
 - Create **Daily Cleaning** tickets for multiple tables.
 
@@ -22,6 +22,8 @@ You work in three tabs:
 - **Daily Cleaning**
 
 A short sound and a small popup confirm when tickets/actions are triggered.
+
+> **Note on the console window:** When you open Ticket Factory, a console window will appear alongside the main UI. You can minimize it, but **do not close it** — it runs in the background to monitor the health of the program and capture any errors. Closing it will shut down the application. After clicking any action button, the created ticket will **automatically open in your browser** so you can double‑check it or take any additional actions if needed.
 
 ---
 
@@ -36,14 +38,14 @@ To allow Ticket Factory to talk to Jira, you need a **Personal Access Token (PAT
 
 The `PAT` button color:
 
-- **Green** – a PAT is stored and detected.
-- **Red** – no PAT or invalid; tickets will not work.
+- **Green** – a PAT is stored. Note: the app does not validate the token, so a green button means a PAT has been entered, but it could still be incorrect or expired.
+- **Red** – no PAT has been entered; tickets will not work.
 
 You usually only need to set this once, or when your PAT changes.
 
 ---
 
-## 3. Tab “Mute/Close”
+## 3. Tab "Mute/Close"
 
 Use this tab when:
 
@@ -52,9 +54,9 @@ Use this tab when:
 
 ### 3.1 Select tables
 
-1. In **“Enter Table Number”**, type a table number (example: `1201`).
+1. In **"Enter Table Number"**, type a table number (example: `1201`).
 2. Press **Enter** on your keyboard.
-3. The table appears in **“Selected Tables”**.
+3. The table appears in **"Selected Tables"**.
 4. Repeat for all tables you want to include.
 
 To **remove** a table from the list:
@@ -63,7 +65,7 @@ To **remove** a table from the list:
 
 ### 3.2 Date and time
 
-- In **“Muted/closed time (YYYY‑MM‑DD HH:MM)”**, set when the action applies.
+- In **"Muted/closed time (YYYY‑MM‑DD HH:MM)"**, set when the action applies.
 - Example format: `2026-03-01 14:30`.
 
 ### 3.3 Mute
@@ -76,11 +78,12 @@ What happens:
 
 - The app validates each table number.
 - For tables it recognizes, it creates a ready message like:  
-  “Hello @servicedesk, please add sticky note for following tables operating with no audio: 1201, 2703, 1308. Thank you!”
+  "Hello @servicedesk, please add sticky note for following tables operating with no audio: 1201, 2703, 1308. Thank you!"
 - The message (with only valid tables) is **copied to your clipboard**.
 - Only the valid tables are removed from the list; any invalid tables stay so you can fix them.
 - If some tables were not recognized, a popup appears listing those tables (and telling you that the message was still created for the others).
-- If all tables were valid, a small popup “Tickets created successfully.” appears for 1 second and a short Windows sound plays.
+- If all tables were valid, a small popup "Tickets created successfully." appears for 1 second and a short Windows sound plays.
+- The created ticket will **open in your browser** so you can review it or take further action.
 
 You then **paste** the message (Ctrl+V) into your chat or ticketing channel.
 
@@ -97,10 +100,11 @@ What happens:
 - Only the valid tables are removed from the list; any invalid tables stay so you can fix them.
 - If some tables were not recognized, a popup appears listing those tables and telling you that requests were still sent for the other tables.
 - If all tables were valid, it shows the success popup and plays the sound.
+- The created ticket(s) will **open in your browser** so you can review them or take further action.
 
 ---
 
-## 4. Tab “Downtime”
+## 4. Tab "Downtime"
 
 Use this tab when you need a **Downtime (DT)** ticket for a single table.
 
@@ -109,7 +113,7 @@ Use this tab when you need a **Downtime (DT)** ticket for a single table.
 - **Table Number** – one table (e.g. `1201`).
 - **Start Time (YYYY‑MM‑DD HH:MM)** – when downtime starts/started.
 - **End Time (YYYY‑MM‑DD HH:MM)** – when downtime ends/ended.
-- **Game ID (Optional)** – fill in if you know it; otherwise you can leave it empty.
+- **Game ID (Optional)** – if you provide a Game ID, the game resolution will automatically be set to **RESOLVED**. If that is not correct for your situation, please change it manually once the ticket is created.
 - **DT Type** – choose one from the dropdown:
   - **SOS**
   - **T3 request**
@@ -125,17 +129,18 @@ What happens:
 
 - The app checks that the table number exists.
 - If it does, it sends a request to Jira to create a Downtime ticket for that table, then clears the **Table Number** and **Game ID** boxes, and shows the popup and sound.
+- The created ticket will **open in your browser** so you can review it or take further action.
 - If the table number is not recognized, a popup appears telling you the table was not found and no request is sent.
 
 ---
 
-## 5. Tab “Daily Cleaning”
+## 5. Tab "Daily Cleaning"
 
 Use this tab to create **Daily Cleaning** tickets for **multiple tables** at once.
 
 ### 5.1 Select tables
 
-1. In **“Enter Table Number”**, type a table number (for example: `1201`, `2703`, `1308`).
+1. In **"Enter Table Number"**, type a table number (for example: `1201`, `2703`, `1308`).
 2. Press **Enter**.
 3. The table appears in the **Selected Tables** list for Daily Cleaning.
 4. Repeat for all tables.
@@ -163,6 +168,7 @@ What happens:
 - Only the valid tables are removed from the list; any invalid tables stay so you can fix them.
 - If some tables were not recognized, a popup appears listing those tables and telling you that requests were still sent for the other tables.
 - If all tables were valid, the popup appears and the sound plays.
+- The created tickets will **open in your browser** so you can review them or take further action.
 
 ---
 
@@ -178,7 +184,8 @@ When you press any of these buttons:
 The app will:
 
 - Play a short Windows sound.
-- Show a **“Tickets created successfully.”** popup for about 1 second.
+- Show a **"Tickets created successfully."** popup for about 1 second.
+- Open the created ticket(s) in your browser.
 
 If you do not hear sound, check:
 
@@ -197,21 +204,27 @@ Important:
 
 **PAT button is red**
 
-- PAT is missing or invalid.  
+- No PAT has been entered.  
   → Click **PAT**, paste a valid Jira token, and click **Save**.
+
+**PAT button is green but tickets are not being created**
+
+- A green button only means a PAT is stored — it may still be incorrect or expired.  
+  → Try generating a new PAT in Jira and pasting it into the app.  
+  → If it still does not work, contact **Eduardo Vieira** or **Alin Ciosici** on Slack.
 
 **No tickets appear in Jira**
 
 - Check that:
-  - PAT button is green.
   - Date and time are entered in `YYYY‑MM‑DD HH:MM` format.
   - You are connected to the company network/VPN.
-- If the console shows a large HTML page (for example, an Okta sign‑in screen) instead of a small JSON response, it means Jira asked for an interactive login instead of accepting the token; in that case, sign in to Jira/Okta in your browser or contact your Jira administrator to confirm the correct authentication method.
+- If the console shows a large HTML page (for example, an Okta sign‑in screen) instead of a small JSON response, it means Jira asked for an interactive login instead of accepting the token. Sign in to Jira/Okta in your browser, then try again or generate a new PAT.
 
 **No sound but tickets work**
 
 - Check your computer volume and system sounds.
-- Rely on the popup as confirmation.
+- Rely on the popup and browser opening as confirmation.
 
-If problems continue, contact your local technical support or the developer of Ticket Factory and mention any error messages you see in the console window (if it is visible).
+**Still having issues?**
 
+Generate a new PAT and paste it into the app. If the problem continues, reach out to **Eduardo Vieira** or **Alin Ciosici** on Slack and share any error messages visible in the console window.
