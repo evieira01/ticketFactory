@@ -56,15 +56,12 @@ def mute_request(table, floor, formatted_datetime, shift):
             "customfield_64651": [{"key": "BODATA-1413300"}],
             "customfield_64652": [{"key": floor}],
             "customfield_64653": [{"key": table}],
-            "customfield_64547": {"id": "91996"},
-            "customfield_18185": {"id": "20218"},
             "customfield_64242": {"id": "91582"},
             "customfield_64244": {"id": "91589"},
             "customfield_18156": date_only,
             "customfield_64643": formatted_datetime,
             "customfield_17258": {"id": "17707"},
-            #"customfield_22051": {"id": shift},
-            "customfield_22051": "not valid",
+            "customfield_22051": {"id": shift},
             "customfield_16861": date_only
         }
     }

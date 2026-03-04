@@ -243,7 +243,7 @@ def mute_tables():
         message = message[:-1] + ". Thank you!"
         print("Copied to clipboard: " + message)
         pyperclip.copy(message)
-        #backend.mute(valid_tables, datetime_entry.get())
+        backend.mute(valid_tables, datetime_entry.get())
 
         if missing_tables:
             show_tables_not_found_popup(missing_tables, had_success=True)
