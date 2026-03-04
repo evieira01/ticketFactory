@@ -46,9 +46,12 @@ def mute_request(table, floor, formatted_datetime, shift):
     payload = {
         "fields": {
             "project": {"id": "45030"},
-            "issuetype": {"id": "34102"},
+            "issuetype": {"id": "36"},
             "summary": "Table incident",
             "priority": {"id": "3"},
+            "customfield_64796": {"id": "92710"}, #incident -> sound off
+            "customfield_64799": {"id": "92723"}, #sound off details -> request by TM
+
             "customfield_54540": [{"key": "BODATA-1345079"}],
             "customfield_64651": [{"key": "BODATA-1413300"}],
             "customfield_64652": [{"key": floor}],
@@ -60,7 +63,8 @@ def mute_request(table, floor, formatted_datetime, shift):
             "customfield_18156": date_only,
             "customfield_64643": formatted_datetime,
             "customfield_17258": {"id": "17707"},
-            "customfield_22051": {"id": shift},
+            #"customfield_22051": {"id": shift},
+            "customfield_22051": "not valid",
             "customfield_16861": date_only
         }
     }
