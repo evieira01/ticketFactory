@@ -36,6 +36,11 @@ def setPAT(newPAT):
 
 
 # -----------TABLE DATA (loaded once at startup)------------
+def resource_path(filename):
+    if hasattr(sys, "_MEIPASS"):  # Running from PyInstaller bundle
+        return os.path.join(sys._MEIPASS, filename)
+    return os.path.join(os.path.abspath("."), filename)
+
 _TABLE_CONFIGS = {
     "2": ("juegosdeespectaculo.json", "BODATA-1508588"),
     "3": ("catalunya.json",           "BODATA-1508514"),
@@ -288,11 +293,6 @@ def dt(table, startTime, endTime, gameID, dt_type):
             )
         thread.start()
 
-
-def resource_path(filename):
-    if hasattr(sys, "_MEIPASS"):  # Running from PyInstaller bundle
-        return os.path.join(sys._MEIPASS, filename)
-    return os.path.join(os.path.abspath("."), filename)
 
 def getTable(x):
     table_key = str(x)
