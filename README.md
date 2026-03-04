@@ -31,9 +31,22 @@ A short sound and a small popup confirm when tickets/actions are triggered.
 
 To allow Ticket Factory to talk to Jira, you need a **Personal Access Token (PAT)**.
 
+### 2.1 Generate a PAT in Jira
+
+1. Open Jira in your browser.
+2. Click on your **profile photo** in the top‑right corner.
+3. Go to **Profile**.
+4. Click **Personal Access Tokens**.
+5. Click **Create token**.
+6. Give it a name (anything you like, e.g. `Ticket Factory`).
+7. If you want the token to never expire, **disable Automatic expiry**. Otherwise, set the number of days before it expires.
+8. Click **Create** and **copy the token** — you will not be able to see it again after closing that screen.
+
+### 2.2 Add the PAT to Ticket Factory
+
 1. Open Ticket Factory.
 2. Click the **`PAT`** button in the top‑left.
-3. In the **PAT Settings** window, paste or type your Jira PAT.
+3. In the **PAT Settings** window, paste your Jira PAT.
 4. Click **Save**.
 
 The `PAT` button color:
@@ -49,8 +62,8 @@ You usually only need to set this once, or when your PAT changes.
 
 Use this tab when:
 
-- You need to **mute** tables (no audio) and send a message to Service Desk.
-- You need to **close** tables via Jira.
+- You need to create a ticket for a **muted table** (no audio) and send a message to Service Desk.
+- You need to create a ticket for a **closed table** via Jira.
 
 ### 3.1 Select tables
 
@@ -85,7 +98,7 @@ What happens:
 - If all tables were valid, a small popup "Tickets created successfully." appears for 1 second and a short Windows sound plays.
 - The created ticket will **open in your browser** so you can review it or take further action.
 
-You then **paste** the message (Ctrl+V) into your chat or ticketing channel.
+You then **paste** the message (Ctrl+V) into CS channel.
 
 ### 3.4 Close
 
@@ -210,7 +223,7 @@ Important:
 **PAT button is green but tickets are not being created**
 
 - A green button only means a PAT is stored — it may still be incorrect or expired.  
-  → Try generating a new PAT in Jira and pasting it into the app.  
+  → Try generating a new PAT in Jira (see Section 2.1) and pasting it into the app.  
   → If it still does not work, contact **Eduardo Vieira** or **Alin Ciosici** on Slack.
 
 **No tickets appear in Jira**
@@ -227,4 +240,4 @@ Important:
 
 **Still having issues?**
 
-Generate a new PAT and paste it into the app. If the problem continues, reach out to **Eduardo Vieira** or **Alin Ciosici** on Slack and share any error messages visible in the console window.
+Generate a new PAT (see Section 2.1) and paste it into the app. If the problem continues, reach out to **Eduardo Vieira** or **Alin Ciosici** on Slack and share any error messages visible in the console window.
