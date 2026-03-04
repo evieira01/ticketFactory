@@ -8,6 +8,9 @@ import os
 import webbrowser
 import threading
 
+MAX_WORKERS = 10
+WORKER_SEMAPHORE = threading.Semaphore(MAX_WORKERS)
+
 JIRA_URL = "https://jira.evolution.com/rest/api/2/issue"
 JIRA_BROWSE_URL = "https://jira.evolution.com/browse/"
 
@@ -74,8 +77,9 @@ def _get_headers():
     }
 
 def _handle_response(response, caller="request"):
-    print("Status Code:", response.status_code)
-    print("Response:", response.text)
+    print("Status Code:", response.status_code) 
+    if not response.ok:
+        print("Response:", response.text) #Only log body if response != 2xx
     try:
         data = response.json()
     except ValueError:
@@ -102,134 +106,154 @@ def get_shift(dt_utc):
 
 
 def mute_request(table, floor, formatted_datetime, shift):
-    date_only = formatted_datetime[:10]
-    payload = {
-        "fields": {
-            "project": {"id": "45030"},
-            "issuetype": {"id": "36"},
-            "summary": "Table incident",
-            "priority": {"id": "3"},
-            "customfield_64796": {"id": "92710"},  # incident -> sound off
-            "customfield_64799": {"id": "92723"},  # sound off details -> request by TM
-            "customfield_54540": [{"key": "BODATA-1345079"}],
-            "customfield_64651": [{"key": "BODATA-1413300"}],
-            "customfield_64652": [{"key": floor}],
-            "customfield_64653": [{"key": table}],
-            "customfield_64242": {"id": "91582"},
-            "customfield_64244": {"id": "91589"},
-            "customfield_18156": date_only,
-            "customfield_64643": formatted_datetime,
-            "customfield_17258": {"id": "17707"},
-            "customfield_22051": {"id": shift},
-            "customfield_16861": date_only
+    with WORKER_SEMAPHORE:
+        date_only = formatted_datetime[:10]
+        payload = {
+            "fields": {
+                "project": {"id": "45030"},
+                "issuetype": {"id": "36"},
+                "summary": "Table incident",
+                "priority": {"id": "3"},
+                "customfield_64796": {"id": "92710"},  # incident -> sound off
+                "customfield_64799": {"id": "92723"},  # sound off details -> request by TM
+                "customfield_54540": [{"key": "BODATA-1345079"}],
+                "customfield_64651": [{"key": "BODATA-1413300"}],
+                "customfield_64652": [{"key": floor}],
+                "customfield_64653": [{"key": table}],
+                "customfield_64242": {"id": "91582"},
+                "customfield_64244": {"id": "91589"},
+                "customfield_18156": date_only,
+                "customfield_64643": formatted_datetime,
+                "customfield_17258": {"id": "17707"},
+                "customfield_22051": {"id": shift},
+                "customfield_16861": date_only
+            }
         }
-    }
-    response = requests.post(JIRA_URL, headers=_get_headers(), json=payload)
-    _handle_response(response, "mute_request")
-
-def close_request(table, floor, formatted_datetime, shift, tableName):
-    date_only = formatted_datetime[:10]
-    payload = {
-        "fields": {
-            "project": {"id": "45030"},
-            "issuetype": {"id": "36"},
-            "summary": "Table incident",
-            "priority": {"id": "3"},
-            "customfield_64796": {"id": "92709"},
-            "customfield_64862": {"id": "93202"},
-            "customfield_64801": [{"id": "92737"}],
-            "customfield_18186": [{"id": "93276"}],
-            "customfield_54540": [{"key": "BODATA-1345079"}],
-            "customfield_64651": [{"key": "BODATA-1413300"}],
-            "customfield_64652": [{"key": floor}],
-            "customfield_64653": [{"key": table}],
-            "customfield_65442": tableName,
-            "customfield_64242": {"id": "91582"},
-            "customfield_64244": {"id": "91589"},
-            "customfield_18156": date_only,
-            "customfield_17258": {"id": "17706"},
-            "customfield_12763": [{"id": "30602"}],
-            "customfield_64644": formatted_datetime,
-            "customfield_22051": {"id": shift},
-            "customfield_16861": date_only
-        }
-    }
-    response = requests.post(JIRA_URL, headers=_get_headers(), json=payload)
-    _handle_response(response, "close_request")
-
-def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableName):
-    date_only = startTime[:10]
-    match dt_type:
-        case 0: type_code = "92759"  # SOS
-        case 1: type_code = "93285"  # T3
-        case 2: type_code = "93286"  # Wheel
-        case 3: type_code = "93273"  # Layout
-        case _:
-            print("[REQUEST] Invalid type:", dt_type)
+        try:
+            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
+            _handle_response(response, "mute_request")
+        except requests.RequestException as e:
+            print(f"[BACKEND] Network error: {e}")
             return -1
 
-    payload = {
-        "fields": {
-            "project": {"id": "45030"},
-            "issuetype": {"id": "36"},
-            "summary": "Table incident",
-            "priority": {"id": "3"},
-            "customfield_64796": {"id": "92709"},
-            "customfield_64862": {"id": "93202"},
-            "customfield_64801": [{"id": "92737"}],
-            "customfield_18186": [{"id": type_code}],
-            "customfield_65442": tableName,
-            "customfield_54048": [gameID],
-            "customfield_54540": [{"key": "BODATA-1345079"}],
-            "customfield_64651": [{"key": "BODATA-1413300"}],
-            "customfield_64652": [{"key": floor}],
-            "customfield_64653": [{"key": table}],
-            "customfield_64242": {"id": "91583"},
-            "customfield_64244": {"id": "91588"},
-            "customfield_18156": date_only,
-            "customfield_17258": {"id": "17706"},
-            "customfield_12763": [{"id": "30602"}],
-            "customfield_64644": startTime,
-            "customfield_64645": endTime,
-            "customfield_22051": {"id": shift},
-            "customfield_16861": date_only
+def close_request(table, floor, formatted_datetime, shift, tableName):
+    with WORKER_SEMAPHORE:
+        date_only = formatted_datetime[:10]
+        payload = {
+            "fields": {
+                "project": {"id": "45030"},
+                "issuetype": {"id": "36"},
+                "summary": "Table incident",
+                "priority": {"id": "3"},
+                "customfield_64796": {"id": "92709"},
+                "customfield_64862": {"id": "93202"},
+                "customfield_64801": [{"id": "92737"}],
+                "customfield_18186": [{"id": "93276"}],
+                "customfield_54540": [{"key": "BODATA-1345079"}],
+                "customfield_64651": [{"key": "BODATA-1413300"}],
+                "customfield_64652": [{"key": floor}],
+                "customfield_64653": [{"key": table}],
+                "customfield_65442": tableName,
+                "customfield_64242": {"id": "91582"},
+                "customfield_64244": {"id": "91589"},
+                "customfield_18156": date_only,
+                "customfield_17258": {"id": "17706"},
+                "customfield_12763": [{"id": "30602"}],
+                "customfield_64644": formatted_datetime,
+                "customfield_22051": {"id": shift},
+                "customfield_16861": date_only
+            }
         }
-    }
-    if gameID.strip():
-        payload["fields"]["customfield_64243"] = {"id": "91586"}
+        try:
+            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
+            _handle_response(response, "close_request")
+        except requests.RequestException as e:
+            print(f"[BACKEND] Network error: {e}")
+            return -1
 
-    response = requests.post(JIRA_URL, headers=_get_headers(), json=payload)
-    _handle_response(response, "dt_request")
+def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableName):
+    with WORKER_SEMAPHORE:
+        date_only = startTime[:10]
+        match dt_type:
+            case 0: type_code = "92759"  # SOS
+            case 1: type_code = "93285"  # T3
+            case 2: type_code = "93286"  # Wheel
+            case 3: type_code = "93273"  # Layout
+            case _:
+                print("[REQUEST] Invalid type:", dt_type)
+                return -1
+
+        payload = {
+            "fields": {
+                "project": {"id": "45030"},
+                "issuetype": {"id": "36"},
+                "summary": "Table incident",
+                "priority": {"id": "3"},
+                "customfield_64796": {"id": "92709"},
+                "customfield_64862": {"id": "93202"},
+                "customfield_64801": [{"id": "92737"}],
+                "customfield_18186": [{"id": type_code}],
+                "customfield_65442": tableName,
+                "customfield_54048": [gameID],
+                "customfield_54540": [{"key": "BODATA-1345079"}],
+                "customfield_64651": [{"key": "BODATA-1413300"}],
+                "customfield_64652": [{"key": floor}],
+                "customfield_64653": [{"key": table}],
+                "customfield_64242": {"id": "91583"},
+                "customfield_64244": {"id": "91588"},
+                "customfield_18156": date_only,
+                "customfield_17258": {"id": "17706"},
+                "customfield_12763": [{"id": "30602"}],
+                "customfield_64644": startTime,
+                "customfield_64645": endTime,
+                "customfield_22051": {"id": shift},
+                "customfield_16861": date_only
+            }
+        }
+        if gameID.strip():
+            payload["fields"]["customfield_64243"] = {"id": "91586"}
+
+        try:
+            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
+            _handle_response(response, "dt_request")
+        except requests.RequestException as e:
+            print(f"[BACKEND] Network error: {e}")
+            return -1
 
 def cleaning_request(table, floor, startTime, endTime, gameID, shift, tableName):
-    date_only = startTime[:10]
-    payload = {
-        "fields": {
-            "project": {"id": "45030"},
-            "issuetype": {"id": "36"},
-            "summary": "Table incident",
-            "priority": {"id": "3"},
-            "customfield_64796": {"id": "92707"},
-            "customfield_64797": {"id": "92712"},  # table closed
-            "customfield_64801": [{"id": "92737"}],
-            "customfield_65442": tableName,
-            "customfield_54540": [{"key": "BODATA-1345079"}],
-            "customfield_64651": [{"key": "BODATA-1413300"}],
-            "customfield_64652": [{"key": floor}],
-            "customfield_64653": [{"key": table}],
-            "customfield_64242": {"id": "91583"},
-            "customfield_64244": {"id": "91588"},
-            "customfield_18156": date_only,
-            "customfield_17258": {"id": "17706"},
-            "customfield_12763": [{"id": "30602"}],
-            "customfield_64644": startTime,
-            "customfield_64645": endTime,
-            "customfield_22051": {"id": shift},
-            "customfield_16861": date_only
+    with WORKER_SEMAPHORE:
+        date_only = startTime[:10]
+        payload = {
+            "fields": {
+                "project": {"id": "45030"},
+                "issuetype": {"id": "36"},
+                "summary": "Table incident",
+                "priority": {"id": "3"},
+                "customfield_64796": {"id": "92707"},
+                "customfield_64797": {"id": "92712"},  # table closed
+                "customfield_64801": [{"id": "92737"}],
+                "customfield_65442": tableName,
+                "customfield_54540": [{"key": "BODATA-1345079"}],
+                "customfield_64651": [{"key": "BODATA-1413300"}],
+                "customfield_64652": [{"key": floor}],
+                "customfield_64653": [{"key": table}],
+                "customfield_64242": {"id": "91583"},
+                "customfield_64244": {"id": "91588"},
+                "customfield_18156": date_only,
+                "customfield_17258": {"id": "17706"},
+                "customfield_12763": [{"id": "30602"}],
+                "customfield_64644": startTime,
+                "customfield_64645": endTime,
+                "customfield_22051": {"id": shift},
+                "customfield_16861": date_only
+            }
         }
-    }
-    response = requests.post(JIRA_URL, headers=_get_headers(), json=payload)
-    _handle_response(response, "cleaning_request")
+        try:
+            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
+            _handle_response(response, "cleaning_request")
+        except requests.RequestException as e:
+            print(f"[BACKEND] Network error: {e}")
+            return -1
 
 
 def mute(tables, startTime):
@@ -245,7 +269,8 @@ def mute(tables, startTime):
         else:
             thread = threading.Thread(
                 target=mute_request,
-                args=(currentTable, currentGF, formatted, shift)
+                args=(currentTable, currentGF, formatted, shift),
+                daemon=True
             )
             thread.start()
 
@@ -263,7 +288,8 @@ def close(tables, startTime):
             tableName = TABLE_NAMES.get(x, -1)
             thread = threading.Thread(
                 target=close_request,
-                args=(currentTable, currentGF, formatted, shift, tableName)
+                args=(currentTable, currentGF, formatted, shift, tableName),
+                daemon=True
             )
             thread.start()
 
@@ -284,17 +310,21 @@ def dt(table, startTime, endTime, gameID, dt_type):
         if dt_type != 4:
             thread = threading.Thread(
                 target=dt_request,
-                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, dt_type, tableName)
+                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, dt_type, tableName),
+                daemon=True
             )
         else:
             thread = threading.Thread(
                 target=cleaning_request,
-                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, tableName)
+                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, tableName),
+                daemon=True
             )
         thread.start()
 
 
 def getTable(x):
+    if(len(x) < 2):
+        return -1, None #prevent that numbers <2 digts crashes the app
     table_key = str(x)
     config = TABLE_MAPS.get(x[1])
     if config is None:
