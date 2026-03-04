@@ -1,4 +1,4 @@
-curl -X POST "https://jira.evolution.com/rest/api/2/issue" -H "Authorization: Bearer NDcyOTM3MDgyNzgyOs8dpn/qN3H3n6u6mb9UxkiRXGMr" -H "Content-Type: application/json" -d @payload.json
+Useful info to construct payload:
 
 pid: "45030"
 issueTypeId: "34102"
