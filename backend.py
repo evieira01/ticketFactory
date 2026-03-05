@@ -153,6 +153,7 @@ def close_request(table, floor, formatted_datetime, shift, tableName):
                 "customfield_64651": [{"key": "BODATA-1413300"}],
                 "customfield_64652": [{"key": floor}],
                 "customfield_64653": [{"key": table}],
+                "customfield_51948": "Madrid Studio",
                 "customfield_65442": tableName,
                 "customfield_64242": {"id": "91582"},
                 "customfield_64244": {"id": "91589"},
@@ -193,6 +194,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
                 "customfield_64862": {"id": "93202"},
                 "customfield_64801": [{"id": "92737"}],
                 "customfield_18186": [{"id": type_code}],
+                "customfield_51948": "Madrid Studio",
                 "customfield_65442": tableName,
                 "customfield_54048": [gameID],
                 "customfield_54540": [{"key": "BODATA-1345079"}],
@@ -232,6 +234,7 @@ def cleaning_request(table, floor, startTime, endTime, gameID, shift, tableName)
                 "customfield_64796": {"id": "92707"},
                 "customfield_64797": {"id": "92712"},  # table closed
                 "customfield_64801": [{"id": "92737"}],
+                "customfield_51948": "Madrid Studio",
                 "customfield_65442": tableName,
                 "customfield_54540": [{"key": "BODATA-1345079"}],
                 "customfield_64651": [{"key": "BODATA-1413300"}],
