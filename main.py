@@ -28,8 +28,17 @@ root.title("Ticket Factory")
 root.geometry("400x560")
 root.resizable(False, False)
 
+# ------------------ SCREENS ------------------ #
+# Only one of these frames is visible at a time.
+menu_frame = ctk.CTkFrame(root, fg_color="transparent")
+downtime_frame = ctk.CTkFrame(root, fg_color="transparent")
+payouts_frame = ctk.CTkFrame(root, fg_color="transparent")
+
+# Start on main menu
+menu_frame.pack(expand=True, fill="both")
+
 # ------------------ TOP BAR (PAT) ------------------ #
-top_frame = ctk.CTkFrame(root, fg_color="transparent")
+top_frame = ctk.CTkFrame(downtime_frame, fg_color="transparent")
 top_frame.pack(fill="x", padx=20, pady=(15, 5))
 
 
@@ -133,11 +142,58 @@ def update_pat_button():
         pat_button.configure(fg_color="#c0392b", hover_color="#a93226")
 
 
-pat_button = ctk.CTkButton(top_frame, text="PAT", width=80, command=open_pat_window)
-pat_button.pack()
+def show_menu():
+    menu_frame.pack_forget()
+    downtime_frame.pack_forget()
+    payouts_frame.pack_forget()
+    menu_frame.pack(expand=True, fill="both")
+    # Keep a comfortable default size when on the main menu
+    root.geometry("400x560")
 
-# ------------------ TABBED INTERFACE ------------------ #
-tabview = ctk.CTkTabview(root, width=360, border_width=1, border_color=("gray70", "gray30"))
+
+def show_downtimes():
+    menu_frame.pack_forget()
+    payouts_frame.pack_forget()
+    downtime_frame.pack(expand=True, fill="both")
+    # Ensure window size matches the currently selected downtime tab
+    on_tab_change()
+
+
+def show_payouts():
+    menu_frame.pack_forget()
+    downtime_frame.pack_forget()
+    payouts_frame.pack(expand=True, fill="both")
+    root.geometry("760x550")
+
+
+back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
+back_button.pack(side="left", padx=(0, 10))
+
+pat_button = ctk.CTkButton(top_frame, text="PAT", width=80, command=open_pat_window)
+pat_button.pack(side="left")
+
+# ------------------ TABBED INTERFACE (DOWNTIMES SCREEN) ------------------ #
+# Window size per tab (width x height). Change these to fit each tab's content.
+TAB_SIZES = {
+    "Mute/Close": "400x560",
+    "Downtime": "400x600",
+    "Daily Cleaning": "400x600",
+}
+
+
+def on_tab_change():
+    selected_tab = tabview.get()
+    geometry = TAB_SIZES.get(selected_tab, "400x560")
+    root.geometry(geometry)
+
+
+tabview = ctk.CTkTabview(
+    downtime_frame,
+    width=360,
+    border_width=1,
+    border_color=("gray70", "gray30"),
+    command=on_tab_change,
+)
 tabview.pack(expand=True, fill="both", padx=20, pady=(5, 20))
 
 tab_mute_close = tabview.add("Mute/Close")
@@ -453,6 +509,135 @@ def create_cleaning():
 
 
 ctk.CTkButton(cleaning_frame, text="Create Daily Cleaning", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_cleaning).pack(anchor="center")
+
+# ------------------ MAIN MENU LAYOUT ------------------ #
+menu_title = ctk.CTkLabel(
+    menu_frame,
+    text="Ticket Factory",
+    font=ctk.CTkFont(size=22, weight="bold"),
+)
+menu_title.pack(pady=(40, 20))
+
+menu_subtitle = ctk.CTkLabel(
+    menu_frame,
+    text="Choose a module:",
+    font=ctk.CTkFont(size=14),
+)
+menu_subtitle.pack(pady=(0, 10))
+
+ctk.CTkButton(
+    menu_frame,
+    text="Payouts",
+    width=220,
+    height=48,
+    font=ctk.CTkFont(size=16, weight="bold"),
+    command=show_payouts,
+).pack(pady=10)
+
+ctk.CTkButton(
+    menu_frame,
+    text="Downtimes",
+    width=220,
+    height=48,
+    font=ctk.CTkFont(size=16, weight="bold"),
+    command=show_downtimes,
+).pack(pady=10)
+
+
+# ------------------ PAYOUTS SCREEN LAYOUT (layout only, no logic) ------------------ #
+payouts_inner = ctk.CTkFrame(payouts_frame, fg_color="transparent")
+payouts_inner.pack(expand=True, fill="both", padx=10, pady=10)
+
+payouts_top = ctk.CTkFrame(payouts_inner, fg_color="transparent")
+payouts_top.pack(fill="x", pady=(0, 10))
+
+ctk.CTkLabel(
+    payouts_top,
+    text="Payouts",
+    font=ctk.CTkFont(size=20, weight="bold"),
+).pack(side="left")
+
+ctk.CTkButton(
+    payouts_top,
+    text="Back",
+    width=80,
+    command=show_menu,
+).pack(side="right")
+
+# Left panel: instructions (copied layout style from EzBulk)
+payouts_instruction_frame = ctk.CTkFrame(
+    payouts_inner, width=300, height=250, fg_color="#333333"
+)
+payouts_instruction_frame.place(x=20, y=50)
+
+payouts_instruction_text = (
+    "Payouts module layout (placeholder).\n\n"
+    "Here you could show instructions\n"
+    "for how to prepare payout data\n"
+    "before generating requests."
+)
+ctk.CTkLabel(
+    payouts_instruction_frame,
+    text=payouts_instruction_text,
+    justify="left",
+).pack(padx=10, pady=(10, 20), fill="both", expand=True)
+
+# Right panel: user inputs (similar layout to EzBulk, disabled for now)
+payouts_input_frame = ctk.CTkFrame(payouts_inner, width=250, height=300)
+payouts_input_frame.grid_propagate(False)
+payouts_input_frame.place(x=400, y=50)
+
+ctk.CTkLabel(payouts_input_frame, text="Enter name:").pack(anchor="w", padx=10, pady=2)
+ctk.CTkEntry(payouts_input_frame).pack(fill="x", padx=10, pady=2)
+
+ctk.CTkLabel(payouts_input_frame, text="Reason / notes:").pack(anchor="w", padx=10, pady=2)
+ctk.CTkTextbox(payouts_input_frame, height=80).pack(fill="both", padx=10, pady=5, expand=True)
+
+ctk.CTkLabel(payouts_input_frame, text="Position").pack(anchor="w", padx=10, pady=2)
+ctk.CTkComboBox(
+    payouts_input_frame,
+    values=["Agent", "Team Lead", "Custom"],
+).pack(fill="x", padx=10, pady=10)
+
+# Bottom: file selection & status (buttons disabled, layout only)
+payouts_file_frame = ctk.CTkFrame(payouts_inner, width=350, height=100)
+payouts_file_frame.place(x=20, y=280)
+
+ctk.CTkLabel(payouts_file_frame, text="Select file (layout only):").pack(anchor="w", padx=10, pady=2)
+ctk.CTkEntry(payouts_file_frame, width=40, state="disabled").pack(padx=10, pady=2, fill="x")
+
+payouts_button_frame = ctk.CTkFrame(payouts_file_frame)
+payouts_button_frame.pack(fill="x", padx=10, pady=5)
+
+ctk.CTkButton(
+    payouts_button_frame,
+    text="Browse",
+    state="disabled",
+    corner_radius=20,
+).pack(side="left", padx=5)
+
+ctk.CTkButton(
+    payouts_button_frame,
+    text="Refresh",
+    state="disabled",
+    corner_radius=20,
+).pack(side="left", padx=5)
+
+ctk.CTkLabel(
+    payouts_inner,
+    text="Status: (placeholder, no functionality yet).",
+    fg_color="transparent",
+).place(x=20, y=380)
+
+ctk.CTkButton(
+    payouts_inner,
+    text="Continue",
+    state="disabled",
+    corner_radius=20,
+    width=120,
+    height=50,
+).place(x=500, y=410)
+
 
 # ------------------ INIT ------------------ #
 update_pat_button()
