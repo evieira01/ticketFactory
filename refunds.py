@@ -1,20 +1,6 @@
 from openpyxl import load_workbook
 import os
 import secrets
-import backend
-
-# ---------- Configuration ----------
-
-# Dynamic variables
-code = ""
-excelFile = "test.xlsx"
-ft = ["TCGF601 (subtcgf601000001)", "TCGF503 (subtcgf503000001)"]
-fullName = "Eduardo Vieira de Goes Silva"
-description = ("Wrong result entered into the system: [BANKER] instead of [TIE]. "
-               "As a result, the player(-s) were overpaid or underpaid according to the invalid game result.")
-
-wb = load_workbook(excelFile)
-ws = wb["Per Game"]
 
 
 # ---------- Helper Functions ----------
@@ -28,7 +14,7 @@ def parse_amount(value):
     return float(str(value).replace(",", "").strip())
 
 
-def new_casino(casino_name, output):
+def new_casino(casino_name, output, description):
     file_name = f"/factory/{output}/{casino_name}.txt"
     with open(file_name, "w", encoding="utf-8") as file:
         file.write("Dear Casino Team,\n\n")
@@ -51,25 +37,34 @@ def write_player_info(file, row_data, amount_label="Amount to credit"):
     file.write(f"{amount_label}: {safe(row_data[11])} {safe(row_data[6])}\n\n")
 
 
-def construct_text(file_name, credit_rows, debit_rows):
+def construct_text(file_name, credit_rows, debit_rows, ws, ft, fullName):
     casino_name = os.path.splitext(os.path.basename(file_name))[0]
     with open(file_name, "a", encoding="utf-8") as file:
-        #credit
+        # credit
         if credit_rows:
-            header = ("Following player was credited" 
-                      if casino_name in ft 
-                      else "Please decide whether you would like to proceed with crediting the players")
+            header = (
+                "Following player was credited"
+                if casino_name in ft
+                else "Please decide whether you would like to proceed with crediting the players"
+            )
             file.write(header + ":\n\n")
             for row_idx in credit_rows:
-                row_data = [ws.cell(row=row_idx, column=i).value for i in range(1, ws.max_column + 1)]
+                row_data = [
+                    ws.cell(row=row_idx, column=i).value
+                    for i in range(1, ws.max_column + 1)
+                ]
                 write_player_info(file, row_data, amount_label="Amount to credit")
-
-        #debit
+        # debit
         if debit_rows:
-            file.write("Please decide if you would like to proceed with debiting the players who won according to the invalid game outcome:\n\n")
+            file.write(
+                "Please decide if you would like to proceed with debiting the players who won according to the invalid game outcome:\n\n"
+            )
             for row_idx in debit_rows:
-                row_data = [ws.cell(row=row_idx, column=i).value for i in range(1, ws.max_column + 1)]
-                row_data[11] = -parse_amount(row_data[11])  # debit amount as negative
+                row_data = [
+                    ws.cell(row=row_idx, column=i).value
+                    for i in range(1, ws.max_column + 1)
+                ]
+                row_data[11] = -parse_amount(row_data[11])
                 write_player_info(file, row_data, amount_label="Amount to debit")
         file.write("We apologize for the inconvenience.\n")
         file.write("Regards,\n")
@@ -77,9 +72,29 @@ def construct_text(file_name, credit_rows, debit_rows):
 
 
 # ---------- Main Processing ----------
-def generateDescriptions():
+
+def generateDescriptions(excelFile, ft, fullName, description):
+    """
+    excelFile : str
+        Path to the Excel file containing the refund data.
+
+    ft : list[str]
+        List of FT casinos
+
+    fullName : str
+        Full name of SSS
+
+    description : str
+        Description for the payout
+
+        
+    Returns -> A randomly generated folder name containing all produced .txt files.
+    """
+    wb = load_workbook(excelFile)
+    ws = wb["Per Game"]
+
     folder_name = secrets.token_hex(10)
-    os.makedirs(f'/factory/{folder_name}', exist_ok=True)
+    os.makedirs(f"/factory/{folder_name}", exist_ok=True)
 
     current_casino = None
     credit_rows = []
@@ -93,15 +108,17 @@ def generateDescriptions():
         # Case 1: New casino row
         if not is_empty(col1) and is_empty(col5):
             if current_casino:
-                construct_text(file_name, credit_rows, debit_rows)
+                construct_text(file_name, credit_rows, debit_rows, ws, ft, fullName)
             current_casino = col1
-            credit_rows, debit_rows = [], []
-            file_name = new_casino(current_casino, folder_name)
+            credit_rows = []
+            debit_rows = []
+
+            file_name = new_casino(current_casino, folder_name, description)
 
         # Case 2: Player row
         elif is_empty(col1) and not is_empty(col5):
             if current_casino:
-                ws.cell(row=row_idx, column=1).value = current_casino  # optional: inherit casino
+                ws.cell(row=row_idx, column=1).value = current_casino
                 amount = parse_amount(col12)
                 if amount > 0:
                     credit_rows.append(row_idx)
@@ -111,9 +128,8 @@ def generateDescriptions():
         # Case 3: End of relevant data
         elif is_empty(col1) and is_empty(col5):
             if current_casino:
-                construct_text(file_name, credit_rows, debit_rows)
+                construct_text(file_name, credit_rows, debit_rows, ws, ft, fullName)
             break
 
-    # Save workbook optionally to a new file
-    wb.save(f'test_{folder_name}.xlsx')
+    wb.save(f"test_{folder_name}.xlsx")
     return folder_name
