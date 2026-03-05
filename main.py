@@ -163,7 +163,7 @@ def show_payouts():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     payouts_frame.pack(expand=True, fill="both")
-    root.geometry("760x550")
+    root.geometry("650x700")
 
 
 back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
@@ -564,49 +564,15 @@ ctk.CTkButton(
     command=show_menu,
 ).pack(side="right")
 
-# Left panel: instructions (copied layout style from EzBulk)
-payouts_instruction_frame = ctk.CTkFrame(
-    payouts_inner, width=300, height=250, fg_color="#333333"
-)
-payouts_instruction_frame.place(x=20, y=50)
+# Left side: file selection, buttons, status, then "Before you start..." box, then Game type under that box
+payouts_file_frame = ctk.CTkFrame(payouts_inner, width=350, fg_color="transparent")
+payouts_file_frame.place(x=20, y=50)
 
-payouts_instruction_text = (
-    "Payouts module layout (placeholder).\n\n"
-    "Here you could show instructions\n"
-    "for how to prepare payout data\n"
-    "before generating requests."
-)
-ctk.CTkLabel(
-    payouts_instruction_frame,
-    text=payouts_instruction_text,
-    justify="left",
-).pack(padx=10, pady=(10, 20), fill="both", expand=True)
+ctk.CTkLabel(payouts_file_frame, text="Select xlsx file:").pack(anchor="w", padx=10, pady=2)
+payouts_file_entry = ctk.CTkEntry(payouts_file_frame, width=40, state="disabled")
+payouts_file_entry.pack(padx=10, pady=2, fill="x")
 
-# Right panel: user inputs (similar layout to EzBulk, disabled for now)
-payouts_input_frame = ctk.CTkFrame(payouts_inner, width=250, height=300)
-payouts_input_frame.grid_propagate(False)
-payouts_input_frame.place(x=400, y=50)
-
-ctk.CTkLabel(payouts_input_frame, text="Enter name:").pack(anchor="w", padx=10, pady=2)
-ctk.CTkEntry(payouts_input_frame).pack(fill="x", padx=10, pady=2)
-
-ctk.CTkLabel(payouts_input_frame, text="Reason / notes:").pack(anchor="w", padx=10, pady=2)
-ctk.CTkTextbox(payouts_input_frame, height=80).pack(fill="both", padx=10, pady=5, expand=True)
-
-ctk.CTkLabel(payouts_input_frame, text="Position").pack(anchor="w", padx=10, pady=2)
-ctk.CTkComboBox(
-    payouts_input_frame,
-    values=["Agent", "Team Lead", "Custom"],
-).pack(fill="x", padx=10, pady=10)
-
-# Bottom: file selection & status (buttons disabled, layout only)
-payouts_file_frame = ctk.CTkFrame(payouts_inner, width=350, height=100)
-payouts_file_frame.place(x=20, y=280)
-
-ctk.CTkLabel(payouts_file_frame, text="Select file (layout only):").pack(anchor="w", padx=10, pady=2)
-ctk.CTkEntry(payouts_file_frame, width=40, state="disabled").pack(padx=10, pady=2, fill="x")
-
-payouts_button_frame = ctk.CTkFrame(payouts_file_frame)
+payouts_button_frame = ctk.CTkFrame(payouts_file_frame, fg_color="transparent")
 payouts_button_frame.pack(fill="x", padx=10, pady=5)
 
 ctk.CTkButton(
@@ -625,18 +591,120 @@ ctk.CTkButton(
 
 ctk.CTkLabel(
     payouts_inner,
-    text="Status: (placeholder, no functionality yet).",
+    text="Status: File not selected.",
     fg_color="transparent",
-).place(x=20, y=380)
+).place(x=20, y=155)
 
+# "Before you start, rename the columns..." box
+payouts_instruction_frame = ctk.CTkFrame(
+    payouts_inner, width=350, height=250, fg_color="#333333"
+)
+payouts_instruction_frame.place(x=20, y=180)
+
+payouts_instruction_text = (
+    "The columns should be detected automatically.\n"
+    "If the columns are not detected automatically, \nyou can rename the columns as follows:\n\n"
+    "Casino Name → casino_name\n"
+    "External Player ID → extplayerid\n"
+    "Screen name → screen_name\n"
+    "Player Currency → currency\n"
+    "Transaction IDs → transactions\n"
+    "Player Stake → stake\n"
+    "Player Refund → total_refund\n\n"
+    "Optional:\n"
+    "Player Game ID → player_game_id"
+)
+ctk.CTkLabel(
+    payouts_instruction_frame,
+    text=payouts_instruction_text,
+    justify="left",
+).pack(padx=10, pady=(10, 20), fill="both", expand=True)
+
+# Game type UNDER the "Before you start..." box
+payouts_format_var = ctk.StringVar(value="OLD")
+payouts_game_type_frame = ctk.CTkFrame(payouts_inner, fg_color="transparent")
+payouts_game_type_frame.place(x=20, y=435)
+ctk.CTkLabel(payouts_game_type_frame, text="Game type").pack(anchor="w")
+payouts_format_radios = ctk.CTkFrame(payouts_game_type_frame, fg_color="transparent")
+payouts_format_radios.pack(anchor="w", pady=(2, 0))
+ctk.CTkRadioButton(
+    payouts_format_radios,
+    text="Multiple games (OLD)",
+    variable=payouts_format_var,
+    value="OLD",
+).pack(side="left", padx=(0, 10))
+ctk.CTkRadioButton(
+    payouts_format_radios,
+    text="Single game (NEW)",
+    variable=payouts_format_var,
+    value="NEW",
+).pack(side="left")
+
+# Right panel: order = Table, Game time stamp, Name, Reason, Position, Related to
+payouts_input_frame = ctk.CTkFrame(payouts_inner, width=250, height=400)
+payouts_input_frame.grid_propagate(False)
+payouts_input_frame.place(x=400, y=50)
+
+ctk.CTkLabel(payouts_input_frame, text="Table").pack(anchor="w", padx=10, pady=2)
+payouts_table_entry = ctk.CTkEntry(payouts_input_frame)
+payouts_table_entry.pack(fill="x", padx=10, pady=2)
+
+ctk.CTkLabel(payouts_input_frame, text="Game time stamp").pack(anchor="w", padx=10, pady=(5, 2))
+payouts_game_timestamp_entry = ctk.CTkEntry(payouts_input_frame)
+payouts_game_timestamp_entry.pack(fill="x", padx=10, pady=2)
+
+ctk.CTkLabel(payouts_input_frame, text="Enter name:").pack(anchor="w", padx=10, pady=(5, 2))
+ctk.CTkEntry(payouts_input_frame).pack(fill="x", padx=10, pady=2)
+
+ctk.CTkLabel(payouts_input_frame, text="Reason for refund:").pack(anchor="w", padx=10, pady=(5, 2))
+ctk.CTkTextbox(payouts_input_frame, height=80).pack(fill="both", padx=10, pady=5, expand=True)
+
+ctk.CTkLabel(payouts_input_frame, text="Position").pack(anchor="w", padx=10, pady=(5, 2))
+payouts_position_var = ctk.StringVar(value="Service Support Specialist")
+ctk.CTkComboBox(
+    payouts_input_frame,
+    values=["Service Support Specialist", "Service Support Team Lead", "Custom"],
+    variable=payouts_position_var,
+).pack(fill="x", padx=10, pady=2)
+
+ctk.CTkLabel(payouts_input_frame, text="Related to").pack(anchor="w", padx=10, pady=(5, 2))
+payouts_related_var = ctk.StringVar(value="jira")
+payouts_related_frame = ctk.CTkFrame(payouts_input_frame, fg_color="transparent")
+payouts_related_frame.pack(anchor="w", padx=10, pady=(0, 2))
+ctk.CTkRadioButton(
+    payouts_related_frame,
+    text="Jira",
+    variable=payouts_related_var,
+    value="jira",
+).pack(side="left", padx=(0, 10))
+ctk.CTkRadioButton(
+    payouts_related_frame,
+    text="TTS",
+    variable=payouts_related_var,
+    value="tts",
+).pack(side="left")
+payouts_related_entry = ctk.CTkEntry(payouts_input_frame, placeholder_text="Ticket ID or reference")
+payouts_related_entry.pack(fill="x", padx=10, pady=(0, 5))
+
+
+def payouts_continue():
+    related = payouts_related_var.get()
+    text = payouts_related_entry.get().strip()
+    if related == "jira":
+        print("ticket related to jira:", text)
+    else:
+        print("ticket related to TTS:", text)
+
+
+# Continue button: under Game type, centered in left column (left column x=20, width=350 → center at 20 + (350-120)/2 = 135)
 ctk.CTkButton(
     payouts_inner,
     text="Continue",
-    state="disabled",
     corner_radius=20,
     width=120,
     height=50,
-).place(x=500, y=410)
+    command=payouts_continue,
+).place(x=450, y=550)
 
 
 # ------------------ INIT ------------------ #
