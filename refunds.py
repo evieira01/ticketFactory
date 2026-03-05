@@ -1,6 +1,7 @@
 from openpyxl import load_workbook
 import os
 import secrets
+import backend
 
 # ---------- Configuration ----------
 
@@ -116,5 +117,3 @@ def generateDescriptions():
     # Save workbook optionally to a new file
     wb.save(f'test_{folder_name}.xlsx')
     return folder_name
-
-print(generateDescriptions())

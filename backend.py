@@ -7,6 +7,7 @@ import sys
 import os
 import webbrowser
 import threading
+from pathlib import Path
 
 MAX_WORKERS = 10
 WORKER_SEMAPHORE = threading.Semaphore(MAX_WORKERS)
@@ -132,6 +133,19 @@ def mute_request(table, floor, formatted_datetime, shift):
         try:
             response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
             _handle_response(response, "mute_request")
+        except requests.RequestException as e:
+            print(f"[BACKEND] Network error: {e}")
+            return -1
+
+def payoutRequest(content):
+    with WORKER_SEMAPHORE:
+        payload = {
+            "fields": {
+            }
+        }
+        try:
+            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
+            _handle_response(response, "payout_request")
         except requests.RequestException as e:
             print(f"[BACKEND] Network error: {e}")
             return -1
@@ -323,6 +337,15 @@ def dt(table, startTime, endTime, gameID, dt_type):
                 daemon=True
             )
         thread.start()
+
+def sendPayouts(code):
+    print(f'[BACKEND] Request to create payouts {code}')
+    folder = Path(f'/factory/{code}/')
+    for file in folder.glob("*.txt"):
+        print(f'[BACKEND] Scanned {file}')
+        with open(file, encoding="utf-8") as f:
+           content = f.read()
+           payoutRequest(content)
 
 
 def getTable(x):
