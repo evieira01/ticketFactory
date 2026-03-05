@@ -1,10 +1,11 @@
 from openpyxl import load_workbook
 import os
+import secrets
 
 # ---------- Configuration ----------
-os.makedirs("output", exist_ok=True)
 
 # Dynamic variables
+code = ""
 excelFile = "test.xlsx"
 ft = ["TCGF601 (subtcgf601000001)", "TCGF503 (subtcgf503000001)"]
 fullName = "Eduardo Vieira de Goes Silva"
@@ -26,8 +27,8 @@ def parse_amount(value):
     return float(str(value).replace(",", "").strip())
 
 
-def new_casino(casino_name):
-    file_name = f"output/{casino_name}.txt"
+def new_casino(casino_name, output):
+    file_name = f"/factory/{output}/{casino_name}.txt"
     with open(file_name, "w", encoding="utf-8") as file:
         file.write("Dear Casino Team,\n\n")
         file.write("We would like to inform you about the following situation:\n\n")
@@ -75,7 +76,10 @@ def construct_text(file_name, credit_rows, debit_rows):
 
 
 # ---------- Main Processing ----------
-def start():
+def generateDescriptions():
+    folder_name = secrets.token_hex(10)
+    os.makedirs(f'/factory/{folder_name}', exist_ok=True)
+
     current_casino = None
     credit_rows = []
     debit_rows = []
@@ -91,7 +95,7 @@ def start():
                 construct_text(file_name, credit_rows, debit_rows)
             current_casino = col1
             credit_rows, debit_rows = [], []
-            file_name = new_casino(current_casino)
+            file_name = new_casino(current_casino, folder_name)
 
         # Case 2: Player row
         elif is_empty(col1) and not is_empty(col5):
@@ -110,4 +114,7 @@ def start():
             break
 
     # Save workbook optionally to a new file
-    wb.save("test.xlsx")
+    wb.save(f'test_{folder_name}.xlsx')
+    return folder_name
+
+print(generateDescriptions())
