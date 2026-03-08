@@ -137,10 +137,28 @@ def mute_request(table, floor, formatted_datetime, shift):
             print(f"[BACKEND] Network error: {e}")
             return -1
 
-def payoutRequest(content):
+def payoutRequest(licensee, table, timeStamp, date_only, gameID, description, shift):
     with WORKER_SEMAPHORE:
         payload = {
             "fields": {
+                "project": {"id": "45330"},
+                "issuetype": {"id": "34403"},
+                "summary": "Payout",
+
+                "customfield_54540": [{"key": "BODATA-1345079"}], #boEnv
+                "customfield_64606": [{"key": licensee}], #Licensee
+                "customfield_64241": [{"key": table}], #Affected table
+                "customfield_64607": {"id": "92891"}, #Game ID type -> gameID
+
+                "customfield_64640": timeStamp, #Game Time Stamp
+                "customfield_18156": date_only, #Date of event
+                "customfield_54048": [gameID], #Game Id
+                "description": description, #description
+                "customfield_64609": {"id": "92896"}, #Calculation type -> Refund tool
+                "customfield_69477": {"id": "99235"}, #Related ticket (TTS: customfield_64610 / Jira: customfield_69240)
+                "customfield_64610": "https://helpdesk.evolution.com/ticket/view/5115634", #Related ticket (TTS: customfield_64610 / Jira: customfield_69240)
+                "customfield_22051": {"id": shift}, #Shift type
+                "customfield_16861": date_only, #Shift date
             }
         }
         try:
