@@ -70,6 +70,20 @@ def construct_text(file_name, credit_rows, debit_rows, ws, ft, fullName):
         file.write("Regards,\n")
         file.write(f"{fullName} | Service Support Specialist")
 
+def isExcelValid(excelFile):
+    wb = load_workbook(excelFile)
+    ws = wb["Per Game"]
+
+    valid = (
+        ws.cell(1,1).value == "Casino Name" and
+        ws.cell(1,5).value == "Screen name" and
+        ws.cell(1,12).value == "Total Credit/Debit"
+    )
+
+    wb.close()
+    return valid
+
+
 
 # ---------- Main Processing ----------
 
@@ -100,7 +114,7 @@ def generateDescriptions(excelFile, ft, fullName, description):
     credit_rows = []
     debit_rows = []
 
-    for row_idx in range(3, ws.max_row + 1):
+    for row_idx in range(3, ws.max_row + 2):
         col1 = ws.cell(row=row_idx, column=1).value
         col5 = ws.cell(row=row_idx, column=5).value
         col12 = ws.cell(row=row_idx, column=12).value
