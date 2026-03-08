@@ -395,5 +395,3 @@ def getCasinoCode(name):
         else:
             print("[BACKEND] BODATA not found")
             return -1
-
-sendPayouts("953dd626bb221f67b223")
