@@ -8,6 +8,7 @@ import os
 import webbrowser
 import threading
 from pathlib import Path
+import csv
 
 MAX_WORKERS = 10
 WORKER_SEMAPHORE = threading.Semaphore(MAX_WORKERS)
@@ -137,7 +138,7 @@ def mute_request(table, floor, formatted_datetime, shift):
             print(f"[BACKEND] Network error: {e}")
             return -1
 
-def payoutRequest(licensee, table, timeStamp, date_only, gameID, description, shift):
+def payoutRequest(licensee, table, timeStamp, date_only, gameID, description, relatedTo, link, shift):
     with WORKER_SEMAPHORE:
         payload = {
             "fields": {
@@ -155,12 +156,17 @@ def payoutRequest(licensee, table, timeStamp, date_only, gameID, description, sh
                 "customfield_54048": [gameID], #Game Id
                 "description": description, #description
                 "customfield_64609": {"id": "92896"}, #Calculation type -> Refund tool
-                "customfield_69477": {"id": "99235"}, #Related ticket (TTS: customfield_64610 / Jira: customfield_69240)
-                "customfield_64610": "https://helpdesk.evolution.com/ticket/view/5115634", #Related ticket (TTS: customfield_64610 / Jira: customfield_69240)
                 "customfield_22051": {"id": shift}, #Shift type
                 "customfield_16861": date_only, #Shift date
             }
         }
+        if relatedTo == "tts":
+            payload["fields"]["customfield_69477"] = {"id": "99235"} #Related ticket (TTS/JIRA)
+            payload["fields"]["customfield_64610"] = link
+        else:
+            payload["fields"]["customfield_69477"] = {"id": "99236"}
+            payload["fields"]["customfield_69240"] = link
+
         try:
             response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
             _handle_response(response, "payout_request")
@@ -360,10 +366,13 @@ def sendPayouts(code):
     print(f'[BACKEND] Request to create payouts {code}')
     folder = Path(f'/factory/{code}/')
     for file in folder.glob("*.txt"):
-        print(f'[BACKEND] Scanned {file}')
+        filename = file.stem
+        transformed = filename.replace(" (", "-").replace(")", "") #Transform absolute path to raw casino name
         with open(file, encoding="utf-8") as f:
            content = f.read()
-           payoutRequest(content)
+        casinoCode = getCasinoCode(transformed)
+        print(f'[BACKEND] Scanned {file}')
+        #payoutRequest(licensee, table, timeStamp, date_only, gameID, description, relatedTo, link, shift):
 
 
 def getTable(x):
@@ -375,3 +384,16 @@ def getTable(x):
         return -1, None
     data, gf_key = config
     return data.get(table_key, -1), gf_key
+
+def getCasinoCode(name):
+    with open("casinos.csv", newline="", encoding="utf-8") as f:
+        reader = csv.reader(f, delimiter=";")
+        for row in reader:
+            if row[1] == name:
+                print("[BACKEND] " + row[1] + row[0])
+                return row[0]
+        else:
+            print("[BACKEND] BODATA not found")
+            return -1
+
+sendPayouts("953dd626bb221f67b223")
