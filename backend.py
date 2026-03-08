@@ -138,7 +138,7 @@ def mute_request(table, floor, formatted_datetime, shift):
             print(f"[BACKEND] Network error: {e}")
             return -1
 
-def payoutRequest(licensee, table, timeStamp, date_only, gameID, description, relatedTo, link, shift):
+def payoutRequest(licensee, table, timeStamp, dateEvent, dateNow, gameID, description, relatedTo, link, shift):
     with WORKER_SEMAPHORE:
         payload = {
             "fields": {
@@ -152,12 +152,12 @@ def payoutRequest(licensee, table, timeStamp, date_only, gameID, description, re
                 "customfield_64607": {"id": "92891"}, #Game ID type -> gameID
 
                 "customfield_64640": timeStamp, #Game Time Stamp
-                "customfield_18156": date_only, #Date of event
+                "customfield_18156": dateEvent, #Date of event (maybe use .isoformat()?)
                 "customfield_54048": [gameID], #Game Id
                 "description": description, #description
                 "customfield_64609": {"id": "92896"}, #Calculation type -> Refund tool
                 "customfield_22051": {"id": shift}, #Shift type
-                "customfield_16861": date_only, #Shift date
+                "customfield_16861": dateNow, #Shift date (maybe use .isoformat()?)
             }
         }
         if relatedTo == "tts":
@@ -172,6 +172,9 @@ def payoutRequest(licensee, table, timeStamp, date_only, gameID, description, re
             _handle_response(response, "payout_request")
         except requests.RequestException as e:
             print(f"[BACKEND] Network error: {e}")
+            return -1
+        except Exception as e:
+            print(f"[BACKEND] Unexpected error in payoutRequest: {e}")
             return -1
 
 def close_request(table, floor, formatted_datetime, shift, tableName):
@@ -362,17 +365,27 @@ def dt(table, startTime, endTime, gameID, dt_type):
             )
         thread.start()
 
-def sendPayouts(code):
+def sendPayouts(code, table, timeStamp, gameID, relatedTo, link):
+    timeNow = datetime.now(timezone.utc)
+    currentTable, currentGF = getTable(table) #GET TABLE BODATA
+    dateEvent = datetime.strptime(timeStamp, "%Y-%m-%d %H:%M:%S %Z").date() #GET DATE OF EVENT BASED ON TIMESTAMP
+    shift = get_shift(timeNow) #GET SHIFT BASED ON CURRENT DATE
+    dateNow = timeNow.date() #GET CURRENT DATE
     print(f'[BACKEND] Request to create payouts {code}')
     folder = Path(f'/factory/{code}/')
     for file in folder.glob("*.txt"):
         filename = file.stem
         transformed = filename.replace(" (", "-").replace(")", "") #Transform absolute path to raw casino name
         with open(file, encoding="utf-8") as f:
-           content = f.read()
-        casinoCode = getCasinoCode(transformed)
+           content = f.read() #GET DESCRIPTION
+        casinoCode = getCasinoCode(transformed) #GET CASINO CODE
         print(f'[BACKEND] Scanned {file}')
-        #payoutRequest(licensee, table, timeStamp, date_only, gameID, description, relatedTo, link, shift):
+        thread = threading.Thread(
+            target=payoutRequest,
+            args=(casinoCode, currentTable, timeStamp, dateEvent, dateNow, gameID, content, relatedTo, link, shift),
+            daemon=True
+        )
+        thread.start()
 
 
 def getTable(x):
