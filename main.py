@@ -1,5 +1,5 @@
 import customtkinter as ctk
-from tkinter import Listbox, Scrollbar
+from tkinter import Listbox, Scrollbar, filedialog
 from datetime import datetime
 import os
 import backend
@@ -29,8 +29,17 @@ root.title("Ticket Factory")
 root.geometry("400x560")
 root.resizable(False, False)
 
+# ------------------ SCREENS ------------------ #
+# Only one of these frames is visible at a time.
+menu_frame = ctk.CTkFrame(root, fg_color="transparent")
+downtime_frame = ctk.CTkFrame(root, fg_color="transparent")
+payouts_frame = ctk.CTkFrame(root, fg_color="transparent")
+
+# Start on main menu
+menu_frame.pack(expand=True, fill="both")
+
 # ------------------ TOP BAR (PAT) ------------------ #
-top_frame = ctk.CTkFrame(root, fg_color="transparent")
+top_frame = ctk.CTkFrame(downtime_frame, fg_color="transparent")
 top_frame.pack(fill="x", padx=20, pady=(15, 5))
 
 
@@ -134,18 +143,61 @@ def update_pat_button():
         pat_button.configure(fg_color="#c0392b", hover_color="#a93226")
 
 
-pat_button = ctk.CTkButton(top_frame, text="PAT", width=80, command=open_pat_window)
-pat_button.pack()
+def show_menu():
+    menu_frame.pack_forget()
+    downtime_frame.pack_forget()
+    payouts_frame.pack_forget()
+    menu_frame.pack(expand=True, fill="both")
+    root.geometry("400x560")
 
-# ------------------ TABBED INTERFACE ------------------ #
-tabview = ctk.CTkTabview(root, width=360, border_width=1, border_color=("gray70", "gray30"))
+
+def show_downtimes():
+    menu_frame.pack_forget()
+    payouts_frame.pack_forget()
+    downtime_frame.pack(expand=True, fill="both")
+    on_tab_change()
+
+
+def show_payouts():
+    menu_frame.pack_forget()
+    downtime_frame.pack_forget()
+    payouts_frame.pack(expand=True, fill="both")
+    root.geometry("420x700")
+
+
+back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
+back_button.pack(side="left", padx=(0, 10))
+
+pat_button = ctk.CTkButton(top_frame, text="PAT", width=80, command=open_pat_window)
+pat_button.pack(side="left")
+
+# ------------------ TABBED INTERFACE (DOWNTIMES SCREEN) ------------------ #
+TAB_SIZES = {
+    "Mute/Close": "400x560",
+    "Downtime": "400x600",
+    "Daily Cleaning": "400x600",
+}
+
+
+def on_tab_change():
+    selected_tab = tabview.get()
+    geometry = TAB_SIZES.get(selected_tab, "400x560")
+    root.geometry(geometry)
+
+
+tabview = ctk.CTkTabview(
+    downtime_frame,
+    width=360,
+    border_width=1,
+    border_color=("gray70", "gray30"),
+    command=on_tab_change,
+)
 tabview.pack(expand=True, fill="both", padx=20, pady=(5, 20))
 
 tab_mute_close = tabview.add("Mute/Close")
 tab_downtime = tabview.add("Downtime")
 tab_cleaning = tabview.add("Daily Cleaning")
 
-# Bigger tab buttons with visible separators between tabs
 tabview._segmented_button.configure(
     height=42,
     font=ctk.CTkFont(size=14, weight="bold"),
@@ -232,7 +284,6 @@ def mute_tables():
             valid_tables.append(t)
 
     if valid_tables:
-        # Remove only the valid tables from the list
         for t in valid_tables:
             if t in selected_tables:
                 selected_tables.remove(t)
@@ -291,7 +342,6 @@ ctk.CTkButton(buttons_frame, text="Mute", width=140, height=40, command=mute_tab
 ctk.CTkButton(buttons_frame, text="Close", width=140, height=40, command=close_tables).pack(side="left")
 
 # ------------------ TAB 2: DOWNTIME ------------------ #
-# DT Type: SOS=0, T3 request=1, Wheel re-level=2, Layout Change=3
 DT_TYPE_OPTIONS = [
     ("SOS", 0),
     ("T3 request", 1),
@@ -455,18 +505,201 @@ def create_cleaning():
 
 ctk.CTkButton(cleaning_frame, text="Create Daily Cleaning", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_cleaning).pack(anchor="center")
 
+# ------------------ MAIN MENU LAYOUT ------------------ #
+menu_title = ctk.CTkLabel(
+    menu_frame,
+    text="Ticket Factory",
+    font=ctk.CTkFont(size=22, weight="bold"),
+)
+menu_title.pack(pady=(40, 20))
+
+menu_subtitle = ctk.CTkLabel(
+    menu_frame,
+    text="Choose a module:",
+    font=ctk.CTkFont(size=14),
+)
+menu_subtitle.pack(pady=(0, 10))
+
+ctk.CTkButton(
+    menu_frame,
+    text="Payouts",
+    width=220,
+    height=48,
+    font=ctk.CTkFont(size=16, weight="bold"),
+    command=show_payouts,
+).pack(pady=10)
+
+ctk.CTkButton(
+    menu_frame,
+    text="Downtimes",
+    width=220,
+    height=48,
+    font=ctk.CTkFont(size=16, weight="bold"),
+    command=show_downtimes,
+).pack(pady=10)
+
+
+# ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
+payouts_selected_file = {"path": None}
+
+# Outer frame: top bar + scrollable content + continue button
+payouts_outer = ctk.CTkFrame(payouts_frame, fg_color="transparent")
+payouts_outer.pack(expand=True, fill="both", padx=20, pady=10)
+
+# Top bar
+payouts_top = ctk.CTkFrame(payouts_outer, fg_color="transparent")
+payouts_top.pack(fill="x", pady=(0, 8))
+
+ctk.CTkLabel(
+    payouts_top,
+    text="Payouts",
+    font=ctk.CTkFont(size=20, weight="bold"),
+).pack(side="left")
+
+ctk.CTkButton(
+    payouts_top,
+    text="Back",
+    width=80,
+    command=show_menu,
+).pack(side="right")
+
+# Scrollable content area
+payouts_scroll = ctk.CTkScrollableFrame(payouts_outer, fg_color="transparent")
+payouts_scroll.pack(expand=True, fill="both")
+
+# ---------- File selection ----------
+ctk.CTkLabel(payouts_scroll, text="Select xlsx file:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_file_entry = ctk.CTkEntry(payouts_scroll, state="disabled")
+payouts_file_entry.pack(fill="x", pady=2)
+
+payouts_browse_row = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_browse_row.pack(fill="x", pady=(2, 0))
+
+
+def payouts_browse():
+    filepath = filedialog.askopenfilename(
+        title="Select xlsx file",
+        filetypes=[("Excel files", "*.xlsx *.xls"), ("All files", "*.*")],
+    )
+    if filepath:
+        payouts_selected_file["path"] = filepath
+        payouts_file_entry.configure(state="normal")
+        payouts_file_entry.delete(0, "end")
+        payouts_file_entry.insert(0, filepath)
+        payouts_file_entry.configure(state="disabled")
+        payouts_status_label.configure(text="Status: File selected.")
+        payouts_update_continue_button()
+
+
+def payouts_refresh():
+    path = payouts_selected_file["path"]
+    if path and os.path.exists(path):
+        payouts_status_label.configure(text="Status: File refreshed.")
+    else:
+        payouts_status_label.configure(text="Status: File not found.")
+
+
+ctk.CTkButton(payouts_browse_row, text="Browse", corner_radius=20, command=payouts_browse).pack(side="left", padx=(0, 8))
+ctk.CTkButton(payouts_browse_row, text="Refresh", corner_radius=20, command=payouts_refresh).pack(side="left")
+
+payouts_status_label = ctk.CTkLabel(payouts_scroll, text="Status: File not selected.", fg_color="transparent")
+payouts_status_label.pack(anchor="w", pady=(2, 8))
+
+# ---------- Input fields ----------
+ctk.CTkLabel(payouts_scroll, text="Table", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_table_entry = ctk.CTkEntry(payouts_scroll)
+payouts_table_entry.pack(fill="x", pady=2)
+
+ctk.CTkLabel(payouts_scroll, text="Game time stamp", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_game_timestamp_entry = ctk.CTkEntry(payouts_scroll)
+payouts_game_timestamp_entry.pack(fill="x", pady=2)
+
+ctk.CTkLabel(payouts_scroll, text="Game ID", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_game_id_entry = ctk.CTkEntry(payouts_scroll)
+payouts_game_id_entry.pack(fill="x", pady=2)
+
+ctk.CTkLabel(payouts_scroll, text="Name", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_name_entry = ctk.CTkEntry(payouts_scroll)
+payouts_name_entry.pack(fill="x", pady=2)
+
+ctk.CTkLabel(payouts_scroll, text="Reason for refund:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_reason_textbox = ctk.CTkTextbox(payouts_scroll, height=80)
+payouts_reason_textbox.pack(fill="x", pady=2)
+
+ctk.CTkLabel(payouts_scroll, text="Related to", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_related_var = ctk.StringVar(value="jira")
+payouts_related_radio_frame = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_related_radio_frame.pack(anchor="w", pady=(0, 4))
+ctk.CTkRadioButton(payouts_related_radio_frame, text="Jira", variable=payouts_related_var, value="jira").pack(side="left", padx=(0, 10))
+ctk.CTkRadioButton(payouts_related_radio_frame, text="TTS", variable=payouts_related_var, value="tts").pack(side="left")
+payouts_related_entry = ctk.CTkEntry(payouts_scroll, placeholder_text="Ticket ID or reference")
+payouts_related_entry.pack(fill="x", pady=(0, 10))
+
+
+# ---------- Logic ----------
+def payouts_fields_valid():
+    if not payouts_selected_file["path"]:
+        return False
+    if not payouts_table_entry.get().strip():
+        return False
+    if not payouts_game_timestamp_entry.get().strip():
+        return False
+    if not payouts_game_id_entry.get().strip():
+        return False
+    if not payouts_name_entry.get().strip():
+        return False
+    if not payouts_reason_textbox.get("1.0", "end").strip():
+        return False
+    if not payouts_related_entry.get().strip():
+        return False
+    return True
+
+
+def payouts_update_continue_button():
+    if payouts_fields_valid():
+        payouts_continue_btn.configure(state="normal")
+    else:
+        payouts_continue_btn.configure(state="disabled")
+
+
+def payouts_continue():
+    if not payouts_fields_valid():
+        return
+    excelFileLocation = payouts_selected_file["path"]
+    fullName = payouts_name_entry.get().strip()
+    description = payouts_reason_textbox.get("1.0", "end").strip()
+    tableNumber = payouts_table_entry.get().strip()
+    gameTimeStamp = payouts_game_timestamp_entry.get().strip()
+    gameID = payouts_game_id_entry.get().strip()
+    relatedTo = payouts_related_var.get()
+    link = payouts_related_entry.get().strip()
+
+    print(excelFileLocation, [], fullName, description)
+    print("Payout sent", tableNumber, gameTimeStamp, gameID, relatedTo, link)
+
+
+for widget in [payouts_table_entry, payouts_game_timestamp_entry, payouts_game_id_entry,
+               payouts_name_entry, payouts_related_entry]:
+    widget.bind("<KeyRelease>", lambda e: payouts_update_continue_button())
+
+payouts_reason_textbox.bind("<KeyRelease>", lambda e: payouts_update_continue_button())
+payouts_related_var.trace_add("write", lambda *a: payouts_update_continue_button())
+
+# Continue button sits below the scrollable area, always visible
+payouts_continue_btn = ctk.CTkButton(
+    payouts_outer,
+    text="Continue",
+    corner_radius=20,
+    width=160,
+    height=45,
+    state="disabled",
+    command=payouts_continue,
+)
+payouts_continue_btn.pack(pady=(10, 5))
+
+
 # ------------------ INIT ------------------ #
 update_pat_button()
 tabview.set("Mute/Close")
 
 root.mainloop()
-
-'''
-code = refunds.generateDescriptions(
-    "test.xlsx",
-    ["TCGF601 (subtcgf601000001)", "TCGF503 (subtcgf503000001)"],
-    "Eduardo Vieira de Goes Silva",
-    "Wrong result entered into the system..."
-)
-backend.sendPayouts(code)
-'''
