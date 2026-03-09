@@ -63,7 +63,9 @@ def setPAT(newPAT):
 def resource_path(filename):
     logger.info("Loading %s", filename)  # FIX #1: added missing comma
     if hasattr(sys, "_MEIPASS"):  # Running from PyInstaller bundle
-        return os.path.join(sys._MEIPASS, filename)
+        loaded = os.path.join(sys._MEIPASS, filename)
+        logger.info("loaded at %s", loaded)
+        return loaded
     return os.path.join(os.path.abspath("."), filename)
 
 _TABLE_CONFIGS = {

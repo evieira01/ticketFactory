@@ -190,8 +190,3 @@ def generateDescriptions(excelFile, ft, fullName, description):
 
     logger.info("generateDescriptions complete — %d casino(s) processed, folder: %s", casinos_processed, folder_name)
     return folder_name
-
-#https://jira.evolution.com/issues/?jql=project%20%3D%20%2245330%22%20AND%20issuetype%20%3D%20Payout%20AND%20%22Reference%20to%20ticket%20related%20(TTS)%22%20%3D%20%22https%3A%2F%2Fhelpdesk.evolution.com%2Fticket%2Fview%2F5103320%22
-#https://helpdesk.evolution.com/ticket/view/5103320
-#https://jira.evolution.com/issues/?jql=project%20%3D%20SDSYNC%20AND%20issuetype%20%3D%20Payout%20AND%20%22Reference%20to%20ticket%20related%20(Jira)%22%20~%20%22https%3A%2F%2Fjira.evolution.com%2Fbrowse%2FTINC-527387%22
-#https://jira.evolution.com/browse/TINC-527387
