@@ -585,6 +585,7 @@ def payouts_browse():
         if not refunds.isExcelValid(filepath):
             payouts_status_label.configure(text="Status: Invalid file. Please select another.")
             payouts_selected_file["path"] = None
+            payouts_populate_casinos([])
             payouts_update_continue_button()
             return
         payouts_selected_file["path"] = filepath
@@ -593,6 +594,8 @@ def payouts_browse():
         payouts_file_entry.insert(0, filepath)
         payouts_file_entry.configure(state="disabled")
         payouts_status_label.configure(text="Status: File selected.")
+        casinos = refunds.scanCasinos(filepath)
+        payouts_populate_casinos(casinos)
         payouts_update_continue_button()
 
 
@@ -608,7 +611,30 @@ ctk.CTkButton(payouts_browse_row, text="Browse", corner_radius=20, command=payou
 ctk.CTkButton(payouts_browse_row, text="Refresh", corner_radius=20, command=payouts_refresh).pack(side="left")
 
 payouts_status_label = ctk.CTkLabel(payouts_scroll, text="Status: File not selected.", fg_color="transparent")
-payouts_status_label.pack(anchor="w", pady=(2, 8))
+payouts_status_label.pack(anchor="w", pady=(2, 4))
+
+# ---------- Casino selection ----------
+ctk.CTkLabel(payouts_scroll, text="Select fund transfer casinos:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(6, 2))
+
+casinos_list_frame = ctk.CTkFrame(payouts_scroll, fg_color=("gray85", "gray25"), corner_radius=6)
+casinos_list_frame.pack(fill="x", pady=(0, 10))
+
+casino_checkbox_vars = {}
+
+
+def payouts_populate_casinos(casinos):
+    for widget in casinos_list_frame.winfo_children():
+        widget.destroy()
+    casino_checkbox_vars.clear()
+    for casino in casinos:
+        var = ctk.BooleanVar(value=False)
+        casino_checkbox_vars[casino] = var
+        ctk.CTkCheckBox(casinos_list_frame, text=casino, variable=var).pack(anchor="w", padx=10, pady=3)
+
+
+def payouts_get_selected_casinos():
+    return [name for name, var in casino_checkbox_vars.items() if var.get()]
+
 
 # ---------- Input fields ----------
 ctk.CTkLabel(payouts_scroll, text="Table", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
@@ -678,9 +704,29 @@ def payouts_continue():
     gameID = payouts_game_id_entry.get().strip()
     relatedTo = payouts_related_var.get()
     link = payouts_related_entry.get().strip()
+    selectedCasinos = payouts_get_selected_casinos()
 
-    print(excelFileLocation, [], fullName, description)
-    print("Payout sent", tableNumber, gameTimeStamp, gameID, relatedTo, link)
+    
+    code = refunds.generateDescriptions(excelFileLocation, selectedCasinos, fullName, description)
+    backend.sendPayouts(code, tableNumber, gameTimeStamp, gameID, relatedTo, link)
+
+    play_sound()
+
+    # Clear all fields
+    payouts_selected_file["path"] = None
+    payouts_file_entry.configure(state="normal")
+    payouts_file_entry.delete(0, "end")
+    payouts_file_entry.configure(state="disabled")
+    payouts_status_label.configure(text="Status: File not selected.")
+    payouts_populate_casinos([])
+    payouts_table_entry.delete(0, "end")
+    payouts_game_timestamp_entry.delete(0, "end")
+    payouts_game_id_entry.delete(0, "end")
+    payouts_name_entry.delete(0, "end")
+    payouts_reason_textbox.delete("1.0", "end")
+    payouts_related_entry.delete(0, "end")
+    payouts_related_var.set("jira")
+    payouts_update_continue_button()
 
 
 for widget in [payouts_table_entry, payouts_game_timestamp_entry, payouts_game_id_entry,

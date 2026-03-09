@@ -191,5 +191,3 @@ def generateDescriptions(excelFile, ft, fullName, description):
     logger.info("generateDescriptions complete — %d casino(s) processed, folder: %s", casinos_processed, folder_name)
     wb.save(f"test_{folder_name}.xlsx")
     return folder_name
-
-scanCasinos('C:/Users/evieiradegoessilva/Desktop/excel/asdf.xlsx')
