@@ -106,7 +106,7 @@ def scanCasinos(excelFile):
     wb = load_workbook(excelFile)
     ws = wb["Per Game"]
     casinos = []
-    for x in range(1, ws.max_row + 2):
+    for x in range(2, ws.max_row + 2):
         value = ws.cell(x,1).value
         if not is_empty(value):
             logger.debug("Found casino at row %d: '%s'", x, value)

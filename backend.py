@@ -183,12 +183,12 @@ def payoutRequest(licensee, table, timeStamp, dateEvent, dateNow, gameID, descri
                 "customfield_64607": {"id": "92891"}, #Game ID type -> gameID
 
                 "customfield_64640": timeStamp, #Game Time Stamp
-                "customfield_18156": dateEvent, #Date of event (maybe use .isoformat()?)
+                "customfield_18156": dateEvent.isoformat(), #Date of event (maybe use .isoformat()?)
                 "customfield_54048": [gameID], #Game Id
                 "description": description, #description
                 "customfield_64609": {"id": "92896"}, #Calculation type -> Refund tool
                 "customfield_22051": {"id": shift}, #Shift type
-                "customfield_16861": dateNow, #Shift date (maybe use .isoformat()?)
+                "customfield_16861": dateNow.isoformat(), #Shift date (maybe use .isoformat()?)
             }
         }
         if relatedTo == "tts":

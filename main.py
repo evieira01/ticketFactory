@@ -668,12 +668,19 @@ payouts_related_entry.pack(fill="x", pady=(0, 10))
 
 
 # ---------- Logic ----------
+def payouts_is_valid_timestamp(value):
+    try:
+        datetime.strptime(value.strip(), "%Y-%m-%d %H:%M:%S UTC")
+        return True
+    except ValueError:
+        return False
+
 def payouts_fields_valid():
     if not payouts_selected_file["path"]:
         return False
     if not payouts_table_entry.get().strip():
         return False
-    if not payouts_game_timestamp_entry.get().strip():
+    if not payouts_is_valid_timestamp(payouts_game_timestamp_entry.get()):
         return False
     if not payouts_game_id_entry.get().strip():
         return False
