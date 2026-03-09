@@ -451,12 +451,11 @@ def getTable(x):
 
 def getCasinoCode(name):
     logger.debug("looking for casino code: %s", name)
-    with open("casinos.csv", newline="", encoding="utf-8") as f:
+    with open(resource_path("casinos.csv"), newline="", encoding="utf-8") as f:
         reader = csv.reader(f, delimiter=";")
         for row in reader:
             if row[1] == name:
                 logger.debug("%s is %s", row[1], row[0])
                 return row[0]
-        else:
-            logger.warning("BODATA not found for casino: %s", name)
-            return -1
+        logger.warning("BODATA not found for casino: %s", name)
+        return -1

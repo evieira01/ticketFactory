@@ -189,5 +189,4 @@ def generateDescriptions(excelFile, ft, fullName, description):
             break
 
     logger.info("generateDescriptions complete — %d casino(s) processed, folder: %s", casinos_processed, folder_name)
-    wb.save(f"test_{folder_name}.xlsx")
     return folder_name
