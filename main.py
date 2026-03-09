@@ -626,10 +626,16 @@ def payouts_populate_casinos(casinos):
     for widget in casinos_list_frame.winfo_children():
         widget.destroy()
     casino_checkbox_vars.clear()
+    if not casinos:
+        casinos_list_frame.configure(height=0)
+        casinos_list_frame.pack_propagate(True)
+        casinos_list_frame.update_idletasks()
+        return
     for casino in casinos:
         var = ctk.BooleanVar(value=False)
         casino_checkbox_vars[casino] = var
         ctk.CTkCheckBox(casinos_list_frame, text=casino, variable=var).pack(anchor="w", padx=10, pady=3)
+    casinos_list_frame.update_idletasks()
 
 
 def payouts_get_selected_casinos():

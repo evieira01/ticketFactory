@@ -61,7 +61,7 @@ def setPAT(newPAT):
 
 # -----------TABLE DATA (loaded once at startup)------------
 def resource_path(filename):
-    logger.debug("Loading %s", filename)  # FIX #1: added missing comma
+    logger.info("Loading %s", filename)  # FIX #1: added missing comma
     if hasattr(sys, "_MEIPASS"):  # Running from PyInstaller bundle
         return os.path.join(sys._MEIPASS, filename)
     return os.path.join(os.path.abspath("."), filename)
@@ -412,20 +412,23 @@ def dt(table, startTime, endTime, gameID, dt_type):
 
 def sendPayouts(code, table, timeStamp, gameID, relatedTo, link):
     timeNow = datetime.now(timezone.utc)
-    currentTable, currentGF = getTable(table) #GET TABLE BODATA
-    dateEvent = datetime.strptime(timeStamp, "%Y-%m-%d %H:%M:%S %Z").date() #GET DATE OF EVENT BASED ON TIMESTAMP
-    shift = get_shift(timeNow) #GET SHIFT BASED ON CURRENT DATE
-    dateNow = timeNow.date() #GET CURRENT DATE
+    currentTable, currentGF = getTable(table)
+    if currentTable == -1:
+        logger.error("sendPayouts aborted - table '%s' not found", table)
+        return
+    dateEvent = datetime.strptime(timeStamp, "%Y-%m-%d %H:%M:%S %Z").date()
+    shift = get_shift(timeNow)
+    dateNow = timeNow.date()
     logger.info("Request to create payouts %s", code)
     folder = Path(f'/factory/{code}/')
     for file in folder.glob("*.txt"):
         filename = file.stem
-        transformed = filename.replace(" (", "-").replace(")", "") #Transform absolute path to raw casino name
+        transformed = filename.replace(" (", "-").replace(")", "")
         with open(file, encoding="utf-8") as f:
-           content = f.read() #GET DESCRIPTION
-        casinoCode = getCasinoCode(transformed) #GET CASINO CODE
-        if casinoCode == -1:  # FIX #7: guard against missing casino code before spawning thread
-            logger.error("Skipping %s — no casino code found for '%s'", file, transformed)
+            content = f.read()
+        casinoCode = getCasinoCode(transformed)
+        if casinoCode == -1:
+            logger.error("Skipping %s - no casino code found for '%s'", file, transformed)
             continue
         logger.debug("Scanned %s", file)
         thread = threading.Thread(
@@ -433,7 +436,7 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link):
             args=(casinoCode, currentTable, timeStamp, dateEvent, dateNow, gameID, content, relatedTo, link, shift),
             daemon=True
         )
-        logger.debug("Spawning thread for payout on file %s", file)  # FIX #6: log thread spawn
+        logger.debug("Spawning thread for payout on file %s", file)
         thread.start()
 
 
