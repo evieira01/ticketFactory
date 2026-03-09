@@ -5,7 +5,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-logger.debug("Refunds module loaded")
+logger.debug("REFUNDS module loaded")
 
 # ---------- Helper Functions ----------
 def is_empty(value):

@@ -21,12 +21,12 @@ logging.basicConfig(
     encoding="utf-8"
 )
 console = logging.StreamHandler(sys.stdout)
-console.setLevel(logging.INFO)
+console.setLevel(logging.DEBUG)
 console.setFormatter(logging.Formatter(
     "%(asctime)s [%(levelname)s] [%(name)s] [%(threadName)s] %(message)s"
 ))
 logging.getLogger().addHandler(console)
-logger.debug("Backend module loaded")
+logger.debug("BACKEND module loaded")
 
 # ---------- GLOBALS ----------
 MAX_WORKERS = 10
@@ -64,7 +64,7 @@ def resource_path(filename):
     logger.info("Loading %s", filename)  # FIX #1: added missing comma
     if hasattr(sys, "_MEIPASS"):  # Running from PyInstaller bundle
         loaded = os.path.join(sys._MEIPASS, filename)
-        logger.info("loaded at %s", loaded)
+        logger.debug("loaded %s", loaded)
         return loaded
     return os.path.join(os.path.abspath("."), filename)
 
@@ -77,7 +77,7 @@ _TABLE_CONFIGS = {
 }
 
 def _load_table_maps():
-    logger.debug("Loading table map")
+    logger.debug("Request to load _TABLE_CONFIGS")
     maps = {}
     for key, (filename, gf_key) in _TABLE_CONFIGS.items():
         with open(resource_path(filename), "r", encoding="utf-8") as f:
@@ -85,7 +85,7 @@ def _load_table_maps():
     return maps
 
 def _load_names_map():
-    logger.debug("Loading tables name map")
+    logger.debug("Request to load tables.json")
     with open(resource_path("tables.json"), "r", encoding="utf-8") as f:
         return json.load(f)
 
@@ -449,6 +449,7 @@ def getTable(x):
         return -1, None #prevent that numbers <2 digts crashes the app
     table_key = str(x)
     config = TABLE_MAPS.get(x[1])
+    logger.debug("Found %s on TABLE_MAPS for table_key %s", config, table_key)
     if config is None:
         return -1, None
     data, gf_key = config
