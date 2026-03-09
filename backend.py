@@ -21,7 +21,7 @@ logging.basicConfig(
     encoding="utf-8"
 )
 console = logging.StreamHandler(sys.stdout)
-console.setLevel(logging.DEBUG)
+console.setLevel(logging.INFO)
 console.setFormatter(logging.Formatter(
     "%(asctime)s [%(levelname)s] [%(name)s] [%(threadName)s] %(message)s"
 ))
