@@ -15,7 +15,7 @@ import logging
 logger = logging.getLogger(__name__)
 logging.basicConfig(
     filename="backend.log",
-    level=logging.INFO,
+    level=logging.DEBUG,
     format="%(asctime)s [%(levelname)s] [%(name)s] [%(threadName)s] %(message)s",
     encoding="utf-8"
 )
@@ -45,7 +45,6 @@ def patDefined():
         return True
 
 def getPAT():
-    logger.info("PAT requested, returning")
     return keyring.get_password("ticketFactory", "PAT")
 
 def setPAT(newPAT):
