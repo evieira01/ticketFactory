@@ -449,10 +449,10 @@ def getTable(x):
         return -1, None #prevent that numbers <2 digts crashes the app
     table_key = str(x)
     config = TABLE_MAPS.get(x[1])
-    logger.debug("Found %s on TABLE_MAPS for table_key %s", config, table_key)
     if config is None:
         return -1, None
     data, gf_key = config
+    logger.debug("Found %s on TABLE_MAPS for table_key = '%s'", data.get(table_key, -1), table_key)
     return data.get(table_key, -1), gf_key
 
 def getCasinoCode(name):
