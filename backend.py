@@ -14,7 +14,7 @@ import logging
 # ---------- Logging setup ----------
 logger = logging.getLogger(__name__)
 logging.basicConfig(
-    filename="backend.log",
+    filename="/factory/backend.log",
     level=logging.DEBUG,
     format="%(asctime)s [%(levelname)s] [%(name)s] [%(threadName)s] %(message)s",
     encoding="utf-8"
