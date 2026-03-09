@@ -460,6 +460,3 @@ def getCasinoCode(name):
         else:
             logger.warning("BODATA not found for casino: %s", name)
             return -1
-
-import refunds
-refunds.generateDescriptions("test.xlsx", [], "Eduardo Vieira de Goes Silva", "Wrong result entered the system.")
