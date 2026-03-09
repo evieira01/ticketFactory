@@ -101,6 +101,19 @@ def isExcelValid(excelFile):
         logger.warning("Excel file failed validation: %s — unexpected headers", excelFile)
     return valid
 
+def scanCasinos(excelFile):
+    logger.debug("Scanning casinos from file: %s", excelFile)
+    wb = load_workbook(excelFile)
+    ws = wb["Per Game"]
+    casinos = []
+    for x in range(1, ws.max_row + 2):
+        value = ws.cell(x,1).value
+        if not is_empty(value):
+            logger.debug("Found casino at row %d: '%s'", x, value)
+            casinos.append(value)
+    logger.info("scanCasinos complete - %d casino(s) found in '%s'", len(casinos), excelFile)
+    return casinos
+        
 
 # ---------- Main Processing ----------
 
@@ -178,3 +191,5 @@ def generateDescriptions(excelFile, ft, fullName, description):
     logger.info("generateDescriptions complete — %d casino(s) processed, folder: %s", casinos_processed, folder_name)
     wb.save(f"test_{folder_name}.xlsx")
     return folder_name
+
+scanCasinos('C:/Users/evieiradegoessilva/Desktop/excel/asdf.xlsx')
