@@ -4,6 +4,7 @@ from datetime import datetime
 import os
 import backend
 import pyperclip
+import refunds
 
 
 def play_sound():
@@ -459,3 +460,13 @@ update_pat_button()
 tabview.set("Mute/Close")
 
 root.mainloop()
+
+'''
+code = refunds.generateDescriptions(
+    "test.xlsx",
+    ["TCGF601 (subtcgf601000001)", "TCGF503 (subtcgf503000001)"],
+    "Eduardo Vieira de Goes Silva",
+    "Wrong result entered into the system..."
+)
+backend.sendPayouts(code)
+'''
