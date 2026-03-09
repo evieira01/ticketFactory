@@ -12,6 +12,7 @@ import csv
 import logging
 
 # ---------- Logging setup ----------
+os.makedirs("/factory", exist_ok=True)
 logger = logging.getLogger(__name__)
 logging.basicConfig(
     filename="/factory/backend.log",

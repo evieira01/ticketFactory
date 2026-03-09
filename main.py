@@ -582,6 +582,11 @@ def payouts_browse():
         filetypes=[("Excel files", "*.xlsx *.xls"), ("All files", "*.*")],
     )
     if filepath:
+        if not refunds.isExcelValid(filepath):
+            payouts_status_label.configure(text="Status: Invalid file. Please select another.")
+            payouts_selected_file["path"] = None
+            payouts_update_continue_button()
+            return
         payouts_selected_file["path"] = filepath
         payouts_file_entry.configure(state="normal")
         payouts_file_entry.delete(0, "end")
