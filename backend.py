@@ -80,8 +80,12 @@ def _load_table_maps():
     logger.debug("Request to load _TABLE_CONFIGS")
     maps = {}
     for key, (filename, gf_key) in _TABLE_CONFIGS.items():
-        with open(resource_path(filename), "r", encoding="utf-8") as f:
-            maps[key] = (json.load(f), gf_key)
+        try:
+            with open(resource_path(filename), "r", encoding="utf-8") as f:
+                maps[key] = (json.load(f), gf_key)
+        except (FileNotFoundError, json.JSONDecodeError) as e:
+            logger.critical("Failed to load table config '%s': %s", filename, e)
+            raise  # re-raise so the app doesn't silently start with incomplete data
     return maps
 
 def _load_names_map():
@@ -423,7 +427,14 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link):
     dateNow = timeNow.date()
     logger.info("Request to create payouts %s", code)
     folder = Path(f'/factory/{code}/')
-    for file in folder.glob("*.txt"):
+    if not folder.exists():
+        logger.error("sendPayouts aborted - folder not found: %s", folder)
+        return
+    files = list(folder.glob("*.txt"))
+    if not files:
+        logger.warning("sendPayouts - no .txt files found in folder: %s", folder)
+        return
+    for file in files:
         filename = file.stem
         transformed = filename.replace(" (", "-").replace(")", "")
         with open(file, encoding="utf-8") as f:
@@ -457,11 +468,15 @@ def getTable(x):
 
 def getCasinoCode(name):
     logger.debug("looking for casino code: %s", name)
-    with open(resource_path("casinos.csv"), newline="", encoding="utf-8") as f:
-        reader = csv.reader(f, delimiter=";")
-        for row in reader:
-            if row[1] == name:
-                logger.debug("%s is %s", row[1], row[0])
-                return row[0]
-        logger.warning("BODATA not found for casino: %s", name)
+    try:
+        with open(resource_path("casinos.csv"), newline="", encoding="utf-8") as f:
+            reader = csv.reader(f, delimiter=";")
+            for row in reader:
+                if row[1] == name:
+                    logger.debug("%s is %s", row[1], row[0])
+                    return row[0]
+            logger.warning("BODATA not found for casino: %s", name)
+            return -1
+    except FileNotFoundError as e:
+        logger.critical("casinos.csv not found: %s", e)
         return -1

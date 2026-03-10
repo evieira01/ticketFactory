@@ -5,18 +5,20 @@ import os
 import backend
 import pyperclip
 import refunds
+import logging
+
+logger = logging.getLogger(__name__)
+logger.debug("UI module loaded")
 
 
 def play_sound():
-    # SOUND HERE
     try:
         import winsound
         media_dir = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Media")
         sound_path = os.path.join(media_dir, "Speech On.wav")
         winsound.PlaySound(sound_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
-    except Exception:
-        pass
-    # SOUND HERE
+    except Exception as e:
+        logger.warning("Failed to play sound: %s", e)
 
 
 # ------------------ APPEARANCE ------------------ #
@@ -30,12 +32,10 @@ root.geometry("400x560")
 root.resizable(False, False)
 
 # ------------------ SCREENS ------------------ #
-# Only one of these frames is visible at a time.
 menu_frame = ctk.CTkFrame(root, fg_color="transparent")
 downtime_frame = ctk.CTkFrame(root, fg_color="transparent")
 payouts_frame = ctk.CTkFrame(root, fg_color="transparent")
 
-# Start on main menu
 menu_frame.pack(expand=True, fill="both")
 
 # ------------------ TOP BAR (PAT) ------------------ #
@@ -44,6 +44,7 @@ top_frame.pack(fill="x", padx=20, pady=(15, 5))
 
 
 def open_pat_window():
+    logger.debug("Opening PAT settings window")
     pat_window = ctk.CTkToplevel(root)
     pat_window.title("PAT Settings")
     pat_window.geometry("320x180")
@@ -61,12 +62,14 @@ def open_pat_window():
         new_pat = pat_entry.get().strip()
         backend.setPAT(new_pat)
         update_pat_button()
+        logger.info("PAT saved from UI")
         pat_window.destroy()
 
     ctk.CTkButton(pat_window, text="Save", command=save_pat).pack(pady=10)
 
 
 def show_tickets_created_popup():
+    logger.debug("Showing tickets created popup")
     popup = ctk.CTkToplevel(root)
     popup.title("")
     popup.geometry("280x80")
@@ -83,6 +86,7 @@ def show_tickets_created_popup():
 
 
 def show_tables_not_found_popup(missing_tables, had_success):
+    logger.warning("Tables not found: %s (had success: %s)", missing_tables, had_success)
     popup = ctk.CTkToplevel(root)
     popup.title("Tables not found")
     popup.geometry("340x180")
@@ -110,10 +114,7 @@ def show_tables_not_found_popup(missing_tables, had_success):
         justify="center",
     ).pack(pady=(10, 5), padx=10)
 
-    if had_success:
-        detail_text = "Requests were sent for the other tables."
-    else:
-        detail_text = "No requests were sent."
+    detail_text = "Requests were sent for the other tables." if had_success else "No requests were sent."
 
     ctk.CTkLabel(
         frame,
@@ -123,12 +124,7 @@ def show_tables_not_found_popup(missing_tables, had_success):
         justify="center",
     ).pack(pady=(0, 10), padx=10)
 
-    ctk.CTkButton(
-        frame,
-        text="OK",
-        width=80,
-        command=popup.destroy,
-    ).pack(pady=(0, 10))
+    ctk.CTkButton(frame, text="OK", width=80, command=popup.destroy).pack(pady=(0, 10))
 
     popup.update_idletasks()
     x = root.winfo_x() + (root.winfo_width() - popup.winfo_reqwidth()) // 2
@@ -267,21 +263,28 @@ buttons_frame = ctk.CTkFrame(main_frame, fg_color="transparent")
 buttons_frame.pack(anchor="center", pady=(0, 10))
 
 
-def mute_tables():
-    play_sound()
-    tables = list(selected_tables)
+def _resolve_tables(tables):
+    """Split a list of tables into (valid_tables, missing_tables)."""
     valid_tables = []
     missing_tables = []
-
     for t in tables:
         try:
             current_table, _ = backend.getTable(t)
-        except Exception:
+        except Exception as e:
+            logger.error("Unexpected error calling getTable for %s: %s", t, e)  # FIX #3
             current_table = -1
         if current_table == -1:
             missing_tables.append(t)
         else:
             valid_tables.append(t)
+    return valid_tables, missing_tables
+
+
+def mute_tables():
+    logger.info("Mute requested for tables: %s", selected_tables)
+    play_sound()
+    tables = list(selected_tables)
+    valid_tables, missing_tables = _resolve_tables(tables)
 
     if valid_tables:
         for t in valid_tables:
@@ -293,7 +296,7 @@ def mute_tables():
         for x in valid_tables:
             message = message + " " + x + ","
         message = message[:-1] + ". Thank you!"
-        print("Copied to clipboard: " + message)
+        logger.debug("Copied to clipboard: %s", message)
         pyperclip.copy(message)
         backend.mute(valid_tables, datetime_entry.get())
 
@@ -307,20 +310,10 @@ def mute_tables():
 
 
 def close_tables():
+    logger.info("Close requested for tables: %s", selected_tables)
     play_sound()
     tables = list(selected_tables)
-    valid_tables = []
-    missing_tables = []
-
-    for t in tables:
-        try:
-            current_table, _ = backend.getTable(t)
-        except Exception:
-            current_table = -1
-        if current_table == -1:
-            missing_tables.append(t)
-        else:
-            valid_tables.append(t)
+    valid_tables, missing_tables = _resolve_tables(tables)
 
     for t in valid_tables:
         if t in selected_tables:
@@ -377,23 +370,27 @@ dt_type_dropdown.pack(pady=(5, 20), anchor="center")
 
 
 def create_downtime():
-    play_sound()
     table = table2_entry.get().strip()
     start_time = start_time_entry.get()
     end_time = end_time_entry.get()
     game_id = gameid_entry.get()
+    logger.info("Downtime requested - table: %s, start: %s, end: %s, game_id: %s", table, start_time, end_time, game_id)
+
     if not table:
+        logger.warning("Downtime submitted with no table number")
         return
 
     try:
         current_table, _ = backend.getTable(table)
-    except Exception:
+    except Exception as e:
+        logger.error("Unexpected error calling getTable for %s: %s", table, e)  # FIX #4
         current_table = -1
 
     if current_table == -1:
         show_tables_not_found_popup([table], had_success=False)
         return
 
+    play_sound()
     dt_type = next(v for label, v in DT_TYPE_OPTIONS if label == dt_type_var.get())
     backend.dt(table, start_time, end_time, game_id, dt_type)
     table2_entry.delete(0, "end")
@@ -429,6 +426,7 @@ def remove_cleaning_table(event=None):
         table_num = cleaning_tables_listbox.get(idx)
         if table_num in selected_tables_cleaning:
             selected_tables_cleaning.remove(table_num)
+            logger.debug("Removed table from cleaning list: %s", table_num)
             refresh_cleaning_tables_display()
 
 
@@ -451,6 +449,7 @@ def add_cleaning_table(event=None):
     table_number = cleaning_table_entry.get().strip()
     if table_number:
         selected_tables_cleaning.append(table_number)
+        logger.debug("Added table to cleaning list: %s", table_number)
         cleaning_table_entry.delete(0, "end")
         refresh_cleaning_tables_display()
 
@@ -469,22 +468,12 @@ cleaning_end_time_entry.pack(pady=(5, 20), anchor="center")
 
 
 def create_cleaning():
+    logger.info("Cleaning requested for tables: %s", selected_tables_cleaning)
     play_sound()
     tables = list(selected_tables_cleaning)
     start_time = cleaning_start_time_entry.get()
     end_time = cleaning_end_time_entry.get()
-    valid_tables = []
-    missing_tables = []
-
-    for t in tables:
-        try:
-            current_table, _ = backend.getTable(t)
-        except Exception:
-            current_table = -1
-        if current_table == -1:
-            missing_tables.append(t)
-        else:
-            valid_tables.append(t)
+    valid_tables, missing_tables = _resolve_tables(tables)
 
     for t in valid_tables:
         if t in selected_tables_cleaning:
@@ -506,64 +495,28 @@ def create_cleaning():
 ctk.CTkButton(cleaning_frame, text="Create Daily Cleaning", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_cleaning).pack(anchor="center")
 
 # ------------------ MAIN MENU LAYOUT ------------------ #
-menu_title = ctk.CTkLabel(
-    menu_frame,
-    text="Ticket Factory",
-    font=ctk.CTkFont(size=22, weight="bold"),
-)
+menu_title = ctk.CTkLabel(menu_frame, text="Ticket Factory", font=ctk.CTkFont(size=22, weight="bold"))
 menu_title.pack(pady=(40, 20))
 
-menu_subtitle = ctk.CTkLabel(
-    menu_frame,
-    text="Choose a module:",
-    font=ctk.CTkFont(size=14),
-)
+menu_subtitle = ctk.CTkLabel(menu_frame, text="Choose a module:", font=ctk.CTkFont(size=14))
 menu_subtitle.pack(pady=(0, 10))
 
-ctk.CTkButton(
-    menu_frame,
-    text="Payouts",
-    width=220,
-    height=48,
-    font=ctk.CTkFont(size=16, weight="bold"),
-    command=show_payouts,
-).pack(pady=10)
-
-ctk.CTkButton(
-    menu_frame,
-    text="Downtimes",
-    width=220,
-    height=48,
-    font=ctk.CTkFont(size=16, weight="bold"),
-    command=show_downtimes,
-).pack(pady=10)
+ctk.CTkButton(menu_frame, text="Payouts", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_payouts).pack(pady=10)
+ctk.CTkButton(menu_frame, text="Downtimes", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_downtimes).pack(pady=10)
 
 
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
 payouts_selected_file = {"path": None}
 
-# Outer frame: top bar + scrollable content + continue button
 payouts_outer = ctk.CTkFrame(payouts_frame, fg_color="transparent")
 payouts_outer.pack(expand=True, fill="both", padx=20, pady=10)
 
-# Top bar
 payouts_top = ctk.CTkFrame(payouts_outer, fg_color="transparent")
 payouts_top.pack(fill="x", pady=(0, 8))
 
-ctk.CTkLabel(
-    payouts_top,
-    text="Payouts",
-    font=ctk.CTkFont(size=20, weight="bold"),
-).pack(side="left")
+ctk.CTkLabel(payouts_top, text="Payouts", font=ctk.CTkFont(size=20, weight="bold")).pack(side="left")
+ctk.CTkButton(payouts_top, text="Back", width=80, command=show_menu).pack(side="right")
 
-ctk.CTkButton(
-    payouts_top,
-    text="Back",
-    width=80,
-    command=show_menu,
-).pack(side="right")
-
-# Scrollable content area
 payouts_scroll = ctk.CTkScrollableFrame(payouts_outer, fg_color="transparent")
 payouts_scroll.pack(expand=True, fill="both")
 
@@ -581,30 +534,70 @@ def payouts_browse():
         title="Select xlsx file",
         filetypes=[("Excel files", "*.xlsx *.xls"), ("All files", "*.*")],
     )
-    if filepath:
-        if not refunds.isExcelValid(filepath):
-            payouts_status_label.configure(text="Status: Invalid file. Please select another.")
-            payouts_selected_file["path"] = None
-            payouts_populate_casinos([])
-            payouts_update_continue_button()
-            return
-        payouts_selected_file["path"] = filepath
-        payouts_file_entry.configure(state="normal")
-        payouts_file_entry.delete(0, "end")
-        payouts_file_entry.insert(0, filepath)
-        payouts_file_entry.configure(state="disabled")
-        payouts_status_label.configure(text="Status: File selected.")
-        casinos = refunds.scanCasinos(filepath)
-        payouts_populate_casinos(casinos)
+    if not filepath:
+        return
+
+    logger.info("File selected for payouts: %s", filepath)
+
+    # FIX #2: isExcelValid can crash if "Per Game" sheet is missing
+    try:
+        valid = refunds.isExcelValid(filepath)
+    except Exception as e:
+        logger.error("Failed to validate Excel file %s: %s", filepath, e)
+        payouts_status_label.configure(text="Status: Could not read file.")
+        payouts_selected_file["path"] = None
+        payouts_populate_casinos([])
         payouts_update_continue_button()
+        return
+
+    if not valid:
+        logger.warning("Excel file failed validation: %s", filepath)
+        payouts_status_label.configure(text="Status: Invalid file. Please select another.")
+        payouts_selected_file["path"] = None
+        payouts_populate_casinos([])
+        payouts_update_continue_button()
+        return
+
+    payouts_selected_file["path"] = filepath
+    payouts_file_entry.configure(state="normal")
+    payouts_file_entry.delete(0, "end")
+    payouts_file_entry.insert(0, filepath)
+    payouts_file_entry.configure(state="disabled")
+    payouts_status_label.configure(text="Status: File selected.")
+
+    try:
+        casinos = refunds.scanCasinos(filepath)
+        logger.debug("Scanned %d casino(s) from file", len(casinos))
+        payouts_populate_casinos(casinos)
+    except Exception as e:
+        logger.error("Failed to scan casinos from %s: %s", filepath, e)
+        payouts_status_label.configure(text="Status: Failed to read casinos from file.")
+        payouts_populate_casinos([])
+
+    payouts_update_continue_button()
 
 
 def payouts_refresh():
+    # FIX #5: actually re-scan the file instead of being a no-op
     path = payouts_selected_file["path"]
-    if path and os.path.exists(path):
+    if not path:
+        payouts_status_label.configure(text="Status: No file selected.")
+        return
+    if not os.path.exists(path):
+        logger.warning("Refresh attempted but file no longer exists: %s", path)
+        payouts_status_label.configure(text="Status: File no longer found on disk.")
+        payouts_selected_file["path"] = None
+        payouts_populate_casinos([])
+        payouts_update_continue_button()
+        return
+    try:
+        casinos = refunds.scanCasinos(path)
+        logger.info("Refreshed casinos from file - %d found", len(casinos))
+        payouts_populate_casinos(casinos)
         payouts_status_label.configure(text="Status: File refreshed.")
-    else:
-        payouts_status_label.configure(text="Status: File not found.")
+    except Exception as e:
+        logger.error("Failed to refresh casinos from %s: %s", path, e)
+        payouts_status_label.configure(text="Status: Failed to refresh file.")
 
 
 ctk.CTkButton(payouts_browse_row, text="Browse", corner_radius=20, command=payouts_browse).pack(side="left", padx=(0, 8))
@@ -639,7 +632,9 @@ def payouts_populate_casinos(casinos):
 
 
 def payouts_get_selected_casinos():
-    return [name for name, var in casino_checkbox_vars.items() if var.get()]
+    selected = [name for name, var in casino_checkbox_vars.items() if var.get()]
+    logger.debug("Selected FT casinos: %s", selected)
+    return selected
 
 
 # ---------- Input fields ----------
@@ -681,6 +676,7 @@ def payouts_is_valid_timestamp(value):
     except ValueError:
         return False
 
+
 def payouts_fields_valid():
     if not payouts_selected_file["path"]:
         return False
@@ -708,7 +704,9 @@ def payouts_update_continue_button():
 
 def payouts_continue():
     if not payouts_fields_valid():
+        logger.warning("payouts_continue called with invalid fields, aborting")
         return
+
     excelFileLocation = payouts_selected_file["path"]
     fullName = payouts_name_entry.get().strip()
     description = payouts_reason_textbox.get("1.0", "end").strip()
@@ -719,9 +717,16 @@ def payouts_continue():
     link = payouts_related_entry.get().strip()
     selectedCasinos = payouts_get_selected_casinos()
 
-    
-    code = refunds.generateDescriptions(excelFileLocation, selectedCasinos, fullName, description)
-    backend.sendPayouts(code, tableNumber, gameTimeStamp, gameID, relatedTo, link)
+    logger.info("Payout continue - table: %s, gameID: %s, relatedTo: %s, agent: %s", tableNumber, gameID, relatedTo, fullName)
+
+    # FIX #1: wrap the two core calls so any exception surfaces to the user instead of crashing silently
+    try:
+        code = refunds.generateDescriptions(excelFileLocation, selectedCasinos, fullName, description)
+        backend.sendPayouts(code, tableNumber, gameTimeStamp, gameID, relatedTo, link)
+    except Exception as e:
+        logger.error("Failed to process payouts: %s", e)
+        payouts_status_label.configure(text=f"Status: Error - {e}")
+        return
 
     play_sound()
 
@@ -740,6 +745,7 @@ def payouts_continue():
     payouts_related_entry.delete(0, "end")
     payouts_related_var.set("jira")
     payouts_update_continue_button()
+    logger.info("Payout flow completed successfully, fields cleared")
 
 
 for widget in [payouts_table_entry, payouts_game_timestamp_entry, payouts_game_id_entry,
@@ -749,7 +755,6 @@ for widget in [payouts_table_entry, payouts_game_timestamp_entry, payouts_game_i
 payouts_reason_textbox.bind("<KeyRelease>", lambda e: payouts_update_continue_button())
 payouts_related_var.trace_add("write", lambda *a: payouts_update_continue_button())
 
-# Continue button sits below the scrollable area, always visible
 payouts_continue_btn = ctk.CTkButton(
     payouts_outer,
     text="Continue",
@@ -763,6 +768,7 @@ payouts_continue_btn.pack(pady=(10, 5))
 
 
 # ------------------ INIT ------------------ #
+logger.info("UI initialized")
 update_pat_button()
 tabview.set("Mute/Close")
 
