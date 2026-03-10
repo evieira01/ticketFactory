@@ -188,7 +188,11 @@ def generateDescriptions(excelFile, ft, fullName, description):
         elif is_empty(col1) and is_empty(col5):
             if current_casino:
                 logger.debug("Empty row at %d, finalizing last casino '%s'", row_idx, current_casino)
-                construct_text(file_name, credit_rows, debit_rows, ws, ft, fullName)
+                if (not credit_rows) and (not debit_rows):
+                    logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
+                    os.remove(file_name)
+                else:
+                    construct_text(file_name, credit_rows, debit_rows, ws, ft, fullName)
                 casinos_processed += 1
             break
 
