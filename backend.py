@@ -205,10 +205,8 @@ def payoutRequest(licensee, table, timeStamp, dateEvent, dateNow, gameID, descri
         else:
             payload["fields"]["customfield_69477"] = {"id": "99236"}
             payload["fields"]["customfield_69240"] = link
-
         MAX_RETRIES = 5
         BASE_DELAY = 0.5  # seconds
-
         for attempt in range(1, MAX_RETRIES + 1):
             try:
                 response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
@@ -218,13 +216,11 @@ def payoutRequest(licensee, table, timeStamp, dateEvent, dateNow, gameID, descri
             except Exception as e:
                 logger.error("Unexpected error in payoutRequest for table %s: %s", table, e)
                 return -1
-
             if response.status_code == 429:
                 wait = BASE_DELAY * (2 ** (attempt - 1))  # 1, 2, 4, 8, 16 seconds
                 logger.warning("[payout_request] Rate limited (attempt %d/%d), retrying in %ds", attempt, MAX_RETRIES, wait)
                 time.sleep(wait)
                 continue
-
             result = _handle_response(response, "payout_request")
             if result == -1:
                 logger.error("payout_request handler reported failure for table %s", table)
@@ -378,8 +374,7 @@ def mute(tables, startTime):
         else:
             thread = threading.Thread(
                 target=mute_request,
-                args=(currentTable, currentGF, formatted, shift),
-                daemon=True
+                args=(currentTable, currentGF, formatted, shift)
             )
             logger.debug("Spawning thread for mute on table %s", x)  # FIX #6: log thread spawn
             thread.start()
@@ -398,8 +393,7 @@ def close(tables, startTime):
             tableName = TABLE_NAMES.get(x, -1)
             thread = threading.Thread(
                 target=close_request,
-                args=(currentTable, currentGF, formatted, shift, tableName),
-                daemon=True
+                args=(currentTable, currentGF, formatted, shift, tableName)
             )
             logger.debug("Spawning thread for close on table %s", x)  # FIX #6: log thread spawn
             thread.start()
@@ -422,13 +416,11 @@ def dt(table, startTime, endTime, gameID, dt_type):
             thread = threading.Thread(
                 target=dt_request,
                 args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, dt_type, tableName),
-                daemon=True
             )
         else:
             thread = threading.Thread(
                 target=cleaning_request,
-                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, tableName),
-                daemon=True
+                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, tableName)
             )
         logger.debug("Spawning thread for dt (type %s) on table %s", dt_type, table)  # FIX #6: log thread spawn
         thread.start()
@@ -463,8 +455,7 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link):
         logger.debug("Scanned %s", file)
         thread = threading.Thread(
             target=payoutRequest,
-            args=(casinoCode, currentTable, timeStamp, dateEvent, dateNow, gameID, content, relatedTo, link, shift),
-            daemon=True
+            args=(casinoCode, currentTable, timeStamp, dateEvent, dateNow, gameID, content, relatedTo, link, shift)
         )
         logger.debug("Spawning thread for payout on file %s", file)
         thread.start()
