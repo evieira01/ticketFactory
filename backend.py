@@ -10,6 +10,7 @@ import threading
 from pathlib import Path
 import csv
 import logging
+import time
 
 # ---------- Logging setup ----------
 os.makedirs("/factory", exist_ok=True)
@@ -109,9 +110,9 @@ def _get_headers():
     }
 
 def _handle_response(response, caller="request"):
-    logger.info("[%s] Response code: %s", caller, response.status_code)  # FIX #3: include caller on every response log
+    logger.info("[%s] Response code: %s", caller, response.status_code)
     if not response.ok:
-        logger.error("[%s] Request failed with %s: %s", caller, response.status_code, response.text)  # FIX #4: log status + caller together
+        logger.error("[%s] Request failed with %s: %s", caller, response.status_code, response.text)
     try:
         data = response.json()
     except ValueError:
@@ -122,6 +123,7 @@ def _handle_response(response, caller="request"):
         browse_url = f"{JIRA_BROWSE_URL}{key}"
         logger.info("[%s] Opening %s", caller, browse_url)
         webbrowser.open(browse_url)
+        return 0  # success
     else:
         logger.error("[%s] No key found in response", caller)
         return -1
@@ -189,31 +191,46 @@ def payoutRequest(licensee, table, timeStamp, dateEvent, dateNow, gameID, descri
                 "customfield_64607": {"id": "92891"}, #Game ID type -> gameID
 
                 "customfield_64640": timeStamp, #Game Time Stamp
-                "customfield_18156": dateEvent.isoformat(), #Date of event (maybe use .isoformat()?)
+                "customfield_18156": dateEvent.isoformat(), #Date of event
                 "customfield_54048": [gameID], #Game Id
                 "description": description, #description
                 "customfield_64609": {"id": "92896"}, #Calculation type -> Refund tool
                 "customfield_22051": {"id": shift}, #Shift type
-                "customfield_16861": dateNow.isoformat(), #Shift date (maybe use .isoformat()?)
+                "customfield_16861": dateNow.isoformat(), #Shift date
             }
         }
         if relatedTo == "tts":
-            payload["fields"]["customfield_69477"] = {"id": "99235"} #Related ticket (TTS/JIRA)
+            payload["fields"]["customfield_69477"] = {"id": "99235"}
             payload["fields"]["customfield_64610"] = link
         else:
             payload["fields"]["customfield_69477"] = {"id": "99236"}
             payload["fields"]["customfield_69240"] = link
 
-        try:
-            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
-            result = _handle_response(response, "payout_request")  # FIX #8: capture return value
+        MAX_RETRIES = 5
+        BASE_DELAY = 0.5  # seconds
+
+        for attempt in range(1, MAX_RETRIES + 1):
+            try:
+                response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
+            except requests.RequestException as e:
+                logger.error("Network error in payout_request for table %s: %s", table, e)
+                return -1
+            except Exception as e:
+                logger.error("Unexpected error in payoutRequest for table %s: %s", table, e)
+                return -1
+
+            if response.status_code == 429:
+                wait = BASE_DELAY * (2 ** (attempt - 1))  # 1, 2, 4, 8, 16 seconds
+                logger.warning("[payout_request] Rate limited (attempt %d/%d), retrying in %ds", attempt, MAX_RETRIES, wait)
+                time.sleep(wait)
+                continue
+
+            result = _handle_response(response, "payout_request")
             if result == -1:
                 logger.error("payout_request handler reported failure for table %s", table)
-        except requests.RequestException as e:
-            logger.error("Network error in payout_request for table %s: %s", table, e)
-            return -1
-        except Exception as e:
-            logger.error("Unexpected error in payoutRequest for table %s: %s", table, e)
+            break
+        else:
+            logger.error("payout_request exhausted all %d retries for table %s, giving up", MAX_RETRIES, table)
             return -1
 
 def close_request(table, floor, formatted_datetime, shift, tableName):
