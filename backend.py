@@ -197,6 +197,7 @@ def payoutRequest(licensee, table, timeStamp, dateEvent, dateNow, gameID, descri
                 "customfield_64609": {"id": "92896"}, #Calculation type -> Refund tool
                 "customfield_22051": {"id": shift}, #Shift type
                 "customfield_16861": dateNow.isoformat(), #Shift date
+                "customfield_64863": f'backoffice#/ext/bo-frontend/angular/#/gat/view/{gameID}',
             }
         }
         if relatedTo == "tts":
@@ -206,7 +207,7 @@ def payoutRequest(licensee, table, timeStamp, dateEvent, dateNow, gameID, descri
             payload["fields"]["customfield_69477"] = {"id": "99236"}
             payload["fields"]["customfield_69240"] = link
         MAX_RETRIES = 5
-        BASE_DELAY = 0.5  # seconds
+        BASE_DELAY = 1  # seconds
         for attempt in range(1, MAX_RETRIES + 1):
             try:
                 response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
@@ -217,7 +218,7 @@ def payoutRequest(licensee, table, timeStamp, dateEvent, dateNow, gameID, descri
                 logger.error("Unexpected error in payoutRequest for table %s: %s", table, e)
                 return -1
             if response.status_code == 429:
-                wait = BASE_DELAY * (2 ** (attempt - 1))  # 1, 2, 4, 8, 16 seconds
+                wait = BASE_DELAY * (2 ** (attempt - 1))  # 2, 4, 8, 16 seconds
                 logger.warning("[payout_request] Rate limited (attempt %d/%d), retrying in %ds", attempt, MAX_RETRIES, wait)
                 time.sleep(wait)
                 continue
@@ -458,6 +459,7 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link):
             args=(casinoCode, currentTable, timeStamp, dateEvent, dateNow, gameID, content, relatedTo, link, shift)
         )
         logger.debug("Spawning thread for payout on file %s", file)
+        time.sleep(0.5)
         thread.start()
 
 
