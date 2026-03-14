@@ -177,8 +177,11 @@ TAB_SIZES = {
 
 def on_tab_change():
     selected_tab = tabview.get()
-    geometry = TAB_SIZES.get(selected_tab, "400x560")
-    root.geometry(geometry)
+    if selected_tab == "Downtime" and dt_type_var.get() == "T3 request":
+        root.geometry("400x700")
+    else:
+        geometry = TAB_SIZES.get(selected_tab, "400x560")
+        root.geometry(geometry)
 
 
 tabview = ctk.CTkTabview(
