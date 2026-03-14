@@ -269,7 +269,7 @@ def close_request(table, floor, formatted_datetime, shift, tableName):
             logger.error("Network error in close_request for table %s: %s", table, e)
             return -1
 
-def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableName):
+def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableName, description):
     logger.info("New DT_REQUEST for table %s", table)
     with WORKER_SEMAPHORE:
         date_only = startTime[:10]
@@ -307,7 +307,8 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
                 "customfield_64644": startTime,
                 "customfield_64645": endTime,
                 "customfield_22051": {"id": shift},
-                "customfield_16861": date_only
+                "customfield_16861": date_only,
+                "description": description
             }
         }
         if gameID.strip():
@@ -399,7 +400,7 @@ def close(tables, startTime):
             logger.debug("Spawning thread for close on table %s", x)  # FIX #6: log thread spawn
             thread.start()
 
-def dt(table, startTime, endTime, gameID, dt_type):
+def dt(table, startTime, endTime, gameID, dt_type, description):
     dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
     dtB = datetime.strptime(endTime, "%Y-%m-%d %H:%M")
     dtA_utc = dtA.replace(tzinfo=timezone.utc)
@@ -416,7 +417,7 @@ def dt(table, startTime, endTime, gameID, dt_type):
         if dt_type != 4:
             thread = threading.Thread(
                 target=dt_request,
-                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, dt_type, tableName),
+                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, dt_type, tableName, description),
             )
         else:
             thread = threading.Thread(

@@ -363,10 +363,42 @@ ctk.CTkLabel(second_main, text="Game ID (Optional)", font=ctk.CTkFont(weight="bo
 gameid_entry = ctk.CTkEntry(second_main, width=200)
 gameid_entry.pack(pady=(5, 15), anchor="center")
 
-ctk.CTkLabel(second_main, text="DT Type", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
+dt_type_label_widget = ctk.CTkLabel(second_main, text="DT Type", font=ctk.CTkFont(weight="bold"))
+dt_type_label_widget.pack(anchor="center")
 dt_type_var = ctk.StringVar(value=DT_TYPE_OPTIONS[0][0])
 dt_type_dropdown = ctk.CTkOptionMenu(second_main, width=200, variable=dt_type_var, values=[opt[0] for opt in DT_TYPE_OPTIONS])
 dt_type_dropdown.pack(pady=(5, 20), anchor="center")
+
+# Description field (T3 request only)
+dt_description_label = ctk.CTkLabel(second_main, text="Description", font=ctk.CTkFont(weight="bold"))
+dt_description_entry = ctk.CTkTextbox(second_main, width=300, height=80)
+
+def show_description_required_popup():
+    popup = ctk.CTkToplevel(root)
+    popup.title("")
+    popup.geometry("280x80")
+    popup.transient(root)
+    popup.overrideredirect(True)
+    frame = ctk.CTkFrame(popup, fg_color=("gray90", "gray20"), corner_radius=8, border_width=1, border_color=("gray70", "gray30"))
+    frame.pack(fill="both", expand=True, padx=8, pady=8)
+    ctk.CTkLabel(frame, text="Description is required for T3 requests.", font=ctk.CTkFont(size=13)).pack(expand=True, pady=15, padx=20)
+    popup.update_idletasks()
+    x = root.winfo_x() + (root.winfo_width() - popup.winfo_reqwidth()) // 2
+    y = root.winfo_y() + (root.winfo_height() - popup.winfo_reqheight()) // 2
+    popup.geometry(f"+{x}+{y}")
+    popup.after(2000, popup.destroy)
+
+def on_dt_type_change(value):
+    if value == "T3 request":
+        dt_description_label.pack(anchor="center", pady=(0, 5), before=dt_type_label_widget)
+        dt_description_entry.pack(anchor="center", pady=(0, 15), before=dt_type_label_widget)
+        root.geometry("400x700")
+    else:
+        dt_description_label.pack_forget()
+        dt_description_entry.pack_forget()
+        root.geometry("400x600")
+
+dt_type_dropdown.configure(command=on_dt_type_change)
 
 
 def create_downtime():
@@ -374,16 +406,25 @@ def create_downtime():
     start_time = start_time_entry.get()
     end_time = end_time_entry.get()
     game_id = gameid_entry.get()
+    dt_label = dt_type_var.get()
     logger.info("Downtime requested - table: %s, start: %s, end: %s, game_id: %s", table, start_time, end_time, game_id)
 
     if not table:
         logger.warning("Downtime submitted with no table number")
         return
 
+    if dt_label == "T3 request":
+        description = dt_description_entry.get("1.0", "end").strip()
+        if not description:
+            show_description_required_popup()
+            return
+    else:
+        description = ""
+
     try:
         current_table, _ = backend.getTable(table)
     except Exception as e:
-        logger.error("Unexpected error calling getTable for %s: %s", table, e)  # FIX #4
+        logger.error("Unexpected error calling getTable for %s: %s", table, e)
         current_table = -1
 
     if current_table == -1:
@@ -391,10 +432,11 @@ def create_downtime():
         return
 
     play_sound()
-    dt_type = next(v for label, v in DT_TYPE_OPTIONS if label == dt_type_var.get())
-    backend.dt(table, start_time, end_time, game_id, dt_type)
+    dt_type = next(v for label, v in DT_TYPE_OPTIONS if label == dt_label)
+    backend.dt(table, start_time, end_time, game_id, dt_type, description)
     table2_entry.delete(0, "end")
     gameid_entry.delete(0, "end")
+    dt_description_entry.delete("1.0", "end")
     show_tickets_created_popup()
 
 
