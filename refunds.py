@@ -53,9 +53,9 @@ def construct_text(file_name, credit_rows, debit_rows, ws, ft, fullName):
             is_ft = casino_name in ft
             logger.debug("Casino '%s' FT status: %s", casino_name, is_ft)
             header = (
-                "Following player was credited"
+                "Following players were credited in order to correct the game outcome:"
                 if is_ft
-                else "Please decide whether you would like to proceed with crediting the players"
+                else "Please decide if you would like to proceed with debiting the player who won according to the invalid game outcome:"
             )
             file.write(header + ":\n\n")
             for row_idx in credit_rows:
