@@ -55,7 +55,7 @@ def construct_text(file_name, credit_rows, debit_rows, ws, ft, fullName):
             header = (
                 "Following players were credited in order to correct the game outcome:"
                 if is_ft
-                else "Please decide if you would like to proceed with debiting the player who won according to the invalid game outcome:"
+                else "Please decide if you would like to proceed with crediting the player who won according to the invalid game outcome:"
             )
             file.write(header + ":\n\n")
             for row_idx in credit_rows:
