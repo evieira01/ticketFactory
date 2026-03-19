@@ -565,6 +565,15 @@ ctk.CTkButton(payouts_top, text="Back", width=80, command=show_menu).pack(side="
 payouts_scroll = ctk.CTkScrollableFrame(payouts_outer, fg_color="transparent")
 payouts_scroll.pack(expand=True, fill="both")
 
+# ---------- Mode toggle (UI only) ----------
+ctk.CTkLabel(payouts_scroll, text="Payout mode", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_mode_var = ctk.StringVar(value="single")
+ctk.CTkSegmentedButton(
+    payouts_scroll,
+    values=["Single game", "Multiple games"],
+    variable=payouts_mode_var,
+).pack(anchor="w", pady=(0, 6))
+
 # ---------- File selection ----------
 ctk.CTkLabel(payouts_scroll, text="Select xlsx file:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
 payouts_file_entry = ctk.CTkEntry(payouts_scroll, state="disabled")
