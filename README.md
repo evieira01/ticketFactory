@@ -15,7 +15,12 @@ Ticket Factory helps you quickly:
 - Create **Downtime (DT)** tickets for a table.
 - Create **Daily Cleaning** tickets for multiple tables.
 
-You work in three tabs:
+You start from a **Main Menu** with two modules:
+
+- **Payouts**
+- **Downtimes**
+
+Inside **Downtimes**, you work in three tabs:
 
 - **Mute/Close**
 - **Downtime**
@@ -114,6 +119,45 @@ What happens:
 - If some tables were not recognized, a popup appears listing those tables and telling you that requests were still sent for the other tables.
 - If all tables were valid, it shows the success popup and plays the sound.
 - The created ticket(s) will **open in your browser** so you can review them or take further action.
+
+---
+
+## 3A. Main Menu and Navigation
+
+- When the app opens, you see a **Main Menu** with:
+  - **Payouts**
+  - **Downtimes**
+- Click **Downtimes** to open the existing ticket screen (Mute/Close, Downtime, Daily Cleaning).
+- Click **Payouts** to open the payouts screen.
+- Use the **Back** button in either module to return to the Main Menu.
+
+---
+
+## 3B. Payouts Screen
+
+The Payouts screen now includes:
+
+- A **Payout mode** toggle above file selection:
+  - **Single game**
+  - **Multiple games**
+  - (UI only for now; not connected to logic yet)
+- **Select xlsx file** with Browse/Refresh.
+- Casino list (fund transfer selection).
+- Input fields:
+  - Table
+  - Game time stamp
+  - Game ID
+  - Name
+  - Reason for refund
+  - Related to (Jira/TTS) + reference field
+- A **Continue** button to process payouts.
+
+When you press **Continue** on Payouts:
+
+- The app validates required fields.
+- If valid, it generates payout descriptions and sends payouts.
+- If successful, it plays a sound and clears fields.
+- If there is an error, status text is updated and details are logged in console.
 
 ---
 

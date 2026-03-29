@@ -7,7 +7,29 @@ import sys
 import os
 import webbrowser
 import threading
+from pathlib import Path
+import csv
+import logging
+import time
 
+# ---------- Logging setup ----------
+os.makedirs("/factory", exist_ok=True)
+logger = logging.getLogger(__name__)
+logging.basicConfig(
+    filename="/factory/backend.log",
+    level=logging.DEBUG,
+    format="%(asctime)s [%(levelname)s] [%(name)s] [%(threadName)s] %(message)s",
+    encoding="utf-8"
+)
+console = logging.StreamHandler(sys.stdout)
+console.setLevel(logging.DEBUG)
+console.setFormatter(logging.Formatter(
+    "%(asctime)s [%(levelname)s] [%(name)s] [%(threadName)s] %(message)s"
+))
+logging.getLogger().addHandler(console)
+logger.debug("BACKEND module loaded")
+
+# ---------- GLOBALS ----------
 MAX_WORKERS = 10
 WORKER_SEMAPHORE = threading.Semaphore(MAX_WORKERS)
 
@@ -17,11 +39,11 @@ JIRA_BROWSE_URL = "https://jira.evolution.com/browse/"
 # -----------PAT------------
 def patDefined():
     api_key = getPAT()
-    if api_key == None:
-        print("[BACKEND] PAT not Found")
+    if api_key is None:
+        logger.info("PAT not found")
         return False
     else:
-        print("[BACKEND] PAT Found")
+        logger.info("PAT found")
         return True
 
 def getPAT():
@@ -29,19 +51,22 @@ def getPAT():
 
 def setPAT(newPAT):
     if not newPAT:
-        print("[BACKEND] Empty PAT not saved!")
+        logger.warning("New PAT is empty, deleting password")
         keyring.delete_password("ticketFactory", "PAT")
         return False
     keyring.set_password("ticketFactory", "PAT", newPAT)
-    print("[BACKEND] PAT saved")
+    logger.info("New PAT saved")
     return True
 # -----------PAT------------
 
 
 # -----------TABLE DATA (loaded once at startup)------------
 def resource_path(filename):
+    logger.info("Loading %s", filename)  # FIX #1: added missing comma
     if hasattr(sys, "_MEIPASS"):  # Running from PyInstaller bundle
-        return os.path.join(sys._MEIPASS, filename)
+        loaded = os.path.join(sys._MEIPASS, filename)
+        logger.debug("loaded %s", loaded)
+        return loaded
     return os.path.join(os.path.abspath("."), filename)
 
 _TABLE_CONFIGS = {
@@ -53,59 +78,72 @@ _TABLE_CONFIGS = {
 }
 
 def _load_table_maps():
+    logger.debug("Request to load _TABLE_CONFIGS")
     maps = {}
     for key, (filename, gf_key) in _TABLE_CONFIGS.items():
-        with open(resource_path(filename), "r", encoding="utf-8") as f:
-            maps[key] = (json.load(f), gf_key)
+        try:
+            with open(resource_path(filename), "r", encoding="utf-8") as f:
+                maps[key] = (json.load(f), gf_key)
+        except (FileNotFoundError, json.JSONDecodeError) as e:
+            logger.critical("Failed to load table config '%s': %s", filename, e)
+            raise  # re-raise so the app doesn't silently start with incomplete data
     return maps
 
 def _load_names_map():
+    logger.debug("Request to load tables.json")
     with open(resource_path("tables.json"), "r", encoding="utf-8") as f:
         return json.load(f)
 
 # Loaded once, reused everywhere
 TABLE_MAPS = _load_table_maps()
 TABLE_NAMES = _load_names_map()
+logger.info("PAT present at startup: %s", patDefined())  # FIX #9: log PAT status on startup
 # -----------TABLE DATA------------
 
 
 # -----------HELPERS------------
 def _get_headers():
+    logger.debug("Headers requested")
     return {
         "Authorization": f"Bearer {getPAT()}",
         "Content-Type": "application/json"
     }
 
 def _handle_response(response, caller="request"):
-    print("Status Code:", response.status_code) 
+    logger.info("[%s] Response code: %s", caller, response.status_code)
     if not response.ok:
-        print("Response:", response.text) #Only log body if response != 2xx
+        logger.error("[%s] Request failed with %s: %s", caller, response.status_code, response.text)
     try:
         data = response.json()
     except ValueError:
-        print(f"[BACKEND] Non-JSON response from Jira ({caller}) – possibly login page or HTML error.")
+        logger.error("[%s] Non-JSON response from Jira: possibly login page or HTML error.", caller)
         return -1
     key = data.get("key")
     if key:
         browse_url = f"{JIRA_BROWSE_URL}{key}"
-        print("Opening:", browse_url)
+        logger.info("[%s] Opening %s", caller, browse_url)
         webbrowser.open(browse_url)
+        return 0  # success
     else:
-        print("No key found in response.")
+        logger.error("[%s] No key found in response", caller)
         return -1
 
 def get_shift(dt_utc):
     spanish_tz = pytz.timezone("Europe/Madrid")
     hour = dt_utc.astimezone(spanish_tz).hour
     if 15 <= hour < 23:
+        logger.debug("Requested shift type, returning AFTERNOON - 92077")
         return "92077"
     elif hour >= 23 or hour < 7:
+        logger.debug("Requested shift type, returning NIGHT - 92078")
         return "92078"
+    logger.debug("Requested shift type, returning MORNING - 92076")
     return "92076"
 # -----------HELPERS------------
 
 
 def mute_request(table, floor, formatted_datetime, shift):
+    logger.info("New MUTE_REQUEST for table %s", table)
     with WORKER_SEMAPHORE:
         date_only = formatted_datetime[:10]
         payload = {
@@ -131,12 +169,69 @@ def mute_request(table, floor, formatted_datetime, shift):
         }
         try:
             response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
-            _handle_response(response, "mute_request")
+            result = _handle_response(response, "mute_request")  # FIX #8: capture return value
+            if result == -1:
+                logger.error("mute_request handler reported failure for table %s", table)
         except requests.RequestException as e:
-            print(f"[BACKEND] Network error: {e}")
+            logger.error("Network error in mute_request for table %s: %s", table, e)
+            return -1
+
+def payoutRequest(licensee, table, timeStamp, dateEvent, dateNow, gameID, description, relatedTo, link, shift):
+    logger.info("New PAYOUT_REQUEST for table %s", table)
+    with WORKER_SEMAPHORE:
+        payload = {
+            "fields": {
+                "project": {"id": "45330"},
+                "issuetype": {"id": "34403"},
+                "summary": "Payout",
+
+                "customfield_54540": [{"key": "BODATA-1345079"}], #boEnv
+                "customfield_64606": [{"key": licensee}], #Licensee
+                "customfield_64241": [{"key": table}], #Affected table
+                "customfield_64607": {"id": "92891"}, #Game ID type -> gameID
+
+                "customfield_64640": timeStamp, #Game Time Stamp
+                "customfield_18156": dateEvent.isoformat(), #Date of event
+                "customfield_54048": [gameID], #Game Id
+                "description": description, #description
+                "customfield_64609": {"id": "92896"}, #Calculation type -> Refund tool
+                "customfield_22051": {"id": shift}, #Shift type
+                "customfield_16861": dateNow.isoformat(), #Shift date
+                "customfield_64863": f'backoffice#/ext/bo-frontend/angular/#/gat/view/{gameID}',
+            }
+        }
+        if relatedTo == "tts":
+            payload["fields"]["customfield_69477"] = {"id": "99235"}
+            payload["fields"]["customfield_64610"] = link
+        else:
+            payload["fields"]["customfield_69477"] = {"id": "99236"}
+            payload["fields"]["customfield_69240"] = link
+        MAX_RETRIES = 5
+        BASE_DELAY = 1  # seconds
+        for attempt in range(1, MAX_RETRIES + 1):
+            try:
+                response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
+            except requests.RequestException as e:
+                logger.error("Network error in payout_request for table %s: %s", table, e)
+                return -1
+            except Exception as e:
+                logger.error("Unexpected error in payoutRequest for table %s: %s", table, e)
+                return -1
+            if response.status_code == 429:
+                wait = BASE_DELAY * (2 ** (attempt - 1))  # 2, 4, 8, 16 seconds
+                logger.warning("[payout_request] Rate limited (attempt %d/%d), retrying in %ds", attempt, MAX_RETRIES, wait)
+                time.sleep(wait)
+                continue
+            result = _handle_response(response, "payout_request")
+            if result == -1:
+                logger.error("payout_request handler reported failure for table %s", table)
+            break
+        else:
+            logger.error("payout_request exhausted all %d retries for table %s, giving up", MAX_RETRIES, table)
             return -1
 
 def close_request(table, floor, formatted_datetime, shift, tableName):
+    logger.info("New CLOSE_REQUEST for table %s", table)
     with WORKER_SEMAPHORE:
         date_only = formatted_datetime[:10]
         payload = {
@@ -167,12 +262,15 @@ def close_request(table, floor, formatted_datetime, shift, tableName):
         }
         try:
             response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
-            _handle_response(response, "close_request")
+            result = _handle_response(response, "close_request")  # FIX #8: capture return value
+            if result == -1:
+                logger.error("close_request handler reported failure for table %s", table)
         except requests.RequestException as e:
-            print(f"[BACKEND] Network error: {e}")
+            logger.error("Network error in close_request for table %s: %s", table, e)
             return -1
 
-def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableName):
+def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableName, description):
+    logger.info("New DT_REQUEST for table %s", table)
     with WORKER_SEMAPHORE:
         date_only = startTime[:10]
         match dt_type:
@@ -181,7 +279,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
             case 2: type_code = "93286"  # Wheel
             case 3: type_code = "93273"  # Layout
             case _:
-                print("[REQUEST] Invalid type:", dt_type)
+                logger.error("Invalid DT type: %s", dt_type)
                 return -1
 
         payload = {
@@ -209,7 +307,8 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
                 "customfield_64644": startTime,
                 "customfield_64645": endTime,
                 "customfield_22051": {"id": shift},
-                "customfield_16861": date_only
+                "customfield_16861": date_only,
+                "description": description
             }
         }
         if gameID.strip():
@@ -217,12 +316,15 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
 
         try:
             response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
-            _handle_response(response, "dt_request")
+            result = _handle_response(response, "dt_request")  # FIX #8: capture return value
+            if result == -1:
+                logger.error("dt_request handler reported failure for table %s", table)
         except requests.RequestException as e:
-            print(f"[BACKEND] Network error: {e}")
+            logger.error("Network error in dt_request for table %s: %s", table, e)
             return -1
 
 def cleaning_request(table, floor, startTime, endTime, gameID, shift, tableName):
+    logger.info("New CLEANING_REQUEST for table %s", table)
     with WORKER_SEMAPHORE:
         date_only = startTime[:10]
         payload = {
@@ -253,9 +355,11 @@ def cleaning_request(table, floor, startTime, endTime, gameID, shift, tableName)
         }
         try:
             response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
-            _handle_response(response, "cleaning_request")
+            result = _handle_response(response, "cleaning_request")  # FIX #8: capture return value
+            if result == -1:
+                logger.error("cleaning_request handler reported failure for table %s", table)
         except requests.RequestException as e:
-            print(f"[BACKEND] Network error: {e}")
+            logger.error("Network error in cleaning_request for table %s: %s", table, e)
             return -1
 
 
@@ -265,16 +369,16 @@ def mute(tables, startTime):
     formatted = dt_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
     shift = get_shift(dt_utc)
     for x in tables:
-        print(f'[BACKEND] Request to mute table {x} at {formatted}')
+        logger.info("Request to mute table %s at %s", x, formatted)
         currentTable, currentGF = getTable(x)
         if currentTable == -1:
-            print(f'[BACKEND] Table {x} not found, ignoring')
+            logger.warning("Table %s not found, ignoring", x)
         else:
             thread = threading.Thread(
                 target=mute_request,
-                args=(currentTable, currentGF, formatted, shift),
-                daemon=True
+                args=(currentTable, currentGF, formatted, shift)
             )
+            logger.debug("Spawning thread for mute on table %s", x)  # FIX #6: log thread spawn
             thread.start()
 
 def close(tables, startTime):
@@ -283,54 +387,107 @@ def close(tables, startTime):
     formatted = dt_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
     shift = get_shift(dt_utc)
     for x in tables:
-        print(f'[BACKEND] Request to close table {x} at {formatted}')
+        logger.info("Request to close table %s at %s", x, formatted)
         currentTable, currentGF = getTable(x)
         if currentTable == -1:
-            print(f'[BACKEND] Table {x} not found, ignoring')
+            logger.warning("Table %s not found, ignoring", x)
         else:
             tableName = TABLE_NAMES.get(x, -1)
             thread = threading.Thread(
                 target=close_request,
-                args=(currentTable, currentGF, formatted, shift, tableName),
-                daemon=True
+                args=(currentTable, currentGF, formatted, shift, tableName)
             )
+            logger.debug("Spawning thread for close on table %s", x)  # FIX #6: log thread spawn
             thread.start()
 
-def dt(table, startTime, endTime, gameID, dt_type):
+def dt(table, startTime, endTime, gameID, dt_type, description):
     dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
     dtB = datetime.strptime(endTime, "%Y-%m-%d %H:%M")
     dtA_utc = dtA.replace(tzinfo=timezone.utc)
     dtB_utc = dtB.replace(tzinfo=timezone.utc)
     formattedA = dtA_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
     formattedB = dtB_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
-    print(f'[BACKEND] Request to downtime table {table} DT: {formattedA} - {formattedB}')
+    logger.info("Request to downtime table %s at %s", table, formattedA)
     currentTable, currentGF = getTable(table)
     if currentTable == -1:
-        print(f'[BACKEND] Table {table} not found, ignoring')
+        logger.warning("Table %s not found, ignoring", table)  # FIX #2: was referencing undefined `x`, now uses `table`
     else:
         tableName = TABLE_NAMES.get(table, -1)
         shift = get_shift(dtA_utc)
         if dt_type != 4:
             thread = threading.Thread(
                 target=dt_request,
-                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, dt_type, tableName),
-                daemon=True
+                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, dt_type, tableName, description),
             )
         else:
             thread = threading.Thread(
                 target=cleaning_request,
-                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, tableName),
-                daemon=True
+                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, tableName)
             )
+        logger.debug("Spawning thread for dt (type %s) on table %s", dt_type, table)  # FIX #6: log thread spawn
+        thread.start()
+
+def sendPayouts(code, table, timeStamp, gameID, relatedTo, link):
+    timeNow = datetime.now(timezone.utc)
+    currentTable, currentGF = getTable(table)
+    if currentTable == -1:
+        logger.error("sendPayouts aborted - table '%s' not found", table)
+        return
+    dateEvent = datetime.strptime(timeStamp, "%Y-%m-%d %H:%M:%S %Z").date()
+    shift = get_shift(timeNow)
+    dateNow = timeNow.date()
+    logger.info("Request to create payouts %s", code)
+    folder = Path(f'/factory/{code}/')
+    if not folder.exists():
+        logger.error("sendPayouts aborted - folder not found: %s", folder)
+        return
+    files = list(folder.glob("*.txt"))
+    if not files:
+        logger.warning("sendPayouts - no .txt files found in folder: %s", folder)
+        return
+    for file in files:
+        filename = file.stem
+        transformed = filename.replace(" (", "-").replace(")", "")
+        with open(file, encoding="utf-8") as f:
+            content = f.read()
+        casinoCode = getCasinoCode(transformed)
+        if casinoCode == -1:
+            logger.error("Skipping %s - no casino code found for '%s'", file, transformed)
+            continue
+        logger.debug("Scanned %s", file)
+        thread = threading.Thread(
+            target=payoutRequest,
+            args=(casinoCode, currentTable, timeStamp, dateEvent, dateNow, gameID, content, relatedTo, link, shift)
+        )
+        logger.debug("Spawning thread for payout on file %s", file)
+        time.sleep(0.5)
         thread.start()
 
 
 def getTable(x):
+    logger.debug("Requested to get table %s", x)
     if(len(x) < 2):
+        logger.warning("Table has less than 2 digits, ignoring")
         return -1, None #prevent that numbers <2 digts crashes the app
     table_key = str(x)
     config = TABLE_MAPS.get(x[1])
     if config is None:
         return -1, None
     data, gf_key = config
+    logger.debug("Found %s on TABLE_MAPS for table_key = '%s'", data.get(table_key, -1), table_key)
     return data.get(table_key, -1), gf_key
+
+def getCasinoCode(name):
+    logger.debug("looking for casino code: %s", name)
+    try:
+        with open(resource_path("casinos.csv"), newline="", encoding="utf-8") as f:
+            reader = csv.reader(f, delimiter=";")
+            for row in reader:
+                if row[1] == name:
+                    logger.debug("%s is %s", row[1], row[0])
+                    return row[0]
+            logger.warning("BODATA not found for casino: %s", name)
+            return -1
+    except FileNotFoundError as e:
+        logger.critical("casinos.csv not found: %s", e)
+        return -1
