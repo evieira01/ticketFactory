@@ -565,13 +565,53 @@ ctk.CTkButton(payouts_top, text="Back", width=80, command=show_menu).pack(side="
 payouts_scroll = ctk.CTkScrollableFrame(payouts_outer, fg_color="transparent")
 payouts_scroll.pack(expand=True, fill="both")
 
-# ---------- Mode toggle (UI only) ----------
+# ---------- Mode toggle (drives validation, casino scan, and refunds.generateDescriptions) ----------
 ctk.CTkLabel(payouts_scroll, text="Payout mode", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
-payouts_mode_var = ctk.StringVar(value="single")
+payouts_mode_var = ctk.StringVar(value="Single game")
+
+
+def payouts_mode_key() -> str:
+    """ refunds.py expects 'single' or 'multiple'. """
+    return "multiple" if payouts_mode_var.get() == "Multiple games" else "single"
+
+
+def payouts_on_mode_change(_value=None):
+    # Re-validate and re-scan when the user switches layout expectations for the same file.
+    path = payouts_selected_file.get("path")
+    if path and os.path.exists(path):
+        try:
+            valid = refunds.isExcelValid(path, payouts_mode_key())
+        except Exception as e:
+            logger.error("Mode change validation failed for %s: %s", path, e)
+            payouts_status_label.configure(text="Status: Could not re-read file.")
+            payouts_populate_casinos([])
+            payouts_update_continue_button()
+            return
+        if not valid:
+            payouts_status_label.configure(
+                text="Status: File invalid for this mode. Switch mode or pick another file."
+            )
+            payouts_populate_casinos([])
+            payouts_update_continue_button()
+            return
+        try:
+            casinos = refunds.scanCasinos(path, payouts_mode_key())
+            payouts_populate_casinos(casinos)
+            payouts_status_label.configure(text="Status: File selected (mode updated).")
+        except Exception as e:
+            logger.error("Mode change scan failed: %s", e)
+            payouts_status_label.configure(text="Status: Failed to read casinos.")
+            payouts_populate_casinos([])
+    else:
+        payouts_populate_casinos([])
+    payouts_update_continue_button()
+
+
 ctk.CTkSegmentedButton(
     payouts_scroll,
     values=["Single game", "Multiple games"],
     variable=payouts_mode_var,
+    command=payouts_on_mode_change,
 ).pack(anchor="w", pady=(0, 6))
 
 # ---------- File selection ----------
@@ -593,9 +633,9 @@ def payouts_browse():
 
     logger.info("File selected for payouts: %s", filepath)
 
-    # FIX #2: isExcelValid can crash if "Per Game" sheet is missing
+    # isExcelValid can crash if "Per Game" sheet is missing or the file is not xlsx.
     try:
-        valid = refunds.isExcelValid(filepath)
+        valid = refunds.isExcelValid(filepath, payouts_mode_key())
     except Exception as e:
         logger.error("Failed to validate Excel file %s: %s", filepath, e)
         payouts_status_label.configure(text="Status: Could not read file.")
@@ -620,7 +660,7 @@ def payouts_browse():
     payouts_status_label.configure(text="Status: File selected.")
 
     try:
-        casinos = refunds.scanCasinos(filepath)
+        casinos = refunds.scanCasinos(filepath, payouts_mode_key())
         logger.debug("Scanned %d casino(s) from file", len(casinos))
         payouts_populate_casinos(casinos)
     except Exception as e:
@@ -645,7 +685,7 @@ def payouts_refresh():
         payouts_update_continue_button()
         return
     try:
-        casinos = refunds.scanCasinos(path)
+        casinos = refunds.scanCasinos(path, payouts_mode_key())
         logger.info("Refreshed casinos from file - %d found", len(casinos))
         payouts_populate_casinos(casinos)
         payouts_status_label.configure(text="Status: File refreshed.")
@@ -660,34 +700,58 @@ ctk.CTkButton(payouts_browse_row, text="Refresh", corner_radius=20, command=payo
 payouts_status_label = ctk.CTkLabel(payouts_scroll, text="Status: File not selected.", fg_color="transparent")
 payouts_status_label.pack(anchor="w", pady=(2, 4))
 
-# ---------- Casino selection ----------
-ctk.CTkLabel(payouts_scroll, text="Select fund transfer casinos:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(6, 2))
+# ---------- Per-casino options (EzBulk parity: transaction IDs vs funds transfer) ----------
+ctk.CTkLabel(
+    payouts_scroll,
+    text="Select Funds Transfer or if Transaction IDs are needed",
+    font=ctk.CTkFont(weight="bold"),
+    wraplength=340,
+    justify="left",
+).pack(anchor="w", pady=(6, 2))
 
 casinos_list_frame = ctk.CTkFrame(payouts_scroll, fg_color=("gray85", "gray25"), corner_radius=6)
 casinos_list_frame.pack(fill="x", pady=(0, 10))
 
-casino_checkbox_vars = {}
+# casino -> {"transaction": BooleanVar, "funds": BooleanVar}
+casino_option_vars = {}
 
 
 def payouts_populate_casinos(casinos):
     for widget in casinos_list_frame.winfo_children():
         widget.destroy()
-    casino_checkbox_vars.clear()
+    casino_option_vars.clear()
     if not casinos:
-        casinos_list_frame.configure(height=0)
-        casinos_list_frame.pack_propagate(True)
+        # Do not set height=0 here — it confuses CTkScrollableFrame sizing and can collapse
+        # widgets packed below in the scroll area (e.g. text boxes).
         casinos_list_frame.update_idletasks()
         return
+    bulk = payouts_mode_key() == "multiple"
     for casino in casinos:
-        var = ctk.BooleanVar(value=False)
-        casino_checkbox_vars[casino] = var
-        ctk.CTkCheckBox(casinos_list_frame, text=casino, variable=var).pack(anchor="w", padx=10, pady=3)
+        row = ctk.CTkFrame(casinos_list_frame, fg_color="transparent")
+        row.pack(fill="x", padx=6, pady=3)
+        ctk.CTkLabel(row, text=casino, width=160, anchor="w").pack(side="left", padx=(4, 6))
+        tx_var = ctk.BooleanVar(value=False)
+        ft_var = ctk.BooleanVar(value=False)
+        casino_option_vars[casino] = {"transaction": tx_var, "funds": ft_var}
+        tx_cb = ctk.CTkCheckBox(row, text="Transaction ID?", variable=tx_var)
+        tx_cb.pack(side="left", padx=(0, 8))
+        if not bulk:
+            tx_cb.configure(state="disabled")
+        ctk.CTkCheckBox(row, text="Funds transfer?", variable=ft_var).pack(side="left")
     casinos_list_frame.update_idletasks()
 
 
-def payouts_get_selected_casinos():
-    selected = [name for name, var in casino_checkbox_vars.items() if var.get()]
-    logger.debug("Selected FT casinos: %s", selected)
+def payouts_get_funds_transfer_casinos():
+    selected = [name for name, opts in casino_option_vars.items() if opts["funds"].get()]
+    logger.debug("Funds transfer casinos: %s", selected)
+    return selected
+
+
+def payouts_get_transaction_id_casinos():
+    if payouts_mode_key() != "multiple":
+        return []
+    selected = [name for name, opts in casino_option_vars.items() if opts["transaction"].get()]
+    logger.debug("Transaction-ID casinos: %s", selected)
     return selected
 
 
@@ -708,18 +772,23 @@ ctk.CTkLabel(payouts_scroll, text="Name", font=ctk.CTkFont(weight="bold")).pack(
 payouts_name_entry = ctk.CTkEntry(payouts_scroll)
 payouts_name_entry.pack(fill="x", pady=2)
 
-ctk.CTkLabel(payouts_scroll, text="Reason for refund:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
-payouts_reason_textbox = ctk.CTkTextbox(payouts_scroll, height=80)
+# Reason / related live outside CTkScrollableFrame so the text box keeps a stable height and
+# does not scroll away or collapse when the casino list is long (CTkScrollableFrame quirk).
+payouts_bottom_frame = ctk.CTkFrame(payouts_outer, fg_color="transparent")
+payouts_bottom_frame.pack(fill="x", pady=(6, 0))
+
+ctk.CTkLabel(payouts_bottom_frame, text="Reason for refund:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_reason_textbox = ctk.CTkTextbox(payouts_bottom_frame, height=80)
 payouts_reason_textbox.pack(fill="x", pady=2)
 
-ctk.CTkLabel(payouts_scroll, text="Related to", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+ctk.CTkLabel(payouts_bottom_frame, text="Related to", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
 payouts_related_var = ctk.StringVar(value="jira")
-payouts_related_radio_frame = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_related_radio_frame = ctk.CTkFrame(payouts_bottom_frame, fg_color="transparent")
 payouts_related_radio_frame.pack(anchor="w", pady=(0, 4))
 ctk.CTkRadioButton(payouts_related_radio_frame, text="Jira", variable=payouts_related_var, value="jira").pack(side="left", padx=(0, 10))
 ctk.CTkRadioButton(payouts_related_radio_frame, text="TTS", variable=payouts_related_var, value="tts").pack(side="left")
-payouts_related_entry = ctk.CTkEntry(payouts_scroll, placeholder_text="Ticket ID or reference")
-payouts_related_entry.pack(fill="x", pady=(0, 10))
+payouts_related_entry = ctk.CTkEntry(payouts_bottom_frame, placeholder_text="Ticket ID or reference")
+payouts_related_entry.pack(fill="x", pady=(0, 4))
 
 
 # ---------- Logic ----------
@@ -749,11 +818,57 @@ def payouts_fields_valid():
     return True
 
 
+def payouts_generate_only_fields_valid():
+    """Only what refunds.generateDescriptions needs — no table / Jira / TTS fields."""
+    if not payouts_selected_file["path"]:
+        return False
+    if not payouts_name_entry.get().strip():
+        return False
+    if not payouts_reason_textbox.get("1.0", "end").strip():
+        return False
+    return True
+
+
+def payouts_run_generate_descriptions() -> str:
+    """Shared: write .txt files under /factory/<code>/. Caller decides whether to invoke Jira."""
+    return refunds.generateDescriptions(
+        payouts_selected_file["path"],
+        payouts_get_funds_transfer_casinos(),
+        payouts_name_entry.get().strip(),
+        payouts_reason_textbox.get("1.0", "end").strip(),
+        payout_mode=payouts_mode_key(),
+        transaction_ids_casinos=payouts_get_transaction_id_casinos(),
+    )
+
+
 def payouts_update_continue_button():
+    """Enable/disable Continue (full send) and Generate only (no Jira)."""
     if payouts_fields_valid():
         payouts_continue_btn.configure(state="normal")
     else:
         payouts_continue_btn.configure(state="disabled")
+    if payouts_generate_only_fields_valid():
+        payouts_generate_only_btn.configure(state="normal")
+    else:
+        payouts_generate_only_btn.configure(state="disabled")
+
+
+def payouts_generate_files_only():
+    if not payouts_generate_only_fields_valid():
+        logger.warning("payouts_generate_files_only called with invalid fields, aborting")
+        return
+    try:
+        code = payouts_run_generate_descriptions()
+    except Exception as e:
+        logger.error("Failed to generate refund files: %s", e)
+        payouts_status_label.configure(text=f"Status: Error - {e}")
+        return
+
+    play_sound()
+    payouts_status_label.configure(
+        text=f"Status: Refund .txt files saved under /factory/{code}/ — Jira not called."
+    )
+    logger.info("Refund files generated locally in /factory/%s/ — sendPayouts skipped", code)
 
 
 def payouts_continue():
@@ -761,21 +876,25 @@ def payouts_continue():
         logger.warning("payouts_continue called with invalid fields, aborting")
         return
 
-    excelFileLocation = payouts_selected_file["path"]
-    fullName = payouts_name_entry.get().strip()
-    description = payouts_reason_textbox.get("1.0", "end").strip()
     tableNumber = payouts_table_entry.get().strip()
     gameTimeStamp = payouts_game_timestamp_entry.get().strip()
     gameID = payouts_game_id_entry.get().strip()
     relatedTo = payouts_related_var.get()
     link = payouts_related_entry.get().strip()
-    selectedCasinos = payouts_get_selected_casinos()
+    fullName = payouts_name_entry.get().strip()
 
-    logger.info("Payout continue - table: %s, gameID: %s, relatedTo: %s, agent: %s", tableNumber, gameID, relatedTo, fullName)
+    logger.info(
+        "Payout continue - table: %s, gameID: %s, relatedTo: %s, agent: %s, mode: %s",
+        tableNumber,
+        gameID,
+        relatedTo,
+        fullName,
+        payouts_mode_key(),
+    )
 
-    # FIX #1: wrap the two core calls so any exception surfaces to the user instead of crashing silently
+    # Generate letters, then open Jira payout threads (backend.sendPayouts).
     try:
-        code = refunds.generateDescriptions(excelFileLocation, selectedCasinos, fullName, description)
+        code = payouts_run_generate_descriptions()
         backend.sendPayouts(code, tableNumber, gameTimeStamp, gameID, relatedTo, link)
     except Exception as e:
         logger.error("Failed to process payouts: %s", e)
@@ -809,16 +928,29 @@ for widget in [payouts_table_entry, payouts_game_timestamp_entry, payouts_game_i
 payouts_reason_textbox.bind("<KeyRelease>", lambda e: payouts_update_continue_button())
 payouts_related_var.trace_add("write", lambda *a: payouts_update_continue_button())
 
+# Two-step payout: local .txt only (no Jira) vs full flow with backend.sendPayouts.
+payouts_actions_row = ctk.CTkFrame(payouts_outer, fg_color="transparent")
+payouts_actions_row.pack(fill="x", pady=(8, 5))
+
+payouts_generate_only_btn = ctk.CTkButton(
+    payouts_actions_row,
+    text="Generate files only",
+    corner_radius=20,
+    height=45,
+    state="disabled",
+    command=payouts_generate_files_only,
+)
+payouts_generate_only_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
+
 payouts_continue_btn = ctk.CTkButton(
-    payouts_outer,
+    payouts_actions_row,
     text="Continue",
     corner_radius=20,
-    width=160,
     height=45,
     state="disabled",
     command=payouts_continue,
 )
-payouts_continue_btn.pack(pady=(10, 5))
+payouts_continue_btn.pack(side="left", fill="x", expand=True, padx=(6, 0))
 
 
 # ------------------ INIT ------------------ #

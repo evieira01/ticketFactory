@@ -1,25 +1,283 @@
-from openpyxl import load_workbook
-import os
-import secrets
+"""
+Refund letter generation from the \"Per Game\" Excel sheet.
+
+Supports:
+  - Single game: block layout (casino header row, then player rows with empty casino column).
+  - Multiple games: one row per player with \"Casino Name\" filled on every row.
+
+Spreadsheets use human-readable headers (e.g. \"Casino Name\", \"Screen name\"); we accept
+common aliases (including legacy snake_case) via resolve_column_names().
+
+Multiple-games mode can include \"Transaction IDs\" and per-casino toggles for whether to list
+those IDs and whether the letter uses the funds-transfer (FT) wording and filename.
+Single-game flow does not emit transaction ID lines even if the column exists.
+"""
+
+from __future__ import annotations
+
 import logging
+import os
+import re
+import secrets
+from typing import Any, FrozenSet, Iterable, List, Optional, Sequence, Tuple
+
+import pandas as pd
 
 logger = logging.getLogger(__name__)
 
 logger.debug("REFUNDS module loaded")
 
-# ---------- Helper Functions ----------
-def is_empty(value):
-    return value is None or str(value).strip() == ""
+# ---------------------------------------------------------------------------
+# Sheet and column conventions (Excel uses Title Case / EzBulk-style labels)
+# ---------------------------------------------------------------------------
+
+PER_GAME_SHEET = "Per Game"
+
+# Each standard column name -> acceptable aliases found in real workbooks (order = preference).
+# First alias is the canonical header we normalize toward internally.
+COLUMN_ALIASES: dict[str, Tuple[str, ...]] = {
+    "Casino Name": ("Casino Name", "casino_name"),
+    "Screen name": ("Screen name", "screen_name"),
+    "Player ID": ("Player ID", "External Player ID", "extplayerid"),
+    "Currency": ("Currency", "Player Currency", "currency"),
+    "Total Bet": ("Total Bet", "Player Stake", "stake"),
+    "Total Credit/Debit": ("Total Credit/Debit", "Player Refund", "total_refund"),
+    "Brand ID": ("Brand ID", "brand_id"),
+    "Skin ID": ("Skin ID", "skin_id"),
+    "Player Game ID": ("Player Game ID", "player_game_id"),
+    # Bulk exports often carry round / ticket identifiers; single-game Per Game sheets may omit this.
+    "Transaction IDs": ("Transaction IDs", "transactions", "Transaction ID"),
+}
+
+REQUIRED_COLUMNS_SINGLE = (
+    "Casino Name",
+    "Screen name",
+    "Player ID",
+    "Currency",
+    "Total Bet",
+    "Total Credit/Debit",
+)
+
+REQUIRED_COLUMNS_MULTIPLE = REQUIRED_COLUMNS_SINGLE
 
 
-def parse_amount(value):
+# ---------- Small helpers ----------
+
+
+def is_empty(value: Any) -> bool:
     if value is None:
-        return 0
-    return float(str(value).replace(",", "").strip())
+        return True
+    if isinstance(value, float) and pd.isna(value):
+        return True
+    return str(value).strip() == ""
 
 
-def new_casino(casino_name, output, description):
-    file_name = f"/factory/{output}/{casino_name}.txt"
+def _strip_column_names(df: pd.DataFrame) -> pd.DataFrame:
+    """Trim whitespace on header labels so matching is forgiving."""
+    out = df.copy()
+    out.columns = [str(c).strip() if c is not None else "" for c in out.columns]
+    return out
+
+
+def resolve_column_names(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Rename columns to the canonical EzBulk-style labels (e.g. \"Casino Name\").
+    The first matching alias wins; unmatched columns are left as-is.
+    """
+    df = _strip_column_names(df)
+    used_targets: set[str] = set()
+    rename_map: dict[str, str] = {}
+
+    for standard, aliases in COLUMN_ALIASES.items():
+        if standard in df.columns:
+            used_targets.add(standard)
+            continue
+        for alt in aliases:
+            if alt in df.columns:
+                rename_map[alt] = standard
+                break
+
+    if rename_map:
+        df = df.rename(columns=rename_map)
+    return df
+
+
+def required_columns_present(df: pd.DataFrame, for_multiple: bool) -> Tuple[bool, List[str]]:
+    """Return (ok, missing_standard_names)."""
+    _ = for_multiple  # same set today; kept for future divergence
+    missing = [c for c in REQUIRED_COLUMNS_SINGLE if c not in df.columns]
+    return (not missing, missing)
+
+
+def clean_casino_display(name: Any) -> str:
+    """
+    Strip trailing \" (id)\" suffix, e.g. 'Atlas.br (atlasbr000000001)' -> 'Atlas.br'.
+    Matches EzBulk.normalize_casino_names behavior.
+    """
+    if name is None or (isinstance(name, float) and pd.isna(name)):
+        return ""
+    s = str(name).strip()
+    match = re.match(r"^(.*?)(\s*\([^)]*\))\s*$", s)
+    if match:
+        return match.group(1).strip()
+    return s
+
+
+def convert_stake_to_float(value: Any) -> float:
+    """Parse stake / bet amounts with comma/dot thousands rules (EzBulk-style)."""
+    try:
+        if isinstance(value, (int, float)) and not (isinstance(value, float) and pd.isna(value)):
+            return float(value)
+        s = str(value).strip()
+        if not s or s.lower() in {"nan", "none"}:
+            return 0.0
+        cleaned = re.sub(r"[^0-9,.-]", "", s)
+        if "," in cleaned and "." in cleaned:
+            cleaned = cleaned.replace(",", "")
+        elif "," in cleaned and "." not in cleaned:
+            cleaned = cleaned.replace(",", ".")
+        return float(cleaned)
+    except (ValueError, TypeError):
+        logger.warning("Could not parse stake value: %r", value)
+        return 0.0
+
+
+def extract_numeric_refund(total_refund: Any) -> float:
+    """
+    Signed amount: positive = credit, negative = debit.
+    Honors explicit 'credit' / 'debit' words in the cell when present (EzBulk parity).
+    """
+    try:
+        s = str(total_refund).strip().lower()
+        if not s or s in {"nan", "none"} or (isinstance(total_refund, float) and pd.isna(total_refund)):
+            return 0.0
+        sign = -1.0 if s.startswith("-") else 1.0
+        cleaned = re.sub(r"[^0-9,.-]", "", s)
+        if "," in cleaned and "." in cleaned:
+            cleaned = cleaned.replace(",", "")
+        elif "," in cleaned and "." not in cleaned:
+            cleaned = cleaned.replace(",", ".")
+        match = re.search(r"-?\d+(?:\.\d+)?", cleaned)
+        if not match:
+            return 0.0
+        number = float(match.group()) * sign
+        if "credit" in s:
+            return abs(number)
+        if "debit" in s:
+            return -abs(number)
+        return number
+    except (ValueError, AttributeError) as e:
+        logger.warning("Error parsing Total Credit/Debit %r: %s", total_refund, e)
+        return 0.0
+
+
+def format_transaction_ids(raw: Any) -> str:
+    """Normalize transaction cell to 'id1, id2' text (EzBulk-style)."""
+    if raw is None or (isinstance(raw, float) and pd.isna(raw)):
+        return ""
+    if isinstance(raw, list):
+        return ", ".join(str(x).strip() for x in raw)
+    s = str(raw).strip()
+    s = s.replace("[", "").replace("]", "").replace("'", "")
+    parts = [p.strip() for p in s.split(",") if p.strip()]
+    return ", ".join(parts)
+
+
+def _player_id_mask(df: pd.DataFrame) -> pd.Series:
+    """Row has at least one of Screen name or Player ID populated."""
+    has_screen = df["Screen name"].notna() & (df["Screen name"].astype(str).str.strip() != "")
+    has_pid = df["Player ID"].notna() & (df["Player ID"].astype(str).str.strip() != "")
+    return has_screen | has_pid
+
+
+def prepare_single_game_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Block layout: forward-fill \"Casino Name\" and keep only player rows.
+    Drops casino-only subtotal/header lines with no player identifiers.
+    """
+    out = df.copy()
+    out["Casino Name"] = out["Casino Name"].ffill()
+    out = out[_player_id_mask(out)]
+    return out
+
+
+def prepare_multiple_games_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    """Flat layout: every player row must carry a casino name."""
+    out = df.copy()
+    out = out[out["Casino Name"].notna() & (out["Casino Name"].astype(str).str.strip() != "")]
+    out = out[_player_id_mask(out)]
+    return out
+
+
+def casino_names_in_order(df: pd.DataFrame) -> List[str]:
+    """First-seen order of cleaned casino names (for UI checkboxes)."""
+    seen: set[str] = set()
+    ordered: List[str] = []
+    for raw in df["Casino Name"]:
+        cleaned = clean_casino_display(raw)
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key not in seen:
+            seen.add(key)
+            ordered.append(cleaned)
+    return ordered
+
+
+# ---------- Validation / scan (used by main.py) ----------
+
+
+def isExcelValid(excel_file: str, payout_mode: str = "single") -> bool:
+    """
+    True if the workbook has \"Per Game\" and all required columns resolve after alias mapping.
+    payout_mode: \"single\" | \"multiple\"
+    """
+    logger.debug("Validating Excel file: %s (mode=%s)", excel_file, payout_mode)
+    try:
+        df = pd.read_excel(excel_file, sheet_name=PER_GAME_SHEET, header=0)
+    except Exception as e:
+        logger.warning("Could not read %s: %s", excel_file, e)
+        return False
+
+    df = resolve_column_names(df)
+    for_multiple = payout_mode == "multiple"
+    ok, missing = required_columns_present(df, for_multiple)
+    if not ok:
+        logger.warning("Excel validation failed — missing columns: %s", missing)
+        return False
+
+    logger.info("Excel file is valid: %s", excel_file)
+    return True
+
+
+def scanCasinos(excel_file: str, payout_mode: str = "single") -> List[str]:
+    """
+    Return cleaned casino names in first-seen order for the payouts checkboxes.
+    """
+    logger.debug("Scanning casinos from file: %s (mode=%s)", excel_file, payout_mode)
+    df = pd.read_excel(excel_file, sheet_name=PER_GAME_SHEET, header=0)
+    df = resolve_column_names(df)
+    ok, missing = required_columns_present(df, payout_mode == "multiple")
+    if not ok:
+        raise ValueError(f"Missing required columns: {', '.join(missing)}")
+
+    if payout_mode == "single":
+        df = prepare_single_game_dataframe(df)
+    else:
+        df = prepare_multiple_games_dataframe(df)
+
+    names = casino_names_in_order(df)
+    logger.info("scanCasinos complete — %d casino(s) in '%s'", len(names), excel_file)
+    return names
+
+
+# ---------- TXT generation ----------
+
+
+def new_casino_file(casino_name: str, output_folder: str, description: str, funds_transfer: bool) -> str:
+    """Create the intro section; returns full path. FT casinos use 'FT - {name}.txt'."""
+    base = f"FT - {casino_name}" if funds_transfer else casino_name
+    file_name = f"/factory/{output_folder}/{base}.txt"
     logger.debug("Creating file for casino '%s' at %s", casino_name, file_name)
     with open(file_name, "w", encoding="utf-8") as file:
         file.write("Dear Casino Team,\n\n")
@@ -29,172 +287,202 @@ def new_casino(casino_name, output, description):
     return file_name
 
 
-def write_player_info(file, row_data, amount_label="Amount to credit"):
-    def safe(value):
-        return str(value).strip() if value not in (None, "") else "-"
-
-    logger.debug("Writing player info — Player ID: %s, Screen name: %s", safe(row_data[3]), safe(row_data[4]))
-    file.write(f"Casino: {safe(row_data[0].split('(')[0])}\n")
-    file.write(f"Brand ID: {safe(row_data[1])}\n")
-    file.write(f"Skin ID: {safe(row_data[2])}\n")
-    file.write(f"Player ID: {safe(row_data[3])}\n")
-    file.write(f"Screen name: {safe(row_data[4])}\n")
-    file.write(f"Player Game ID: {safe(row_data[5])}\n")
-    file.write(f"Amount of stake: {safe(row_data[7])} {safe(row_data[6])}\n")
-    file.write(f"{amount_label}: {safe(row_data[11])} {safe(row_data[6])}\n\n")
+def _safe_cell(row: pd.Series, column: str) -> str:
+    if column not in row.index:
+        return "-"
+    val = row[column]
+    if is_empty(val):
+        return "-"
+    return str(val).strip()
 
 
-def construct_text(file_name, credit_rows, debit_rows, ws, ft, fullName):
-    casino_name = os.path.splitext(os.path.basename(file_name))[0]
-    logger.info("Constructing text for '%s' — %d credit row(s), %d debit row(s)", casino_name, len(credit_rows), len(debit_rows))
+def write_player_block(
+    file,
+    row: pd.Series,
+    casino_label: str,
+    *,
+    include_transaction_ids: bool,
+    amount_label: str,
+    refund_display: str,
+) -> None:
+    """
+    Write one player section. Transaction IDs appear only when include_transaction_ids is True
+    (multiple-games mode + per-casino checkbox + column present).
+    """
+    file.write(f"\nCasino: {casino_label}\n")
+
+    # Optional Brand / Skin when the workbook includes those columns (legacy Per Game layout).
+    if "Brand ID" in row.index and not is_empty(row["Brand ID"]):
+        file.write(f"Brand ID: {_safe_cell(row, 'Brand ID')}\n")
+    if "Skin ID" in row.index and not is_empty(row["Skin ID"]):
+        file.write(f"Skin ID: {_safe_cell(row, 'Skin ID')}\n")
+
+    file.write(f"Player ID: {_safe_cell(row, 'Player ID')}\n")
+    file.write(f"Screen name: {_safe_cell(row, 'Screen name')}\n")
+
+    if "Player Game ID" in row.index and not is_empty(row["Player Game ID"]):
+        file.write(f"Player Game ID: {_safe_cell(row, 'Player Game ID')}\n")
+
+    if include_transaction_ids and "Transaction IDs" in row.index:
+        tx = format_transaction_ids(row["Transaction IDs"])
+        if tx:
+            file.write(f"Transactions ID(s): {tx}\n")
+
+    cur = _safe_cell(row, "Currency")
+    stake = convert_stake_to_float(row["Total Bet"])
+    file.write(f"Amount of stake: {stake:.2f} {cur}\n")
+    file.write(f"{amount_label}: {refund_display} {cur}\n\n")
+
+
+def append_letters_for_casino(
+    file_name: str,
+    credit_rows: pd.DataFrame,
+    debit_rows: pd.DataFrame,
+    *,
+    funds_transfer: bool,
+    include_transaction_ids: bool,
+    full_name: str,
+) -> None:
+    """
+    Append credit and debit sections using EzBulk-style wording for FT vs normal credit blocks.
+    """
     with open(file_name, "a", encoding="utf-8") as file:
-        # credit
-        if credit_rows:
-            is_ft = casino_name in ft
-            logger.debug("Casino '%s' FT status: %s", casino_name, is_ft)
-            header = (
-                "Following players were credited in order to correct the game outcome:"
-                if is_ft
-                else "Please decide whether you would like to proceed with crediting the player in order to correct the game outcome"
-            )
-            file.write(header + ":\n\n")
-            for row_idx in credit_rows:
-                row_data = [
-                    ws.cell(row=row_idx, column=i).value
-                    for i in range(1, ws.max_column + 1)
-                ]
-                write_player_info(file, row_data, amount_label="Amount to credit")
-        # debit
-        if debit_rows:
-            logger.debug("Writing %d debit row(s) for casino '%s'", len(debit_rows), casino_name)
+        if not credit_rows.empty:
+            if funds_transfer:
+                file.write(
+                    "\nPlease note that the following players were credited according to "
+                    "the correct outcome of the game:\n"
+                )
+            else:
+                file.write(
+                    "\nPlease decide whether you would like to proceed with the following "
+                    "transactions to the players in order to correct the game outcome:\n"
+                )
+            for _, row in credit_rows.iterrows():
+                amt = extract_numeric_refund(row["Total Credit/Debit"])
+                write_player_block(
+                    file,
+                    row,
+                    casino_label=clean_casino_display(row["Casino Name"]),
+                    include_transaction_ids=include_transaction_ids,
+                    amount_label="Amount credited" if funds_transfer else "Amount to credit",
+                    refund_display=f"{abs(amt):.2f}",
+                )
+
+        if not debit_rows.empty:
             file.write(
-                "Please decide if you would like to proceed with debiting the players who won according to the invalid game outcome:\n\n"
+                "\nPlease decide if you would like to debit the following customer(s) "
+                "in order to correct the game outcome:\n"
             )
-            for row_idx in debit_rows:
-                row_data = [
-                    ws.cell(row=row_idx, column=i).value
-                    for i in range(1, ws.max_column + 1)
-                ]
-                row_data[11] = -parse_amount(row_data[11])
-                write_player_info(file, row_data, amount_label="Amount to debit")
-        file.write("We apologize for the inconvenience.\n")
-        file.write("Regards,\n")
-        file.write(f"{fullName} | Service Support Specialist")
-    logger.debug("Finished writing file: %s", file_name)
+            for _, row in debit_rows.iterrows():
+                amt = extract_numeric_refund(row["Total Credit/Debit"])
+                write_player_block(
+                    file,
+                    row,
+                    casino_label=clean_casino_display(row["Casino Name"]),
+                    include_transaction_ids=include_transaction_ids,
+                    amount_label="Amount to debit",
+                    refund_display=f"{abs(amt):.2f}",
+                )
+
+        file.write("\nWe apologize for the inconvenience.\n\nBest regards,\n\n")
+        file.write(f"{full_name} | Service Support Specialist\n")
 
 
-def isExcelValid(excelFile):
-    logger.debug("Validating Excel file: %s", excelFile)
-    wb = load_workbook(excelFile)
-    ws = wb["Per Game"]
+def generateDescriptions(
+    excel_file: str,
+    funds_transfer_casinos: Sequence[str],
+    full_name: str,
+    description: str,
+    *,
+    payout_mode: str = "single",
+    transaction_ids_casinos: Optional[Iterable[str]] = None,
+) -> str:
+    """
+    Build per-casino .txt files under /factory/<random>/.
 
-    valid = (
-        ws.cell(1,1).value == "Casino Name" and
-        ws.cell(1,5).value == "Screen name" and
-        ws.cell(1,12).value == "Total Credit/Debit"
+    Returns the folder name (hex id). Callers can stop after this for local-only generation, or
+    pass that id to backend.sendPayouts to open Jira payout requests.
+
+    funds_transfer_casinos:
+        Casino names (as shown in the UI) that use FT filename prefix and FT credit wording.
+
+    payout_mode:
+        \"single\" — block layout; transaction ID column is never written.
+        \"multiple\" — flat rows; transaction IDs are written only for casinos listed in
+        transaction_ids_casinos.
+
+    transaction_ids_casinos:
+        Subset of casinos for which \"Transactions ID(s):\" lines are included (multiple mode only).
+    """
+    if payout_mode not in ("single", "multiple"):
+        raise ValueError(f"Invalid payout_mode: {payout_mode!r}")
+
+    tx_set: FrozenSet[str] = frozenset()
+    if transaction_ids_casinos is not None:
+        tx_set = frozenset(clean_casino_display(c).lower() for c in transaction_ids_casinos if c)
+
+    ft_set: FrozenSet[str] = frozenset(clean_casino_display(c).lower() for c in funds_transfer_casinos if c)
+
+    logger.info(
+        "Starting generateDescriptions — file: %s, agent: %s, mode: %s",
+        excel_file,
+        full_name,
+        payout_mode,
     )
 
-    wb.close()
-    if valid:
-        logger.info("Excel file is valid: %s", excelFile)
+    df = pd.read_excel(excel_file, sheet_name=PER_GAME_SHEET, header=0)
+    df = resolve_column_names(df)
+    ok, missing = required_columns_present(df, payout_mode == "multiple")
+    if not ok:
+        raise ValueError(f"Missing required columns: {', '.join(missing)}")
+
+    if payout_mode == "single":
+        df = prepare_single_game_dataframe(df)
+        # Single-game letters never list transaction IDs, even if the column exists in the sheet.
+        mode_includes_tx = False
     else:
-        logger.warning("Excel file failed validation: %s — unexpected headers", excelFile)
-    return valid
+        df = prepare_multiple_games_dataframe(df)
+        mode_includes_tx = True
 
-def scanCasinos(excelFile):
-    logger.debug("Scanning casinos from file: %s", excelFile)
-    wb = load_workbook(excelFile)
-    ws = wb["Per Game"]
-    casinos = []
-    for x in range(2, ws.max_row + 2):
-        value = ws.cell(x,1).value
-        if not is_empty(value):
-            logger.debug("Found casino at row %d: '%s'", x, value)
-            casinos.append(value)
-    logger.info("scanCasinos complete - %d casino(s) found in '%s'", len(casinos), excelFile)
-    return casinos
-        
-
-# ---------- Main Processing ----------
-
-def generateDescriptions(excelFile, ft, fullName, description):
-    """
-    excelFile : str
-        Path to the Excel file containing the refund data.
-
-    ft : list[str]
-        List of FT casinos
-
-    fullName : str
-        Full name of SSS
-
-    description : str
-        Description for the payout
-
-        
-    Returns -> A randomly generated folder name containing all produced .txt files.
-    """
-    logger.info("Starting generateDescriptions — file: %s, agent: %s", excelFile, fullName)
-    wb = load_workbook(excelFile)
-    ws = wb["Per Game"]
+    df["_casino_clean"] = df["Casino Name"].map(clean_casino_display)
+    df["_refund_val"] = df["Total Credit/Debit"].map(extract_numeric_refund)
 
     folder_name = secrets.token_hex(10)
     os.makedirs(f"/factory/{folder_name}", exist_ok=True)
     logger.debug("Created output folder: /factory/%s", folder_name)
 
-    current_casino = None
-    credit_rows = []
-    debit_rows = []
     casinos_processed = 0
 
-    for row_idx in range(3, ws.max_row + 2):
-        col1 = ws.cell(row=row_idx, column=1).value
-        col5 = ws.cell(row=row_idx, column=5).value
-        col12 = ws.cell(row=row_idx, column=12).value
+    for casino_clean, group in df.groupby("_casino_clean", sort=False):
+        if not str(casino_clean).strip():
+            continue
 
-        # Case 1: New casino row
-        if not is_empty(col1) and is_empty(col5):
-            if current_casino:
-                logger.debug("Casino boundary hit at row %d, closing '%s'", row_idx, current_casino)
-                if (not credit_rows) and (not debit_rows):
-                    logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
-                    os.remove(file_name)
-                else:
-                    construct_text(file_name, credit_rows, debit_rows, ws, ft, fullName)
-                casinos_processed += 1
-            current_casino = col1
-            credit_rows = []
-            debit_rows = []
-            logger.info("New casino detected at row %d: '%s'", row_idx, current_casino)
-            file_name = new_casino(current_casino, folder_name, description)
+        key_lower = str(casino_clean).strip().lower()
+        is_ft = key_lower in ft_set
+        include_tx = mode_includes_tx and key_lower in tx_set
 
-        # Case 2: Player row
-        elif is_empty(col1) and not is_empty(col5):
-            if current_casino:
-                ws.cell(row=row_idx, column=1).value = current_casino
-                amount = parse_amount(col12)
-                if amount > 0:
-                    logger.debug("Row %d — credit row (amount: %s)", row_idx, amount)
-                    credit_rows.append(row_idx)
-                elif amount < 0:
-                    logger.debug("Row %d — debit row (amount: %s)", row_idx, amount)
-                    debit_rows.append(row_idx)
-                else:
-                    logger.warning("Row %d — player row with zero or unparseable amount, skipping", row_idx)
-            else:
-                logger.warning("Row %d — player row encountered before any casino header, skipping", row_idx)
+        credit_rows = group[group["_refund_val"] > 0]
+        debit_rows = group[group["_refund_val"] < 0]
 
-        # Case 3: End of relevant data
-        elif is_empty(col1) and is_empty(col5):
-            if current_casino:
-                logger.debug("Empty row at %d, finalizing last casino '%s'", row_idx, current_casino)
-                if (not credit_rows) and (not debit_rows):
-                    logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
-                    os.remove(file_name)
-                else:
-                    construct_text(file_name, credit_rows, debit_rows, ws, ft, fullName)
-                casinos_processed += 1
-            break
+        if credit_rows.empty and debit_rows.empty:
+            logger.warning("No credit or debit rows for casino %r — skipping file", casino_clean)
+            continue
 
-    logger.info("generateDescriptions complete — %d casino(s) processed, folder: %s", casinos_processed, folder_name)
+        path = new_casino_file(str(casino_clean), folder_name, description, is_ft)
+        append_letters_for_casino(
+            path,
+            credit_rows,
+            debit_rows,
+            funds_transfer=is_ft,
+            include_transaction_ids=include_tx,
+            full_name=full_name,
+        )
+        casinos_processed += 1
+
+    logger.info(
+        "generateDescriptions complete — %d casino(s) processed, folder: %s",
+        casinos_processed,
+        folder_name,
+    )
     return folder_name
