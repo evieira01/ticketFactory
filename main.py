@@ -607,12 +607,11 @@ payouts_top.pack(fill="x", pady=(0, 8))
 ctk.CTkLabel(payouts_top, text="Payouts", font=ctk.CTkFont(size=20, weight="bold")).pack(side="left")
 ctk.CTkButton(payouts_top, text="Back", width=80, command=show_menu).pack(side="right")
 
-# Plain frame avoids CTkScrollableFrame redraw lag on this dense form.
-payouts_body = ctk.CTkFrame(payouts_outer, fg_color="transparent")
-payouts_body.pack(expand=True, fill="both")
+payouts_scroll = ctk.CTkScrollableFrame(payouts_outer, fg_color="transparent")
+payouts_scroll.pack(expand=True, fill="both")
 
 # ---------- Mode toggle (drives validation, casino scan, and refunds.generateDescriptions) ----------
-ctk.CTkLabel(payouts_body, text="Payout mode", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+ctk.CTkLabel(payouts_scroll, text="Payout mode", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
 payouts_mode_var = ctk.StringVar(value="Single game")
 
 
@@ -665,18 +664,18 @@ def payouts_on_mode_change(_value=None):
 
 
 ctk.CTkSegmentedButton(
-    payouts_body,
+    payouts_scroll,
     values=["Single game", "Multiple games"],
     variable=payouts_mode_var,
     command=payouts_on_mode_change,
 ).pack(anchor="w", pady=(0, 6))
 
 # ---------- File selection ----------
-ctk.CTkLabel(payouts_body, text="Select xlsx file:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
-payouts_file_entry = ctk.CTkEntry(payouts_body, state="disabled")
+ctk.CTkLabel(payouts_scroll, text="Select xlsx file:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_file_entry = ctk.CTkEntry(payouts_scroll, state="disabled")
 payouts_file_entry.pack(fill="x", pady=2)
 
-payouts_browse_row = ctk.CTkFrame(payouts_body, fg_color="transparent")
+payouts_browse_row = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
 payouts_browse_row.pack(fill="x", pady=(2, 0))
 
 
@@ -760,7 +759,7 @@ ctk.CTkButton(payouts_browse_row, text="Browse", corner_radius=20, command=payou
 ctk.CTkButton(payouts_browse_row, text="Refresh", corner_radius=20, command=payouts_refresh).pack(side="left")
 
 payouts_status_label = ctk.CTkLabel(
-    payouts_body,
+    payouts_scroll,
     text="Status: File not selected.",
     fg_color="transparent",
     wraplength=330,
@@ -769,7 +768,7 @@ payouts_status_label = ctk.CTkLabel(
 payouts_status_label.pack(anchor="w", pady=(2, 4))
 
 # ---------- Casino options: summary counts + Edit list popup; flags persisted on disk ----------
-payouts_casino_section = ctk.CTkFrame(payouts_body, fg_color="transparent")
+payouts_casino_section = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
 payouts_casino_section.pack(fill="x", pady=(6, 8))
 
 payouts_casino_summary_label = ctk.CTkLabel(
@@ -908,12 +907,12 @@ def payouts_get_transaction_id_casinos():
 
 
 # ---------- Input fields ----------
-ctk.CTkLabel(payouts_body, text="Table", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
-payouts_table_entry = ctk.CTkEntry(payouts_body)
+ctk.CTkLabel(payouts_scroll, text="Table", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_table_entry = ctk.CTkEntry(payouts_scroll)
 payouts_table_entry.pack(fill="x", pady=2)
 
 # Single game: one timestamp + game id. Multiple games: first/last range (drives Jira title + letter paragraph).
-payouts_meta_frame = ctk.CTkFrame(payouts_body, fg_color="transparent")
+payouts_meta_frame = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
 payouts_meta_frame.pack(fill="x", pady=(2, 0))
 
 payouts_single_game_frame = ctk.CTkFrame(payouts_meta_frame, fg_color="transparent")
@@ -938,22 +937,22 @@ ctk.CTkLabel(payouts_multiple_game_frame, text="Last game ID", font=ctk.CTkFont(
 payouts_last_gid_entry = ctk.CTkEntry(payouts_multiple_game_frame)
 payouts_last_gid_entry.pack(fill="x", pady=2)
 
-ctk.CTkLabel(payouts_body, text="Name", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
-payouts_name_entry = ctk.CTkEntry(payouts_body)
+ctk.CTkLabel(payouts_scroll, text="Name", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_name_entry = ctk.CTkEntry(payouts_scroll)
 payouts_name_entry.pack(fill="x", pady=2)
 
-ctk.CTkLabel(payouts_body, text="Reason for refund:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
-payouts_reason_textbox = ctk.CTkTextbox(payouts_body, height=80)
+ctk.CTkLabel(payouts_scroll, text="Reason for refund:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_reason_textbox = ctk.CTkTextbox(payouts_scroll, height=80)
 payouts_reason_textbox.pack(fill="x", pady=2)
 
-ctk.CTkLabel(payouts_body, text="Related to", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+ctk.CTkLabel(payouts_scroll, text="Related to", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
 payouts_related_var = ctk.StringVar(value="jira")
-payouts_related_radio_frame = ctk.CTkFrame(payouts_body, fg_color="transparent")
+payouts_related_radio_frame = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
 payouts_related_radio_frame.pack(anchor="w", pady=(0, 4))
 ctk.CTkRadioButton(payouts_related_radio_frame, text="Jira", variable=payouts_related_var, value="jira").pack(side="left", padx=(0, 10))
 ctk.CTkRadioButton(payouts_related_radio_frame, text="TTS", variable=payouts_related_var, value="tts").pack(side="left")
 payouts_related_entry = ctk.CTkEntry(
-    payouts_body,
+    payouts_scroll,
     placeholder_text="Jira key or URL, or TTS / helpdesk ticket id",
 )
 payouts_related_entry.pack(fill="x", pady=(0, 10))
