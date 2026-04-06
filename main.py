@@ -1,6 +1,7 @@
 import customtkinter as ctk
 from tkinter import Listbox, Scrollbar, filedialog
 from datetime import datetime
+import json
 import os
 import backend
 import pyperclip
@@ -553,6 +554,48 @@ ctk.CTkButton(menu_frame, text="Downtimes", width=220, height=48, font=ctk.CTkFo
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
 payouts_selected_file = {"path": None}
 
+# Casinos from the current xlsx (order preserved); flags merged with PAYOUTS_PREFS_PATH on load/save.
+payouts_scanned_casinos = []
+payouts_casino_flags = {}
+PAYOUTS_PREFS_PATH = r"C:\factory\preferences.txt"
+
+
+def load_payout_preferences_disk():
+    """Load persisted casino flags from disk (entire history of edited casinos)."""
+    if not os.path.isfile(PAYOUTS_PREFS_PATH):
+        return {}
+    try:
+        with open(PAYOUTS_PREFS_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        return data.get("casino_flags", {}) or {}
+    except Exception as e:
+        logger.warning("Could not load %s: %s", PAYOUTS_PREFS_PATH, e)
+        return {}
+
+
+def _prefs_entry_for_casino(casino: str, disk: dict):
+    """Match saved row by exact name or case-insensitive key."""
+    if casino in disk:
+        return disk[casino]
+    lo = casino.lower()
+    for k, v in disk.items():
+        if k.lower() == lo:
+            return v
+    return None
+
+
+def save_payout_preferences_merged():
+    """Merge current scan into on-disk map and write preferences.txt."""
+    disk = load_payout_preferences_disk()
+    disk.update(payouts_casino_flags)
+    try:
+        os.makedirs(os.path.dirname(PAYOUTS_PREFS_PATH), exist_ok=True)
+        with open(PAYOUTS_PREFS_PATH, "w", encoding="utf-8") as f:
+            json.dump({"casino_flags": disk}, f, indent=2, ensure_ascii=False)
+        logger.info("Saved casino preferences to %s", PAYOUTS_PREFS_PATH)
+    except Exception as e:
+        logger.error("Could not save preferences to %s: %s", PAYOUTS_PREFS_PATH, e)
+
 payouts_outer = ctk.CTkFrame(payouts_frame, fg_color="transparent")
 payouts_outer.pack(expand=True, fill="both", padx=20, pady=10)
 
@@ -575,21 +618,32 @@ def payouts_mode_key() -> str:
     return "multiple" if payouts_mode_var.get() == "Multiple games" else "single"
 
 
+def payouts_update_meta_fields_visibility():
+    """Show one game timestamp/ID for single mode; first/last game fields for multiple games."""
+    if payouts_mode_key() == "multiple":
+        payouts_single_game_frame.pack_forget()
+        payouts_multiple_game_frame.pack(fill="x", pady=2)
+    else:
+        payouts_multiple_game_frame.pack_forget()
+        payouts_single_game_frame.pack(fill="x", pady=2)
+
+
 def payouts_on_mode_change(_value=None):
     # Re-validate and re-scan when the user switches layout expectations for the same file.
+    payouts_update_meta_fields_visibility()
     path = payouts_selected_file.get("path")
     if path and os.path.exists(path):
         try:
-            valid = refunds.isExcelValid(path, payouts_mode_key())
+            valid, detail = refunds.validate_excel_file(path, payouts_mode_key())
         except Exception as e:
             logger.error("Mode change validation failed for %s: %s", path, e)
-            payouts_status_label.configure(text="Status: Could not re-read file.")
+            payouts_status_label.configure(text=f"Status: Could not validate file — {e}")
             payouts_populate_casinos([])
             payouts_update_continue_button()
             return
         if not valid:
             payouts_status_label.configure(
-                text="Status: File invalid for this mode. Switch mode or pick another file."
+                text=f"Status: Invalid for this mode — {detail}"
             )
             payouts_populate_casinos([])
             payouts_update_continue_button()
@@ -600,7 +654,7 @@ def payouts_on_mode_change(_value=None):
             payouts_status_label.configure(text="Status: File selected (mode updated).")
         except Exception as e:
             logger.error("Mode change scan failed: %s", e)
-            payouts_status_label.configure(text="Status: Failed to read casinos.")
+            payouts_status_label.configure(text=f"Status: Could not read casinos — {e}")
             payouts_populate_casinos([])
     else:
         payouts_populate_casinos([])
@@ -633,21 +687,20 @@ def payouts_browse():
 
     logger.info("File selected for payouts: %s", filepath)
 
-    # isExcelValid can fail if the workbook is unreadable: single mode expects a "Per Game" sheet;
-    # multiple mode reads the first worksheet (EzBulk-style).
+    # Single mode: "Per Game" sheet required. Multiple: first worksheet (EzBulk-style).
     try:
-        valid = refunds.isExcelValid(filepath, payouts_mode_key())
+        valid, detail = refunds.validate_excel_file(filepath, payouts_mode_key())
     except Exception as e:
         logger.error("Failed to validate Excel file %s: %s", filepath, e)
-        payouts_status_label.configure(text="Status: Could not read file.")
+        payouts_status_label.configure(text=f"Status: Could not validate — {e}")
         payouts_selected_file["path"] = None
         payouts_populate_casinos([])
         payouts_update_continue_button()
         return
 
     if not valid:
-        logger.warning("Excel file failed validation: %s", filepath)
-        payouts_status_label.configure(text="Status: Invalid file. Please select another.")
+        logger.warning("Excel file failed validation: %s — %s", filepath, detail)
+        payouts_status_label.configure(text=f"Status: Invalid — {detail}")
         payouts_selected_file["path"] = None
         payouts_populate_casinos([])
         payouts_update_continue_button()
@@ -658,7 +711,7 @@ def payouts_browse():
     payouts_file_entry.delete(0, "end")
     payouts_file_entry.insert(0, filepath)
     payouts_file_entry.configure(state="disabled")
-    payouts_status_label.configure(text="Status: File selected.")
+    payouts_status_label.configure(text="Status: File looks valid.")
 
     try:
         casinos = refunds.scanCasinos(filepath, payouts_mode_key())
@@ -666,14 +719,13 @@ def payouts_browse():
         payouts_populate_casinos(casinos)
     except Exception as e:
         logger.error("Failed to scan casinos from %s: %s", filepath, e)
-        payouts_status_label.configure(text="Status: Failed to read casinos from file.")
+        payouts_status_label.configure(text=f"Status: Could not read casinos — {e}")
         payouts_populate_casinos([])
 
     payouts_update_continue_button()
 
 
 def payouts_refresh():
-    # FIX #5: actually re-scan the file instead of being a no-op
     path = payouts_selected_file["path"]
     if not path:
         payouts_status_label.configure(text="Status: No file selected.")
@@ -685,6 +737,12 @@ def payouts_refresh():
         payouts_populate_casinos([])
         payouts_update_continue_button()
         return
+    valid, detail = refunds.validate_excel_file(path, payouts_mode_key())
+    if not valid:
+        payouts_status_label.configure(text=f"Status: Invalid — {detail}")
+        payouts_populate_casinos([])
+        payouts_update_continue_button()
+        return
     try:
         casinos = refunds.scanCasinos(path, payouts_mode_key())
         logger.info("Refreshed casinos from file - %d found", len(casinos))
@@ -692,58 +750,148 @@ def payouts_refresh():
         payouts_status_label.configure(text="Status: File refreshed.")
     except Exception as e:
         logger.error("Failed to refresh casinos from %s: %s", path, e)
-        payouts_status_label.configure(text="Status: Failed to refresh file.")
+        payouts_status_label.configure(text=f"Status: Could not refresh — {e}")
 
 
 ctk.CTkButton(payouts_browse_row, text="Browse", corner_radius=20, command=payouts_browse).pack(side="left", padx=(0, 8))
 ctk.CTkButton(payouts_browse_row, text="Refresh", corner_radius=20, command=payouts_refresh).pack(side="left")
 
-payouts_status_label = ctk.CTkLabel(payouts_scroll, text="Status: File not selected.", fg_color="transparent")
+payouts_status_label = ctk.CTkLabel(
+    payouts_scroll,
+    text="Status: File not selected.",
+    fg_color="transparent",
+    wraplength=330,
+    justify="left",
+)
 payouts_status_label.pack(anchor="w", pady=(2, 4))
 
-# ---------- Per-casino options (EzBulk parity: transaction IDs vs funds transfer) ----------
-ctk.CTkLabel(
-    payouts_scroll,
-    text="Select Funds Transfer or if Transaction IDs are needed",
+# ---------- Casino options: summary counts + Edit list popup; flags persisted on disk ----------
+payouts_casino_section = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_casino_section.pack(fill="x", pady=(6, 8))
+
+payouts_casino_summary_label = ctk.CTkLabel(
+    payouts_casino_section,
+    text=(
+        "Number of selected casinos that require:\n"
+        "• Transaction IDs: 0\n"
+        "• Funds Transfer: 0"
+    ),
     font=ctk.CTkFont(weight="bold"),
-    wraplength=340,
+    wraplength=330,
     justify="left",
-).pack(anchor="w", pady=(6, 2))
+    anchor="w",
+)
+payouts_casino_summary_label.pack(anchor="w")
 
-casinos_list_frame = ctk.CTkFrame(payouts_scroll, fg_color=("gray85", "gray25"), corner_radius=6)
-casinos_list_frame.pack(fill="x", pady=(0, 10))
 
-# casino -> {"transaction": BooleanVar, "funds": BooleanVar}
-casino_option_vars = {}
+def payouts_refresh_casino_summary():
+    """Update counts from payouts_casino_flags (flags set per casino in the Edit list dialog)."""
+    tx = sum(1 for f in payouts_casino_flags.values() if f.get("transaction_ids"))
+    ft = sum(1 for f in payouts_casino_flags.values() if f.get("funds_transfer"))
+    if payouts_mode_key() == "multiple":
+        tx_line = f"• Transaction IDs: {tx}"
+    else:
+        tx_line = "• Transaction IDs: — (only used in Multiple games mode)"
+    payouts_casino_summary_label.configure(
+        text=(
+            "Number of selected casinos that require:\n"
+            f"{tx_line}\n"
+            f"• Funds Transfer: {ft}"
+        )
+    )
+
+
+def payouts_open_casino_edit_dialog():
+    if not payouts_scanned_casinos:
+        payouts_status_label.configure(
+            text="Status: Select a valid xlsx file first, then use Edit list."
+        )
+        return
+    win = ctk.CTkToplevel(root)
+    win.title("Casino options")
+    win.geometry("560x440")
+    win.transient(root)
+    bulk = payouts_mode_key() == "multiple"
+    ctk.CTkLabel(
+        win,
+        text=(
+            "Toggle per casino. Saved to "
+            + PAYOUTS_PREFS_PATH
+        ),
+        wraplength=520,
+        justify="left",
+    ).pack(anchor="w", padx=12, pady=(10, 4))
+
+    scroll = ctk.CTkScrollableFrame(win, width=520, height=300)
+    scroll.pack(fill="both", expand=True, padx=10, pady=8)
+
+    vars_tx = {}
+    vars_ft = {}
+    for casino in payouts_scanned_casinos:
+        row = ctk.CTkFrame(scroll, fg_color="transparent")
+        row.pack(fill="x", pady=2)
+        ctk.CTkLabel(row, text=casino, width=200, anchor="w").pack(side="left", padx=(0, 8))
+        fl = payouts_casino_flags.get(casino, {"transaction_ids": False, "funds_transfer": False})
+        vars_tx[casino] = ctk.BooleanVar(value=bool(fl.get("transaction_ids")))
+        vars_ft[casino] = ctk.BooleanVar(value=bool(fl.get("funds_transfer")))
+        tx_cb = ctk.CTkCheckBox(row, text="Transaction IDs", variable=vars_tx[casino])
+        tx_cb.pack(side="left", padx=6)
+        if not bulk:
+            tx_cb.configure(state="disabled")
+        ctk.CTkCheckBox(row, text="Funds transfer", variable=vars_ft[casino]).pack(side="left", padx=6)
+
+    def on_save():
+        for c in payouts_scanned_casinos:
+            payouts_casino_flags[c] = {
+                "transaction_ids": vars_tx[c].get(),
+                "funds_transfer": vars_ft[c].get(),
+            }
+        save_payout_preferences_merged()
+        payouts_refresh_casino_summary()
+        payouts_update_continue_button()
+        win.destroy()
+
+    btn_row = ctk.CTkFrame(win, fg_color="transparent")
+    btn_row.pack(pady=10)
+    ctk.CTkButton(btn_row, text="Save", width=120, command=on_save).pack(side="left", padx=6)
+    ctk.CTkButton(btn_row, text="Cancel", width=120, command=win.destroy).pack(side="left", padx=6)
+
+
+payouts_edit_list_btn = ctk.CTkButton(
+    payouts_casino_section,
+    text="Edit list",
+    corner_radius=20,
+    width=120,
+    command=payouts_open_casino_edit_dialog,
+)
+payouts_edit_list_btn.pack(anchor="w", pady=(8, 0))
 
 
 def payouts_populate_casinos(casinos):
-    for widget in casinos_list_frame.winfo_children():
-        widget.destroy()
-    casino_option_vars.clear()
+    """Load casinos from the workbook and merge Transaction/FT flags from preferences on disk."""
+    global payouts_scanned_casinos, payouts_casino_flags
     if not casinos:
-        # Do not set height=0 here — it confuses CTkScrollableFrame sizing and can collapse
-        # widgets packed below in the scroll area (e.g. text boxes).
-        casinos_list_frame.update_idletasks()
+        payouts_scanned_casinos = []
+        payouts_casino_flags = {}
+        payouts_refresh_casino_summary()
         return
-    bulk = payouts_mode_key() == "multiple"
-    for casino in casinos:
-        row = ctk.CTkFrame(casinos_list_frame, fg_color="transparent")
-        row.pack(fill="x", padx=6, pady=3)
-        ctk.CTkLabel(row, text=casino, width=160, anchor="w").pack(side="left", padx=(4, 6))
-        tx_var = ctk.BooleanVar(value=False)
-        ft_var = ctk.BooleanVar(value=False)
-        casino_option_vars[casino] = {"transaction": tx_var, "funds": ft_var}
-        tx_cb = ctk.CTkCheckBox(row, text="Transaction ID?", variable=tx_var)
-        tx_cb.pack(side="left", padx=(0, 8))
-        if not bulk:
-            tx_cb.configure(state="disabled")
-        ctk.CTkCheckBox(row, text="Funds transfer?", variable=ft_var).pack(side="left")
-    casinos_list_frame.update_idletasks()
+    payouts_scanned_casinos = list(casinos)
+    disk = load_payout_preferences_disk()
+    payouts_casino_flags = {}
+    for c in casinos:
+        ent = _prefs_entry_for_casino(c, disk)
+        if ent:
+            payouts_casino_flags[c] = {
+                "transaction_ids": bool(ent.get("transaction_ids", False)),
+                "funds_transfer": bool(ent.get("funds_transfer", False)),
+            }
+        else:
+            payouts_casino_flags[c] = {"transaction_ids": False, "funds_transfer": False}
+    payouts_refresh_casino_summary()
 
 
 def payouts_get_funds_transfer_casinos():
-    selected = [name for name, opts in casino_option_vars.items() if opts["funds"].get()]
+    selected = [name for name, f in payouts_casino_flags.items() if f.get("funds_transfer")]
     logger.debug("Funds transfer casinos: %s", selected)
     return selected
 
@@ -751,7 +899,7 @@ def payouts_get_funds_transfer_casinos():
 def payouts_get_transaction_id_casinos():
     if payouts_mode_key() != "multiple":
         return []
-    selected = [name for name, opts in casino_option_vars.items() if opts["transaction"].get()]
+    selected = [name for name, f in payouts_casino_flags.items() if f.get("transaction_ids")]
     logger.debug("Transaction-ID casinos: %s", selected)
     return selected
 
@@ -761,13 +909,31 @@ ctk.CTkLabel(payouts_scroll, text="Table", font=ctk.CTkFont(weight="bold")).pack
 payouts_table_entry = ctk.CTkEntry(payouts_scroll)
 payouts_table_entry.pack(fill="x", pady=2)
 
-ctk.CTkLabel(payouts_scroll, text="Game time stamp", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
-payouts_game_timestamp_entry = ctk.CTkEntry(payouts_scroll)
-payouts_game_timestamp_entry.pack(fill="x", pady=2)
+# Single game: one timestamp + game id. Multiple games: first/last range (drives Jira title + letter paragraph).
+payouts_meta_frame = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_meta_frame.pack(fill="x", pady=(2, 0))
 
-ctk.CTkLabel(payouts_scroll, text="Game ID", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
-payouts_game_id_entry = ctk.CTkEntry(payouts_scroll)
+payouts_single_game_frame = ctk.CTkFrame(payouts_meta_frame, fg_color="transparent")
+ctk.CTkLabel(payouts_single_game_frame, text="Game time stamp", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_game_timestamp_entry = ctk.CTkEntry(payouts_single_game_frame, placeholder_text="YYYY-MM-DD HH:MM:SS UTC")
+payouts_game_timestamp_entry.pack(fill="x", pady=2)
+ctk.CTkLabel(payouts_single_game_frame, text="Game ID", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_game_id_entry = ctk.CTkEntry(payouts_single_game_frame)
 payouts_game_id_entry.pack(fill="x", pady=2)
+
+payouts_multiple_game_frame = ctk.CTkFrame(payouts_meta_frame, fg_color="transparent")
+ctk.CTkLabel(payouts_multiple_game_frame, text="First game time stamp", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_first_ts_entry = ctk.CTkEntry(payouts_multiple_game_frame, placeholder_text="YYYY-MM-DD HH:MM:SS UTC")
+payouts_first_ts_entry.pack(fill="x", pady=2)
+ctk.CTkLabel(payouts_multiple_game_frame, text="Last game time stamp", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_last_ts_entry = ctk.CTkEntry(payouts_multiple_game_frame, placeholder_text="YYYY-MM-DD HH:MM:SS UTC")
+payouts_last_ts_entry.pack(fill="x", pady=2)
+ctk.CTkLabel(payouts_multiple_game_frame, text="First game ID", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_first_gid_entry = ctk.CTkEntry(payouts_multiple_game_frame)
+payouts_first_gid_entry.pack(fill="x", pady=2)
+ctk.CTkLabel(payouts_multiple_game_frame, text="Last game ID", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_last_gid_entry = ctk.CTkEntry(payouts_multiple_game_frame)
+payouts_last_gid_entry.pack(fill="x", pady=2)
 
 ctk.CTkLabel(payouts_scroll, text="Name", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
 payouts_name_entry = ctk.CTkEntry(payouts_scroll)
@@ -801,16 +967,30 @@ def payouts_fields_valid():
         return False
     if not payouts_table_entry.get().strip():
         return False
-    if not payouts_is_valid_timestamp(payouts_game_timestamp_entry.get()):
-        return False
-    if not payouts_game_id_entry.get().strip():
-        return False
     if not payouts_name_entry.get().strip():
         return False
     if not payouts_reason_textbox.get("1.0", "end").strip():
         return False
     if not payouts_related_entry.get().strip():
         return False
+    if payouts_mode_key() == "multiple":
+        if not payouts_first_ts_entry.get().strip():
+            return False
+        if not payouts_last_ts_entry.get().strip():
+            return False
+        if not payouts_first_gid_entry.get().strip():
+            return False
+        if not payouts_last_gid_entry.get().strip():
+            return False
+        if not payouts_is_valid_timestamp(payouts_first_ts_entry.get()):
+            return False
+        if not payouts_is_valid_timestamp(payouts_last_ts_entry.get()):
+            return False
+    else:
+        if not payouts_is_valid_timestamp(payouts_game_timestamp_entry.get()):
+            return False
+        if not payouts_game_id_entry.get().strip():
+            return False
     return True
 
 
@@ -825,6 +1005,24 @@ def payouts_generate_only_fields_valid():
     return True
 
 
+def payouts_build_affected_games_paragraph():
+    """
+    Multiple games only: one line after the reason, before player credit/debit text.
+    Returns None if mode is single or required fields are incomplete.
+    """
+    if payouts_mode_key() != "multiple":
+        return None
+    first_ts = payouts_first_ts_entry.get().strip()
+    last_ts = payouts_last_ts_entry.get().strip()
+    first_gid = payouts_first_gid_entry.get().strip()
+    last_gid = payouts_last_gid_entry.get().strip()
+    if not all([first_ts, last_ts, first_gid, last_gid]):
+        return None
+    return (
+        f"The affected games are from: {first_gid} / {first_ts} until {last_gid} / {last_ts}"
+    )
+
+
 def payouts_run_generate_descriptions() -> str:
     """Shared: write .txt files under /factory/<code>/. Caller decides whether to invoke Jira."""
     return refunds.generateDescriptions(
@@ -834,6 +1032,7 @@ def payouts_run_generate_descriptions() -> str:
         payouts_reason_textbox.get("1.0", "end").strip(),
         payout_mode=payouts_mode_key(),
         transaction_ids_casinos=payouts_get_transaction_id_casinos(),
+        paragraph_after_reason=payouts_build_affected_games_paragraph(),
     )
 
 
@@ -873,11 +1072,22 @@ def payouts_continue():
         return
 
     tableNumber = payouts_table_entry.get().strip()
-    gameTimeStamp = payouts_game_timestamp_entry.get().strip()
-    gameID = payouts_game_id_entry.get().strip()
     relatedTo = payouts_related_var.get()
     link = payouts_related_entry.get().strip()
     fullName = payouts_name_entry.get().strip()
+
+    if payouts_mode_key() == "multiple":
+        first_ts = payouts_first_ts_entry.get().strip()
+        last_ts = payouts_last_ts_entry.get().strip()
+        first_gid = payouts_first_gid_entry.get().strip()
+        last_gid = payouts_last_gid_entry.get().strip()
+        gameTimeStamp = first_ts
+        gameID = first_gid
+        jira_title = f"Adjust the payout for game: {first_ts} - {last_ts}"
+    else:
+        gameTimeStamp = payouts_game_timestamp_entry.get().strip()
+        gameID = payouts_game_id_entry.get().strip()
+        jira_title = None
 
     logger.info(
         "Payout continue - table: %s, gameID: %s, relatedTo: %s, agent: %s, mode: %s",
@@ -891,7 +1101,15 @@ def payouts_continue():
     # Generate letters, then open Jira payout threads (backend.sendPayouts).
     try:
         code = payouts_run_generate_descriptions()
-        backend.sendPayouts(code, tableNumber, gameTimeStamp, gameID, relatedTo, link)
+        backend.sendPayouts(
+            code,
+            tableNumber,
+            gameTimeStamp,
+            gameID,
+            relatedTo,
+            link,
+            title=jira_title,
+        )
     except Exception as e:
         logger.error("Failed to process payouts: %s", e)
         payouts_status_label.configure(text=f"Status: Error - {e}")
@@ -909,6 +1127,10 @@ def payouts_continue():
     payouts_table_entry.delete(0, "end")
     payouts_game_timestamp_entry.delete(0, "end")
     payouts_game_id_entry.delete(0, "end")
+    payouts_first_ts_entry.delete(0, "end")
+    payouts_last_ts_entry.delete(0, "end")
+    payouts_first_gid_entry.delete(0, "end")
+    payouts_last_gid_entry.delete(0, "end")
     payouts_name_entry.delete(0, "end")
     payouts_reason_textbox.delete("1.0", "end")
     payouts_related_entry.delete(0, "end")
@@ -917,8 +1139,17 @@ def payouts_continue():
     logger.info("Payout flow completed successfully, fields cleared")
 
 
-for widget in [payouts_table_entry, payouts_game_timestamp_entry, payouts_game_id_entry,
-               payouts_name_entry, payouts_related_entry]:
+for widget in [
+    payouts_table_entry,
+    payouts_game_timestamp_entry,
+    payouts_game_id_entry,
+    payouts_first_ts_entry,
+    payouts_last_ts_entry,
+    payouts_first_gid_entry,
+    payouts_last_gid_entry,
+    payouts_name_entry,
+    payouts_related_entry,
+]:
     widget.bind("<KeyRelease>", lambda e: payouts_update_continue_button())
 
 payouts_reason_textbox.bind("<KeyRelease>", lambda e: payouts_update_continue_button())
@@ -953,5 +1184,6 @@ payouts_continue_btn.pack(side="left", fill="x", expand=True, padx=(6, 0))
 logger.info("UI initialized")
 update_pat_button()
 tabview.set("Mute/Close")
+payouts_update_meta_fields_visibility()
 
 root.mainloop()

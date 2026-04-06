@@ -248,29 +248,38 @@ def casino_names_in_order(df: pd.DataFrame) -> List[str]:
 # ---------- Validation / scan (used by main.py) ----------
 
 
-def isExcelValid(excel_file: str, payout_mode: str = "single") -> bool:
+def validate_excel_file(excel_file: str, payout_mode: str) -> Tuple[bool, str]:
     """
-    True if the relevant worksheet is readable and required columns exist after alias mapping.
-
-    Sheet choice follows :func:`read_refund_dataframe` (``Per Game`` vs first sheet).
-    payout_mode: \"single\" | \"multiple\"
+    Returns (ok, detail). detail is empty when ok; otherwise a short message for the UI
+    (missing columns, unreadable workbook, sheet not found, etc.).
     """
     logger.debug("Validating Excel file: %s (mode=%s)", excel_file, payout_mode)
     try:
         df = read_refund_dataframe(excel_file, payout_mode)
     except Exception as e:
         logger.warning("Could not read %s: %s", excel_file, e)
-        return False
+        return False, str(e)
 
     df = resolve_column_names(df)
-    for_multiple = payout_mode == "multiple"
-    ok, missing = required_columns_present(df, for_multiple)
+    ok, missing = required_columns_present(df, payout_mode == "multiple")
     if not ok:
-        logger.warning("Excel validation failed — missing columns: %s", missing)
-        return False
+        msg = "Missing column(s): " + ", ".join(missing)
+        logger.warning("Excel validation failed — %s", msg)
+        return False, msg
 
     logger.info("Excel file is valid: %s", excel_file)
-    return True
+    return True, ""
+
+
+def isExcelValid(excel_file: str, payout_mode: str = "single") -> bool:
+    """
+    True if the relevant worksheet is readable and required columns exist after alias mapping.
+
+    Sheet choice follows :func:`read_refund_dataframe` (``Per Game`` vs first sheet).
+    For a user-visible reason when validation fails, use :func:`validate_excel_file`.
+    """
+    ok, _ = validate_excel_file(excel_file, payout_mode)
+    return ok
 
 
 def scanCasinos(excel_file: str, payout_mode: str = "single") -> List[str]:
@@ -297,8 +306,19 @@ def scanCasinos(excel_file: str, payout_mode: str = "single") -> List[str]:
 # ---------- TXT generation ----------
 
 
-def new_casino_file(casino_name: str, output_folder: str, description: str, funds_transfer: bool) -> str:
-    """Create the intro section; returns full path. FT casinos use 'FT - {name}.txt'."""
+def new_casino_file(
+    casino_name: str,
+    output_folder: str,
+    description: str,
+    funds_transfer: bool,
+    paragraph_after_reason: Optional[str] = None,
+) -> str:
+    """
+    Create the intro section; returns full path. FT casinos use 'FT - {name}.txt'.
+
+    For multiple-games bulk payouts, paragraph_after_reason is inserted once after the situation
+    text and before the credit/debit body (e.g. affected game id/time range).
+    """
     base = f"FT - {casino_name}" if funds_transfer else casino_name
     file_name = f"/factory/{output_folder}/{base}.txt"
     logger.debug("Creating file for casino '%s' at %s", casino_name, file_name)
@@ -306,6 +326,8 @@ def new_casino_file(casino_name: str, output_folder: str, description: str, fund
         file.write("Dear Casino Team,\n\n")
         file.write("We would like to inform you about the following situation:\n\n")
         file.write(f"{description}\n\n")
+        if paragraph_after_reason and str(paragraph_after_reason).strip():
+            file.write(f"{paragraph_after_reason.strip()}\n\n")
     logger.info("Created casino file: %s", file_name)
     return file_name
 
@@ -420,6 +442,7 @@ def generateDescriptions(
     *,
     payout_mode: str = "single",
     transaction_ids_casinos: Optional[Iterable[str]] = None,
+    paragraph_after_reason: Optional[str] = None,
 ) -> str:
     """
     Build per-casino .txt files under /factory/<random>/.
@@ -440,6 +463,10 @@ def generateDescriptions(
 
     Excel source:
         Uses :func:`read_refund_dataframe` — **single** = ``Per Game`` tab; **multiple** = first sheet.
+
+    paragraph_after_reason:
+        Optional extra paragraph inserted after the situation/reason block and before player lines
+        (used for multiple games: affected game id/time range).
     """
     if payout_mode not in ("single", "multiple"):
         raise ValueError(f"Invalid payout_mode: {payout_mode!r}")
@@ -495,7 +522,13 @@ def generateDescriptions(
             logger.warning("No credit or debit rows for casino %r — skipping file", casino_clean)
             continue
 
-        path = new_casino_file(str(casino_clean), folder_name, description, is_ft)
+        path = new_casino_file(
+            str(casino_clean),
+            folder_name,
+            description,
+            is_ft,
+            paragraph_after_reason=paragraph_after_reason,
+        )
         append_letters_for_casino(
             path,
             credit_rows,

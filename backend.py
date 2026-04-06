@@ -176,14 +176,31 @@ def mute_request(table, floor, formatted_datetime, shift):
             logger.error("Network error in mute_request for table %s: %s", table, e)
             return -1
 
-def payoutRequest(licensee, table, timeStamp, dateEvent, dateNow, gameID, description, relatedTo, link, shift):
+def payoutRequest(
+    licensee,
+    table,
+    timeStamp,
+    dateEvent,
+    dateNow,
+    gameID,
+    description,
+    relatedTo,
+    link,
+    shift,
+    title=None,
+):
+    """
+    title: optional Jira issue summary. Defaults to \"Payout\"; for multiple-games payouts use the
+    adjusted summary from the Ticket Factory UI (e.g. time range).
+    """
     logger.info("New PAYOUT_REQUEST for table %s", table)
+    issue_summary = title if title else "Payout"
     with WORKER_SEMAPHORE:
         payload = {
             "fields": {
                 "project": {"id": "45330"},
                 "issuetype": {"id": "34403"},
-                "summary": "Payout",
+                "summary": issue_summary,
 
                 "customfield_54540": [{"key": "BODATA-1345079"}], #boEnv
                 "customfield_64606": [{"key": licensee}], #Licensee
@@ -427,7 +444,10 @@ def dt(table, startTime, endTime, gameID, dt_type, description):
         logger.debug("Spawning thread for dt (type %s) on table %s", dt_type, table)  # FIX #6: log thread spawn
         thread.start()
 
-def sendPayouts(code, table, timeStamp, gameID, relatedTo, link):
+def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, title=None):
+    """
+    title: optional Jira summary (multiple-games flow). Passed through to payoutRequest as summary.
+    """
     timeNow = datetime.now(timezone.utc)
     currentTable, currentGF = getTable(table)
     if currentTable == -1:
@@ -457,7 +477,7 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link):
         logger.debug("Scanned %s", file)
         thread = threading.Thread(
             target=payoutRequest,
-            args=(casinoCode, currentTable, timeStamp, dateEvent, dateNow, gameID, content, relatedTo, link, shift)
+            args=(casinoCode, currentTable, timeStamp, dateEvent, dateNow, gameID, content, relatedTo, link, shift, title),
         )
         logger.debug("Spawning thread for payout on file %s", file)
         time.sleep(0.5)
