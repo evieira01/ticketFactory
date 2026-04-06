@@ -3,6 +3,8 @@ from tkinter import Listbox, Scrollbar, filedialog
 from datetime import datetime
 import json
 import os
+import subprocess
+import sys
 import backend
 import pyperclip
 import refunds
@@ -159,7 +161,7 @@ def show_payouts():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     payouts_frame.pack(expand=True, fill="both")
-    root.geometry("420x700")
+    root.geometry("440x820")
 
 
 back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
@@ -605,11 +607,12 @@ payouts_top.pack(fill="x", pady=(0, 8))
 ctk.CTkLabel(payouts_top, text="Payouts", font=ctk.CTkFont(size=20, weight="bold")).pack(side="left")
 ctk.CTkButton(payouts_top, text="Back", width=80, command=show_menu).pack(side="right")
 
-payouts_scroll = ctk.CTkScrollableFrame(payouts_outer, fg_color="transparent")
-payouts_scroll.pack(expand=True, fill="both")
+# Plain frame avoids CTkScrollableFrame redraw lag on this dense form.
+payouts_body = ctk.CTkFrame(payouts_outer, fg_color="transparent")
+payouts_body.pack(expand=True, fill="both")
 
 # ---------- Mode toggle (drives validation, casino scan, and refunds.generateDescriptions) ----------
-ctk.CTkLabel(payouts_scroll, text="Payout mode", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+ctk.CTkLabel(payouts_body, text="Payout mode", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
 payouts_mode_var = ctk.StringVar(value="Single game")
 
 
@@ -662,18 +665,18 @@ def payouts_on_mode_change(_value=None):
 
 
 ctk.CTkSegmentedButton(
-    payouts_scroll,
+    payouts_body,
     values=["Single game", "Multiple games"],
     variable=payouts_mode_var,
     command=payouts_on_mode_change,
 ).pack(anchor="w", pady=(0, 6))
 
 # ---------- File selection ----------
-ctk.CTkLabel(payouts_scroll, text="Select xlsx file:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
-payouts_file_entry = ctk.CTkEntry(payouts_scroll, state="disabled")
+ctk.CTkLabel(payouts_body, text="Select xlsx file:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_file_entry = ctk.CTkEntry(payouts_body, state="disabled")
 payouts_file_entry.pack(fill="x", pady=2)
 
-payouts_browse_row = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_browse_row = ctk.CTkFrame(payouts_body, fg_color="transparent")
 payouts_browse_row.pack(fill="x", pady=(2, 0))
 
 
@@ -757,7 +760,7 @@ ctk.CTkButton(payouts_browse_row, text="Browse", corner_radius=20, command=payou
 ctk.CTkButton(payouts_browse_row, text="Refresh", corner_radius=20, command=payouts_refresh).pack(side="left")
 
 payouts_status_label = ctk.CTkLabel(
-    payouts_scroll,
+    payouts_body,
     text="Status: File not selected.",
     fg_color="transparent",
     wraplength=330,
@@ -766,7 +769,7 @@ payouts_status_label = ctk.CTkLabel(
 payouts_status_label.pack(anchor="w", pady=(2, 4))
 
 # ---------- Casino options: summary counts + Edit list popup; flags persisted on disk ----------
-payouts_casino_section = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_casino_section = ctk.CTkFrame(payouts_body, fg_color="transparent")
 payouts_casino_section.pack(fill="x", pady=(6, 8))
 
 payouts_casino_summary_label = ctk.CTkLabel(
@@ -905,12 +908,12 @@ def payouts_get_transaction_id_casinos():
 
 
 # ---------- Input fields ----------
-ctk.CTkLabel(payouts_scroll, text="Table", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
-payouts_table_entry = ctk.CTkEntry(payouts_scroll)
+ctk.CTkLabel(payouts_body, text="Table", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_table_entry = ctk.CTkEntry(payouts_body)
 payouts_table_entry.pack(fill="x", pady=2)
 
 # Single game: one timestamp + game id. Multiple games: first/last range (drives Jira title + letter paragraph).
-payouts_meta_frame = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_meta_frame = ctk.CTkFrame(payouts_body, fg_color="transparent")
 payouts_meta_frame.pack(fill="x", pady=(2, 0))
 
 payouts_single_game_frame = ctk.CTkFrame(payouts_meta_frame, fg_color="transparent")
@@ -935,21 +938,24 @@ ctk.CTkLabel(payouts_multiple_game_frame, text="Last game ID", font=ctk.CTkFont(
 payouts_last_gid_entry = ctk.CTkEntry(payouts_multiple_game_frame)
 payouts_last_gid_entry.pack(fill="x", pady=2)
 
-ctk.CTkLabel(payouts_scroll, text="Name", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
-payouts_name_entry = ctk.CTkEntry(payouts_scroll)
+ctk.CTkLabel(payouts_body, text="Name", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_name_entry = ctk.CTkEntry(payouts_body)
 payouts_name_entry.pack(fill="x", pady=2)
 
-ctk.CTkLabel(payouts_scroll, text="Reason for refund:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
-payouts_reason_textbox = ctk.CTkTextbox(payouts_scroll, height=80)
+ctk.CTkLabel(payouts_body, text="Reason for refund:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_reason_textbox = ctk.CTkTextbox(payouts_body, height=80)
 payouts_reason_textbox.pack(fill="x", pady=2)
 
-ctk.CTkLabel(payouts_scroll, text="Related to", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+ctk.CTkLabel(payouts_body, text="Related to", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
 payouts_related_var = ctk.StringVar(value="jira")
-payouts_related_radio_frame = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_related_radio_frame = ctk.CTkFrame(payouts_body, fg_color="transparent")
 payouts_related_radio_frame.pack(anchor="w", pady=(0, 4))
 ctk.CTkRadioButton(payouts_related_radio_frame, text="Jira", variable=payouts_related_var, value="jira").pack(side="left", padx=(0, 10))
 ctk.CTkRadioButton(payouts_related_radio_frame, text="TTS", variable=payouts_related_var, value="tts").pack(side="left")
-payouts_related_entry = ctk.CTkEntry(payouts_scroll, placeholder_text="Ticket ID or reference")
+payouts_related_entry = ctk.CTkEntry(
+    payouts_body,
+    placeholder_text="Jira key or URL, or TTS / helpdesk ticket id",
+)
 payouts_related_entry.pack(fill="x", pady=(0, 10))
 
 
@@ -1005,6 +1011,28 @@ def payouts_generate_only_fields_valid():
     return True
 
 
+def payouts_reveal_output_folder(folder_name: str) -> None:
+    """Open the refund run folder in the system file manager after generation."""
+    path = refunds.refund_output_dir(folder_name)
+    try:
+        path = path.resolve()
+    except OSError:
+        pass
+    if not path.is_dir():
+        logger.warning("Refund output folder not found: %s", path)
+        return
+    p = str(path)
+    try:
+        if os.name == "nt":
+            os.startfile(p)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", p])
+        else:
+            subprocess.Popen(["xdg-open", p])
+    except Exception as e:
+        logger.warning("Could not open folder %s: %s", p, e)
+
+
 def payouts_build_affected_games_paragraph():
     """
     Multiple games only: one line after the reason, before player credit/debit text.
@@ -1024,7 +1052,7 @@ def payouts_build_affected_games_paragraph():
 
 
 def payouts_run_generate_descriptions() -> str:
-    """Shared: write .txt files under /factory/<code>/. Caller decides whether to invoke Jira."""
+    """Shared: write .txt files under TICKET_FACTORY_REFUND_DIR/<date_time>/. Caller may call Jira."""
     return refunds.generateDescriptions(
         payouts_selected_file["path"],
         payouts_get_funds_transfer_casinos(),
@@ -1059,11 +1087,13 @@ def payouts_generate_files_only():
         payouts_status_label.configure(text=f"Status: Error - {e}")
         return
 
+    payouts_reveal_output_folder(code)
     play_sound()
+    out = refunds.refund_output_dir(code)
     payouts_status_label.configure(
-        text=f"Status: Refund .txt files saved under /factory/{code}/ — Jira not called."
+        text=f"Status: Refund .txt saved in {out} — Jira not called."
     )
-    logger.info("Refund files generated locally in /factory/%s/ — sendPayouts skipped", code)
+    logger.info("Refund files generated in %s — sendPayouts skipped", out)
 
 
 def payouts_continue():
@@ -1101,6 +1131,7 @@ def payouts_continue():
     # Generate letters, then open Jira payout threads (backend.sendPayouts).
     try:
         code = payouts_run_generate_descriptions()
+        payouts_reveal_output_folder(code)
         backend.sendPayouts(
             code,
             tableNumber,

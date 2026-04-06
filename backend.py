@@ -1,6 +1,7 @@
 import requests
 import keyring
 import json
+import re
 from datetime import datetime, timezone
 import pytz
 import sys
@@ -8,6 +9,7 @@ import os
 import webbrowser
 import threading
 from pathlib import Path
+from urllib.parse import quote
 import csv
 import logging
 import time
@@ -35,6 +37,7 @@ WORKER_SEMAPHORE = threading.Semaphore(MAX_WORKERS)
 
 JIRA_URL = "https://jira.evolution.com/rest/api/2/issue"
 JIRA_BROWSE_URL = "https://jira.evolution.com/browse/"
+JIRA_ISSUES_JQL_BASE = "https://jira.evolution.com/issues/?jql="
 
 # -----------PAT------------
 def patDefined():
@@ -109,7 +112,10 @@ def _get_headers():
         "Content-Type": "application/json"
     }
 
-def _handle_response(response, caller="request"):
+def _handle_response(response, caller="request", open_browse_url=True):
+    """
+    open_browse_url: set False for payout batches — we open one SDSYNC filter instead of N tabs.
+    """
     logger.info("[%s] Response code: %s", caller, response.status_code)
     if not response.ok:
         logger.error("[%s] Request failed with %s: %s", caller, response.status_code, response.text)
@@ -121,12 +127,67 @@ def _handle_response(response, caller="request"):
     key = data.get("key")
     if key:
         browse_url = f"{JIRA_BROWSE_URL}{key}"
-        logger.info("[%s] Opening %s", caller, browse_url)
-        webbrowser.open(browse_url)
+        logger.info("[%s] Created issue %s", caller, key)
+        if open_browse_url:
+            logger.info("[%s] Opening %s", caller, browse_url)
+            webbrowser.open(browse_url)
         return 0  # success
     else:
         logger.error("[%s] No key found in response", caller)
         return -1
+
+
+def normalize_payout_related_reference_url(related_to: str, link: str):
+    """
+    Build the same URL string Jira stores on payout issues so JQL filters match.
+
+    Jira: bare keys (e.g. TINC-193985) -> full browse URL.
+    TTS: numeric id or helpdesk path -> https://helpdesk.evolution.com/ticket/view/{id}
+    """
+    link = (link or "").strip()
+    if not link:
+        return None
+    rt = (related_to or "jira").lower().strip()
+    if rt == "tts":
+        if link.startswith("http"):
+            return link
+        m = re.search(r"/view/(\d+)", link)
+        if m:
+            return f"https://helpdesk.evolution.com/ticket/view/{m.group(1)}"
+        m = re.fullmatch(r"\d+", link.strip())
+        if m:
+            return f"https://helpdesk.evolution.com/ticket/view/{m.group(0)}"
+        m = re.search(r"(\d+)", link)
+        if m:
+            return f"https://helpdesk.evolution.com/ticket/view/{m.group(1)}"
+        return None
+    if link.startswith("http"):
+        return link
+    if re.match(r"^[A-Za-z][A-Za-z0-9_]*-\d+$", link):
+        return f"{JIRA_BROWSE_URL}{link}"
+    return link
+
+
+def build_payout_batch_filter_url(related_to: str, link: str):
+    """
+    One issues navigator URL listing all Payout issues tied to the same related reference
+    (matches the JQL style used in Evolution Jira).
+    """
+    ref_url = normalize_payout_related_reference_url(related_to, link)
+    if not ref_url:
+        return None
+    rt = (related_to or "jira").lower().strip()
+    if rt == "tts":
+        jql = (
+            'project = SDSYNC AND issuetype = Payout AND '
+            f'"Reference to ticket related (TTS)" = "{ref_url}"'
+        )
+    else:
+        jql = (
+            'project = SDSYNC AND issuetype = Payout AND '
+            f'"Reference to ticket related (Jira)" ~ "{ref_url}"'
+        )
+    return JIRA_ISSUES_JQL_BASE + quote(jql, safe="")
 
 def get_shift(dt_utc):
     spanish_tz = pytz.timezone("Europe/Madrid")
@@ -239,7 +300,7 @@ def payoutRequest(
                 logger.warning("[payout_request] Rate limited (attempt %d/%d), retrying in %ds", attempt, MAX_RETRIES, wait)
                 time.sleep(wait)
                 continue
-            result = _handle_response(response, "payout_request")
+            result = _handle_response(response, "payout_request", open_browse_url=False)
             if result == -1:
                 logger.error("payout_request handler reported failure for table %s", table)
             break
@@ -447,6 +508,9 @@ def dt(table, startTime, endTime, gameID, dt_type, description):
 def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, title=None):
     """
     title: optional Jira summary (multiple-games flow). Passed through to payoutRequest as summary.
+
+    After all payout threads finish, opens a single SDSYNC issues filter (by related Jira/TTS link)
+    instead of opening each new payout in its own tab.
     """
     timeNow = datetime.now(timezone.utc)
     currentTable, currentGF = getTable(table)
@@ -457,7 +521,8 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, title=None):
     shift = get_shift(timeNow)
     dateNow = timeNow.date()
     logger.info("Request to create payouts %s", code)
-    folder = Path(f'/factory/{code}/')
+    factory_root = Path(os.environ.get("TICKET_FACTORY_REFUND_DIR", "/factory"))
+    folder = factory_root / code
     if not folder.exists():
         logger.error("sendPayouts aborted - folder not found: %s", folder)
         return
@@ -465,9 +530,9 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, title=None):
     if not files:
         logger.warning("sendPayouts - no .txt files found in folder: %s", folder)
         return
+    threads = []
     for file in files:
-        filename = file.stem
-        transformed = filename.replace(" (", "-").replace(")", "")
+        transformed = payout_filename_stem_to_casino_lookup_key(file.stem)
         with open(file, encoding="utf-8") as f:
             content = f.read()
         casinoCode = getCasinoCode(transformed)
@@ -479,9 +544,22 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, title=None):
             target=payoutRequest,
             args=(casinoCode, currentTable, timeStamp, dateEvent, dateNow, gameID, content, relatedTo, link, shift, title),
         )
+        threads.append(thread)
         logger.debug("Spawning thread for payout on file %s", file)
         time.sleep(0.5)
         thread.start()
+
+    def _open_batch_filter_when_done():
+        for t in threads:
+            t.join()
+        batch_url = build_payout_batch_filter_url(relatedTo, link)
+        if batch_url:
+            logger.info("Opening payout batch filter (single tab)")
+            webbrowser.open(batch_url)
+        else:
+            logger.warning("Could not build payout batch filter URL (related link empty or invalid)")
+
+    threading.Thread(target=_open_batch_filter_when_done, daemon=True).start()
 
 
 def getTable(x):
@@ -496,6 +574,21 @@ def getTable(x):
     data, gf_key = config
     logger.debug("Found %s on TABLE_MAPS for table_key = '%s'", data.get(table_key, -1), table_key)
     return data.get(table_key, -1), gf_key
+
+def payout_filename_stem_to_casino_lookup_key(stem: str) -> str:
+    """
+    Refund files for funds-transfer casinos are named 'FT - {Casino}.txt'. casinos.csv keys use the
+    plain casino name only — strip the FT prefix so getCasinoCode matches (same idea as EzBulk
+    output names vs BODATA lookup).
+    """
+    transformed = stem.replace(" (", "-").replace(")", "")
+    upper = transformed.upper()
+    if upper.startswith("FT - "):
+        return transformed[5:].strip()
+    if upper.startswith("FT-"):
+        return transformed[3:].lstrip("- ").strip()
+    return transformed.strip()
+
 
 def getCasinoCode(name):
     logger.debug("looking for casino code: %s", name)

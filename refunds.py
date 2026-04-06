@@ -20,7 +20,8 @@ from __future__ import annotations
 import logging
 import os
 import re
-import secrets
+from datetime import datetime
+from pathlib import Path
 from typing import Any, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
 import pandas as pd
@@ -28,6 +29,33 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 logger.debug("REFUNDS module loaded")
+
+# Output root for refund runs; keep in sync with backend.sendPayouts (TICKET_FACTORY_REFUND_DIR).
+FACTORY_REFUND_DIR_ENV = "TICKET_FACTORY_REFUND_DIR"
+
+
+def get_refund_output_root() -> Path:
+    return Path(os.environ.get(FACTORY_REFUND_DIR_ENV, "/factory"))
+
+
+def refund_output_dir(folder_name: str) -> Path:
+    """Absolute path to a completed run folder (for opening in the file manager)."""
+    return get_refund_output_root() / folder_name
+
+
+def make_refund_run_folder_name() -> str:
+    """
+    Folder name = local date + time when the run starts (filesystem-safe).
+    If the same second collides, appends _2, _3, ...
+    """
+    root = get_refund_output_root()
+    base = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    candidate = base
+    n = 1
+    while (root / candidate).exists():
+        n += 1
+        candidate = f"{base}_{n}"
+    return candidate
 
 # ---------------------------------------------------------------------------
 # Sheet and column conventions (Excel uses Title Case / EzBulk-style labels)
@@ -308,28 +336,32 @@ def scanCasinos(excel_file: str, payout_mode: str = "single") -> List[str]:
 
 def new_casino_file(
     casino_name: str,
-    output_folder: str,
+    output_dir: Path,
     description: str,
     funds_transfer: bool,
     paragraph_after_reason: Optional[str] = None,
-) -> str:
+) -> Path:
     """
-    Create the intro section; returns full path. FT casinos use 'FT - {name}.txt'.
+    Create the intro section; returns path. FT casinos use 'FT - {name}.txt' (EzBulk parity).
+
+    Letter wording for FT vs non-FT (credits/debits, Amount credited vs to credit) matches EzBulk
+    for both single and multiple games; backend.sendPayouts strips the 'FT - ' filename prefix when
+    resolving BODATA from casinos.csv.
 
     For multiple-games bulk payouts, paragraph_after_reason is inserted once after the situation
     text and before the credit/debit body (e.g. affected game id/time range).
     """
     base = f"FT - {casino_name}" if funds_transfer else casino_name
-    file_name = f"/factory/{output_folder}/{base}.txt"
-    logger.debug("Creating file for casino '%s' at %s", casino_name, file_name)
-    with open(file_name, "w", encoding="utf-8") as file:
+    file_path = output_dir / f"{base}.txt"
+    logger.debug("Creating file for casino '%s' at %s", casino_name, file_path)
+    with open(file_path, "w", encoding="utf-8") as file:
         file.write("Dear Casino Team,\n\n")
         file.write("We would like to inform you about the following situation:\n\n")
         file.write(f"{description}\n\n")
         if paragraph_after_reason and str(paragraph_after_reason).strip():
             file.write(f"{paragraph_after_reason.strip()}\n\n")
-    logger.info("Created casino file: %s", file_name)
-    return file_name
+    logger.info("Created casino file: %s", file_path)
+    return file_path
 
 
 def _safe_cell(row: pd.Series, column: str) -> str:
@@ -380,7 +412,7 @@ def write_player_block(
 
 
 def append_letters_for_casino(
-    file_name: str,
+    file_name: str | Path,
     credit_rows: pd.DataFrame,
     debit_rows: pd.DataFrame,
     *,
@@ -391,7 +423,7 @@ def append_letters_for_casino(
     """
     Append credit and debit sections using EzBulk-style wording for FT vs normal credit blocks.
     """
-    with open(file_name, "a", encoding="utf-8") as file:
+    with open(Path(file_name), "a", encoding="utf-8") as file:
         if not credit_rows.empty:
             if funds_transfer:
                 file.write(
@@ -445,10 +477,10 @@ def generateDescriptions(
     paragraph_after_reason: Optional[str] = None,
 ) -> str:
     """
-    Build per-casino .txt files under /factory/<random>/.
+    Build per-casino .txt files under {TICKET_FACTORY_REFUND_DIR}/<local-date_time>/.
 
-    Returns the folder name (hex id). Callers can stop after this for local-only generation, or
-    pass that id to backend.sendPayouts to open Jira payout requests.
+    Returns the folder name (e.g. 2026-04-06_17-30-45). Override root with env
+    TICKET_FACTORY_REFUND_DIR (default /factory). Pass the returned name to backend.sendPayouts.
 
     funds_transfer_casinos:
         Casino names (as shown in the UI) that use FT filename prefix and FT credit wording.
@@ -501,9 +533,10 @@ def generateDescriptions(
     df["_casino_clean"] = df["Casino Name"].map(clean_casino_display)
     df["_refund_val"] = df["Total Credit/Debit"].map(extract_numeric_refund)
 
-    folder_name = secrets.token_hex(10)
-    os.makedirs(f"/factory/{folder_name}", exist_ok=True)
-    logger.debug("Created output folder: /factory/%s", folder_name)
+    folder_name = make_refund_run_folder_name()
+    output_dir = get_refund_output_root() / folder_name
+    output_dir.mkdir(parents=True, exist_ok=True)
+    logger.debug("Created output folder: %s", output_dir)
 
     casinos_processed = 0
 
@@ -524,7 +557,7 @@ def generateDescriptions(
 
         path = new_casino_file(
             str(casino_clean),
-            folder_name,
+            output_dir,
             description,
             is_ft,
             paragraph_after_reason=paragraph_after_reason,
