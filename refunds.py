@@ -1,9 +1,11 @@
 """
-Refund letter generation from the \"Per Game\" Excel sheet.
+Refund letter generation from Excel.
 
 Supports:
-  - Single game: block layout (casino header row, then player rows with empty casino column).
-  - Multiple games: one row per player with \"Casino Name\" filled on every row.
+  - Single game: data on the \"Per Game\" sheet, block layout (casino header row, then player
+    rows with empty casino column).
+  - Multiple games: first worksheet in the workbook (sheet index 0), same as EzBulk's
+    pd.read_excel(path) — bulk exports often omit a tab named \"Per Game\".
 
 Spreadsheets use human-readable headers (e.g. \"Casino Name\", \"Screen name\"); we accept
 common aliases (including legacy snake_case) via resolve_column_names().
@@ -31,7 +33,26 @@ logger.debug("REFUNDS module loaded")
 # Sheet and column conventions (Excel uses Title Case / EzBulk-style labels)
 # ---------------------------------------------------------------------------
 
+# Single-game exports from internal tools use this sheet name.
 PER_GAME_SHEET = "Per Game"
+
+
+def read_refund_dataframe(excel_file: str, payout_mode: str) -> pd.DataFrame:
+    """
+    Load the worksheet that contains refund rows.
+
+    - **single**: Read only ``Per Game``. Single-game layouts are published on that tab; if it is
+      missing, validation fails (expected for that pipeline).
+
+    - **multiple**: Read the **first sheet** (``sheet_name=0``), matching **EzBulk**, which calls
+      ``pd.read_excel(path)`` without a sheet name. Bulk workbooks (e.g. bulk_cancel exports)
+      usually put data on the first tab and do not name it ``Per Game``.
+    """
+    if payout_mode == "multiple":
+        logger.debug("Reading first worksheet (bulk / EzBulk-style) from %s", excel_file)
+        return pd.read_excel(excel_file, sheet_name=0, header=0)
+    logger.debug("Reading %r worksheet from %s", PER_GAME_SHEET, excel_file)
+    return pd.read_excel(excel_file, sheet_name=PER_GAME_SHEET, header=0)
 
 # Each standard column name -> acceptable aliases found in real workbooks (order = preference).
 # First alias is the canonical header we normalize toward internally.
@@ -229,12 +250,14 @@ def casino_names_in_order(df: pd.DataFrame) -> List[str]:
 
 def isExcelValid(excel_file: str, payout_mode: str = "single") -> bool:
     """
-    True if the workbook has \"Per Game\" and all required columns resolve after alias mapping.
+    True if the relevant worksheet is readable and required columns exist after alias mapping.
+
+    Sheet choice follows :func:`read_refund_dataframe` (``Per Game`` vs first sheet).
     payout_mode: \"single\" | \"multiple\"
     """
     logger.debug("Validating Excel file: %s (mode=%s)", excel_file, payout_mode)
     try:
-        df = pd.read_excel(excel_file, sheet_name=PER_GAME_SHEET, header=0)
+        df = read_refund_dataframe(excel_file, payout_mode)
     except Exception as e:
         logger.warning("Could not read %s: %s", excel_file, e)
         return False
@@ -255,7 +278,7 @@ def scanCasinos(excel_file: str, payout_mode: str = "single") -> List[str]:
     Return cleaned casino names in first-seen order for the payouts checkboxes.
     """
     logger.debug("Scanning casinos from file: %s (mode=%s)", excel_file, payout_mode)
-    df = pd.read_excel(excel_file, sheet_name=PER_GAME_SHEET, header=0)
+    df = read_refund_dataframe(excel_file, payout_mode)
     df = resolve_column_names(df)
     ok, missing = required_columns_present(df, payout_mode == "multiple")
     if not ok:
@@ -414,6 +437,9 @@ def generateDescriptions(
 
     transaction_ids_casinos:
         Subset of casinos for which \"Transactions ID(s):\" lines are included (multiple mode only).
+
+    Excel source:
+        Uses :func:`read_refund_dataframe` — **single** = ``Per Game`` tab; **multiple** = first sheet.
     """
     if payout_mode not in ("single", "multiple"):
         raise ValueError(f"Invalid payout_mode: {payout_mode!r}")
@@ -431,7 +457,7 @@ def generateDescriptions(
         payout_mode,
     )
 
-    df = pd.read_excel(excel_file, sheet_name=PER_GAME_SHEET, header=0)
+    df = read_refund_dataframe(excel_file, payout_mode)
     df = resolve_column_names(df)
     ok, missing = required_columns_present(df, payout_mode == "multiple")
     if not ok:

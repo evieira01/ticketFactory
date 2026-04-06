@@ -633,7 +633,8 @@ def payouts_browse():
 
     logger.info("File selected for payouts: %s", filepath)
 
-    # isExcelValid can crash if "Per Game" sheet is missing or the file is not xlsx.
+    # isExcelValid can fail if the workbook is unreadable: single mode expects a "Per Game" sheet;
+    # multiple mode reads the first worksheet (EzBulk-style).
     try:
         valid = refunds.isExcelValid(filepath, payouts_mode_key())
     except Exception as e:
@@ -772,23 +773,18 @@ ctk.CTkLabel(payouts_scroll, text="Name", font=ctk.CTkFont(weight="bold")).pack(
 payouts_name_entry = ctk.CTkEntry(payouts_scroll)
 payouts_name_entry.pack(fill="x", pady=2)
 
-# Reason / related live outside CTkScrollableFrame so the text box keeps a stable height and
-# does not scroll away or collapse when the casino list is long (CTkScrollableFrame quirk).
-payouts_bottom_frame = ctk.CTkFrame(payouts_outer, fg_color="transparent")
-payouts_bottom_frame.pack(fill="x", pady=(6, 0))
-
-ctk.CTkLabel(payouts_bottom_frame, text="Reason for refund:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
-payouts_reason_textbox = ctk.CTkTextbox(payouts_bottom_frame, height=80)
+ctk.CTkLabel(payouts_scroll, text="Reason for refund:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_reason_textbox = ctk.CTkTextbox(payouts_scroll, height=80)
 payouts_reason_textbox.pack(fill="x", pady=2)
 
-ctk.CTkLabel(payouts_bottom_frame, text="Related to", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+ctk.CTkLabel(payouts_scroll, text="Related to", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
 payouts_related_var = ctk.StringVar(value="jira")
-payouts_related_radio_frame = ctk.CTkFrame(payouts_bottom_frame, fg_color="transparent")
+payouts_related_radio_frame = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
 payouts_related_radio_frame.pack(anchor="w", pady=(0, 4))
 ctk.CTkRadioButton(payouts_related_radio_frame, text="Jira", variable=payouts_related_var, value="jira").pack(side="left", padx=(0, 10))
 ctk.CTkRadioButton(payouts_related_radio_frame, text="TTS", variable=payouts_related_var, value="tts").pack(side="left")
-payouts_related_entry = ctk.CTkEntry(payouts_bottom_frame, placeholder_text="Ticket ID or reference")
-payouts_related_entry.pack(fill="x", pady=(0, 4))
+payouts_related_entry = ctk.CTkEntry(payouts_scroll, placeholder_text="Ticket ID or reference")
+payouts_related_entry.pack(fill="x", pady=(0, 10))
 
 
 # ---------- Logic ----------
