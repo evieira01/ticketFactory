@@ -569,7 +569,7 @@ menu_footer.pack(side="bottom", fill="x", pady=(0, 14))
 _footer_muted = ("gray45", "gray58")
 ctk.CTkLabel(
     menu_footer,
-    text="Made by:\nEduardo Vieira (BoolachA)\nPowered by Alin Ciosici (OatCereals)",
+    text="Made by:\nEduardo Vieira (BoolachA)\nAlin Ciosici (OatCereals)",
     font=ctk.CTkFont(size=11),
     text_color=_footer_muted,
     justify="center",
@@ -599,17 +599,25 @@ payouts_casino_flags = {}
 PAYOUTS_PREFS_PATH = r"C:\factory\preferences.txt"
 
 
-def load_payout_preferences_disk():
-    """Load persisted casino flags from disk (entire history of edited casinos)."""
+def _read_payout_prefs_file():
     if not os.path.isfile(PAYOUTS_PREFS_PATH):
         return {}
     try:
         with open(PAYOUTS_PREFS_PATH, encoding="utf-8") as f:
-            data = json.load(f)
-        return data.get("casino_flags", {}) or {}
+            return json.load(f)
     except Exception as e:
         logger.warning("Could not load %s: %s", PAYOUTS_PREFS_PATH, e)
         return {}
+
+
+def load_payout_preferences_disk():
+    """Load persisted casino flags from disk (entire history of edited casinos)."""
+    return _read_payout_prefs_file().get("casino_flags", {}) or {}
+
+
+payouts_open_each_jira_var = ctk.BooleanVar(
+    value=bool(_read_payout_prefs_file().get("open_each_payout_issue_tab", False))
+)
 
 
 def _prefs_entry_for_casino(casino: str, disk: dict):
@@ -625,12 +633,15 @@ def _prefs_entry_for_casino(casino: str, disk: dict):
 
 def save_payout_preferences_merged():
     """Merge current scan into on-disk map and write preferences.txt."""
-    disk = load_payout_preferences_disk()
+    data = _read_payout_prefs_file()
+    disk = data.get("casino_flags", {}) or {}
     disk.update(payouts_casino_flags)
+    data["casino_flags"] = disk
+    data["open_each_payout_issue_tab"] = payouts_open_each_jira_var.get()
     try:
         os.makedirs(os.path.dirname(PAYOUTS_PREFS_PATH), exist_ok=True)
         with open(PAYOUTS_PREFS_PATH, "w", encoding="utf-8") as f:
-            json.dump({"casino_flags": disk}, f, indent=2, ensure_ascii=False)
+            json.dump(data, f, indent=2, ensure_ascii=False)
         logger.info("Saved casino preferences to %s", PAYOUTS_PREFS_PATH)
     except Exception as e:
         logger.error("Could not save preferences to %s: %s", PAYOUTS_PREFS_PATH, e)
@@ -992,7 +1003,16 @@ payouts_related_entry = ctk.CTkEntry(
     payouts_scroll,
     placeholder_text="URL",
 )
-payouts_related_entry.pack(fill="x", pady=(0, 10))
+payouts_related_entry.pack(fill="x", pady=(0, 14))
+
+payouts_browser_row = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_browser_row.pack(fill="x", pady=(4, 10))
+ctk.CTkCheckBox(
+    payouts_browser_row,
+    text="Open each new payout in a browser tab",
+    variable=payouts_open_each_jira_var,
+    command=save_payout_preferences_merged,
+).pack(anchor="w")
 
 
 # ---------- Logic ----------
@@ -1176,6 +1196,7 @@ def payouts_continue():
             relatedTo,
             link,
             title=jira_title,
+            open_each_issue_tab=payouts_open_each_jira_var.get(),
         )
     except Exception as e:
         logger.error("Failed to process payouts: %s", e)

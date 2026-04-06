@@ -157,7 +157,8 @@ def _get_headers():
 
 def _handle_response(response, caller="request", open_browse_url=True):
     """
-    open_browse_url: set False for payout batches — we open one SDSYNC filter instead of N tabs.
+    open_browse_url: for payout batches, False avoids N tabs; sendPayouts can still open one filter
+    after all threads finish. When True, each successful create opens its Jira browse URL.
     """
     logger.info("[%s] Response code: %s", caller, response.status_code)
     if not response.ok:
@@ -292,6 +293,7 @@ def payoutRequest(
     link,
     shift,
     title=None,
+    open_browse_after_create: bool = False,
 ):
     """
     title: optional Jira issue summary. Defaults to \"Payout\"; for multiple-games payouts use the
@@ -343,7 +345,9 @@ def payoutRequest(
                 logger.warning("[payout_request] Rate limited (attempt %d/%d), retrying in %ds", attempt, MAX_RETRIES, wait)
                 time.sleep(wait)
                 continue
-            result = _handle_response(response, "payout_request", open_browse_url=False)
+            result = _handle_response(
+                response, "payout_request", open_browse_url=open_browse_after_create
+            )
             if result == -1:
                 logger.error("payout_request handler reported failure for table %s", table)
             break
@@ -548,12 +552,14 @@ def dt(table, startTime, endTime, gameID, dt_type, description):
         logger.debug("Spawning thread for dt (type %s) on table %s", dt_type, table)  # FIX #6: log thread spawn
         thread.start()
 
-def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, title=None):
+def sendPayouts(
+    code, table, timeStamp, gameID, relatedTo, link, title=None, open_each_issue_tab: bool = False
+):
     """
     title: optional Jira summary (multiple-games flow). Passed through to payoutRequest as summary.
 
-    After all payout threads finish, opens a single SDSYNC issues filter (by related Jira/TTS link)
-    instead of opening each new payout in its own tab.
+    After all payout threads finish, always opens a single SDSYNC issues filter (by related Jira/TTS link).
+    If open_each_issue_tab is True, each successful Jira create also opens its browse URL (many tabs).
     """
     timeNow = datetime.now(timezone.utc)
     currentTable, currentGF = getTable(table)
@@ -585,7 +591,20 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, title=None):
         logger.debug("Scanned %s", file)
         thread = threading.Thread(
             target=payoutRequest,
-            args=(casinoCode, currentTable, timeStamp, dateEvent, dateNow, gameID, content, relatedTo, link, shift, title),
+            args=(
+                casinoCode,
+                currentTable,
+                timeStamp,
+                dateEvent,
+                dateNow,
+                gameID,
+                content,
+                relatedTo,
+                link,
+                shift,
+                title,
+                open_each_issue_tab,
+            ),
         )
         threads.append(thread)
         logger.debug("Spawning thread for payout on file %s", file)
