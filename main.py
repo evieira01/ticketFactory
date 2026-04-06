@@ -569,15 +569,10 @@ menu_footer.pack(side="bottom", fill="x", pady=(0, 14))
 _footer_muted = ("gray45", "gray58")
 ctk.CTkLabel(
     menu_footer,
-    text="Made by Eduardo Vieira (boolachA)",
+    text="Made by:\nEduardo Vieira (BoolachA)\nPowered by Alin Ciosici (OatCereals)",
     font=ctk.CTkFont(size=11),
     text_color=_footer_muted,
-).pack()
-ctk.CTkLabel(
-    menu_footer,
-    text="Powered by Alin Ciosici (OatCereals)",
-    font=ctk.CTkFont(size=11),
-    text_color=_footer_muted,
+    justify="center",
 ).pack()
 
 menu_content = ctk.CTkFrame(menu_frame, fg_color="transparent")
