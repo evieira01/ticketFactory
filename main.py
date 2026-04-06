@@ -549,7 +549,7 @@ menu_subtitle.pack(pady=(0, 10))
 ctk.CTkButton(menu_frame, text="Payouts", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_payouts).pack(pady=10)
 ctk.CTkButton(menu_frame, text="Downtimes", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_downtimes).pack(pady=10)
 
-
+#d
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
 payouts_selected_file = {"path": None}
 
