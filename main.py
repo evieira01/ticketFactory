@@ -35,6 +35,21 @@ root.title("Ticket Factory")
 root.geometry("400x560")
 root.resizable(False, False)
 
+#girrafe-nipples Added shared preferences and location-file constants for main-menu location status.
+PAYOUTS_PREFS_PATH = r"C:\factory\preferences.txt"
+FACTORY_DATA_DIR = r"C:\factory"
+
+#girrafe-nipples Added early prefs reader so startup location code does not depend on later function order.
+def _read_preferences_file(path: str):
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception as e:
+        logger.warning("Could not load %s: %s", path, e)
+        return {}
+
 # ------------------ SCREENS ------------------ #
 menu_frame = ctk.CTkFrame(root, fg_color="transparent")
 downtime_frame = ctk.CTkFrame(root, fg_color="transparent")
@@ -564,17 +579,6 @@ def create_cleaning():
 ctk.CTkButton(cleaning_frame, text="Create Daily Cleaning", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_cleaning).pack(anchor="center")
 
 # ------------------ MAIN MENU LAYOUT ------------------ #
-menu_footer = ctk.CTkFrame(menu_frame, fg_color="transparent")
-menu_footer.pack(side="bottom", fill="x", pady=(0, 14))
-_footer_muted = ("gray45", "gray58")
-ctk.CTkLabel(
-    menu_footer,
-    text="Made by:\nEduardo Vieira (BoolachA)\nAlin Ciosici (OatCereals)",
-    font=ctk.CTkFont(size=11),
-    text_color=_footer_muted,
-    justify="center",
-).pack()
-
 menu_content = ctk.CTkFrame(menu_frame, fg_color="transparent")
 menu_content.pack(expand=True, fill="both")
 
@@ -590,24 +594,179 @@ menu_subtitle.pack(pady=(0, 10))
 ctk.CTkButton(menu_content, text="Payouts", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_payouts).pack(pady=10)
 ctk.CTkButton(menu_content, text="Downtimes", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_downtimes).pack(pady=10)
 
+#girrafe-nipples Added location-picker data source placeholder and metadata helpers.
+def fetch_available_locations_from_aql():
+    """
+    Placeholder: fetch location list from AQL (to be implemented).
+    Expected return format: list[str], for example ['madrid', 'latvia'].
+    """
+    logger.info("Location fetch requested (AQL placeholder not implemented yet)")
+    return []
+
+
+#girrafe-nipples Added location persistence + last-updated text formatting logic.
+def _get_selected_location_pref():
+    return str(_read_preferences_file(PAYOUTS_PREFS_PATH).get("selected_location", "")).strip()
+
+
+def _find_location_csv(location_name: str):
+    if not os.path.isdir(FACTORY_DATA_DIR):
+        return None
+    normalized = (location_name or "").strip().lower()
+    if not normalized:
+        return None
+    preferred = os.path.join(FACTORY_DATA_DIR, f"tabledata-{normalized}-date.csv")
+    if os.path.isfile(preferred):
+        return preferred
+    fallback = os.path.join(FACTORY_DATA_DIR, f"tabledata-{normalized}.csv")
+    if os.path.isfile(fallback):
+        return fallback
+    return None
+
+
+def _format_last_updated_label(location_name: str):
+    csv_path = _find_location_csv(location_name)
+    if not csv_path:
+        return "Last updated: Not found"
+    try:
+        modified = datetime.fromtimestamp(os.path.getmtime(csv_path)).strftime("%Y-%m-%d %H:%M")
+    except OSError:
+        modified = "Unknown"
+    file_name = os.path.basename(csv_path)
+    return f"Last updated: {modified} ({file_name})"
+
+
+#girrafe-nipples Added main-menu location state refresh to keep labels in sync.
+selected_location_name = _get_selected_location_pref()
+
+
+def refresh_location_labels():
+    shown = selected_location_name if selected_location_name else "Not set"
+    menu_location_label.configure(text=f"Location selected: {shown}")
+    menu_location_updated_label.configure(text=_format_last_updated_label(selected_location_name))
+
+
+#girrafe-nipples Added change-location dialog with selectable list and save-to-preferences.
+def open_change_location_window():
+    options = fetch_available_locations_from_aql()
+    if not options:
+        # Fallback to local CSV discovery until AQL list is implemented.
+        options = []
+        if os.path.isdir(FACTORY_DATA_DIR):
+            for fn in os.listdir(FACTORY_DATA_DIR):
+                lo = fn.lower()
+                if lo.startswith("tabledata-") and lo.endswith(".csv"):
+                    core = fn[len("tabledata-"):-len(".csv")]
+                    if core.endswith("-date"):
+                        core = core[:-len("-date")]
+                    core = core.strip()
+                    if core:
+                        options.append(core)
+        options = sorted(set(options), key=lambda x: x.lower())
+
+    if not options:
+        show_tables_not_found_popup(["No locations available yet"], had_success=False)
+        return
+
+    popup = ctk.CTkToplevel(root)
+    popup.title("Change location")
+    popup.geometry("320x300")
+    popup.transient(root)
+    ctk.CTkLabel(popup, text="Select location", font=ctk.CTkFont(size=14, weight="bold")).pack(pady=(12, 8))
+
+    listbox_frame = ctk.CTkFrame(popup, fg_color=("gray85", "gray25"))
+    listbox_frame.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+    listbox = Listbox(
+        listbox_frame,
+        bg="#2b2b2b",
+        fg="white",
+        selectbackground="#1f6aa5",
+        activestyle="none",
+        borderwidth=0,
+        highlightthickness=0,
+    )
+    listbox.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
+    scroll = Scrollbar(listbox_frame, orient="vertical", command=listbox.yview)
+    scroll.pack(side="right", fill="y", pady=8, padx=(0, 8))
+    listbox.configure(yscrollcommand=scroll.set)
+
+    selected_idx = 0
+    for idx, loc in enumerate(options):
+        listbox.insert("end", loc)
+        if loc.lower() == selected_location_name.lower():
+            selected_idx = idx
+    listbox.selection_set(selected_idx)
+    listbox.see(selected_idx)
+
+    def save_location():
+        global selected_location_name
+        selected = listbox.curselection()
+        if not selected:
+            return
+        selected_location_name = listbox.get(selected[0]).strip()
+        save_payout_preferences_merged()
+        refresh_location_labels()
+        logger.info("Location selected: %s", selected_location_name)
+        popup.destroy()
+
+    ctk.CTkButton(popup, text="Save", width=100, command=save_location).pack(pady=(0, 12))
+
+
+#girrafe-nipples Added update-location action placeholder; wired for upcoming AQL sync.
+def update_selected_location():
+    if not selected_location_name:
+        show_tables_not_found_popup(["Set a location first"], had_success=False)
+        return
+    logger.info("Update location requested for '%s' (AQL update placeholder)", selected_location_name)
+    refresh_location_labels()
+
+
+menu_footer = ctk.CTkFrame(menu_frame, fg_color="transparent")
+menu_footer.pack(side="bottom", fill="x", pady=(0, 14))
+_footer_muted = ("gray45", "gray58")
+
+#girrafe-nipples Added location status block right above made-by credits.
+menu_location_block = ctk.CTkFrame(menu_footer, fg_color="transparent")
+menu_location_block.pack(fill="x", padx=12, pady=(0, 10))
+menu_location_label = ctk.CTkLabel(
+    menu_location_block,
+    text="Location selected: Not set",
+    font=ctk.CTkFont(size=11),
+    text_color=_footer_muted,
+    justify="center",
+)
+menu_location_label.pack()
+menu_location_updated_label = ctk.CTkLabel(
+    menu_location_block,
+    text="Last updated: Not found",
+    font=ctk.CTkFont(size=11),
+    text_color=_footer_muted,
+    justify="center",
+)
+menu_location_updated_label.pack(pady=(2, 6))
+menu_location_buttons = ctk.CTkFrame(menu_location_block, fg_color="transparent")
+menu_location_buttons.pack()
+ctk.CTkButton(menu_location_buttons, text="Change location", width=124, height=28, command=open_change_location_window).pack(side="left", padx=(0, 6))
+ctk.CTkButton(menu_location_buttons, text="Update location", width=124, height=28, command=update_selected_location).pack(side="left", padx=(6, 0))
+
+ctk.CTkLabel(
+    menu_footer,
+    text="Made by:\nEduardo Vieira (BoolachA)\nAlin Ciosici (OatCereals)",
+    font=ctk.CTkFont(size=11),
+    text_color=_footer_muted,
+    justify="center",
+).pack()
+
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
 payouts_selected_file = {"path": None}
 
 # Casinos from the current xlsx (order preserved); flags merged with PAYOUTS_PREFS_PATH on load/save.
 payouts_scanned_casinos = []
 payouts_casino_flags = {}
-PAYOUTS_PREFS_PATH = r"C:\factory\preferences.txt"
 
 
 def _read_payout_prefs_file():
-    if not os.path.isfile(PAYOUTS_PREFS_PATH):
-        return {}
-    try:
-        with open(PAYOUTS_PREFS_PATH, encoding="utf-8") as f:
-            return json.load(f)
-    except Exception as e:
-        logger.warning("Could not load %s: %s", PAYOUTS_PREFS_PATH, e)
-        return {}
+    return _read_preferences_file(PAYOUTS_PREFS_PATH)
 
 
 def load_payout_preferences_disk():
@@ -638,6 +797,8 @@ def save_payout_preferences_merged():
     disk.update(payouts_casino_flags)
     data["casino_flags"] = disk
     data["open_each_payout_issue_tab"] = payouts_open_each_jira_var.get()
+    #girrafe-nipples Keep selected location in the same preferences file for one source of truth.
+    data["selected_location"] = selected_location_name
     try:
         os.makedirs(os.path.dirname(PAYOUTS_PREFS_PATH), exist_ok=True)
         with open(PAYOUTS_PREFS_PATH, "w", encoding="utf-8") as f:
@@ -1273,5 +1434,6 @@ logger.info("UI initialized")
 update_pat_button()
 tabview.set("Mute/Close")
 payouts_update_meta_fields_visibility()
+refresh_location_labels()
 
 root.mainloop()
