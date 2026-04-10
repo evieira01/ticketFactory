@@ -479,7 +479,9 @@ def generateDescriptions(
                     file_name = None
                     credit_rows = []
                     debit_rows = []
-                break
+                    break
+                # Leading blank rows before the first casino (scanCasinos skips these; loop must too)
+                continue
 
             if is_casino_header_row(c, s, p):
                 if current_casino:

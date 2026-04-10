@@ -848,7 +848,7 @@ payouts_related_radio_frame.pack(anchor="w", pady=(0, 4))
 ctk.CTkRadioButton(payouts_related_radio_frame, text="Jira", variable=payouts_related_var, value="jira").pack(side="left", padx=(0, 10))
 ctk.CTkRadioButton(payouts_related_radio_frame, text="TTS", variable=payouts_related_var, value="tts").pack(side="left")
 payouts_related_entry = ctk.CTkEntry(payouts_scroll, placeholder_text="Ticket ID or reference")
-payouts_related_entry.pack(fill="x", pady=(0, 4))
+payouts_related_entry.pack(fill="x", pady=(0, 12))
 
 _payout_ui_prefs = backend.load_payout_preferences()
 payouts_open_individual_tabs_var = ctk.BooleanVar(
@@ -856,9 +856,9 @@ payouts_open_individual_tabs_var = ctk.BooleanVar(
 )
 ctk.CTkCheckBox(
     payouts_scroll,
-    text="Also open each new payout issue in a separate tab (in addition to the filter)",
+    text="Also open each new payout issue in a separate tab",
     variable=payouts_open_individual_tabs_var,
-).pack(anchor="w", pady=(0, 10))
+).pack(anchor="w", pady=(10, 14))
 
 
 def payouts_on_open_individual_tabs_changed(*_):
