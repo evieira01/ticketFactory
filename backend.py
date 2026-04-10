@@ -282,6 +282,8 @@ def close_request(table, floor, formatted_datetime, shift, tableName):
                 "customfield_65442": tableName,
                 "customfield_64242": {"id": "91582"},
                 "customfield_64244": {"id": "91589"},
+                "customfield_64647": [{"id": "92063"}], #ANNOUNCEMENT NEEDED
+                "customfield_64648": {"id": "92072"}, #OPERATIONAL ISSUE
                 "customfield_18156": date_only,
                 "customfield_17258": {"id": "17706"},
                 "customfield_12763": [{"id": "30602"}],
