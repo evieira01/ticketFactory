@@ -1,5 +1,6 @@
 from openpyxl import load_workbook
 import os
+import re
 import secrets
 import logging
 
@@ -59,6 +60,20 @@ def format_missing_payout_columns(missing_keys, multiple_games: bool) -> str:
 
 
 # ---------- Helper Functions ----------
+def clean_casino_key(name):
+    """
+    Normalize a casino label for matching UI selections to sheet names
+    (strip trailing ' (id)' suffix, lowercase), same idea as old_refunds.clean_casino_display.
+    """
+    if name is None:
+        return ""
+    s = str(name).strip()
+    m = re.match(r"^(.*?)(\s*\([^)]*\))\s*$", s)
+    if m:
+        s = m.group(1).strip()
+    return s.lower()
+
+
 def is_empty(value):
     return value is None or str(value).strip() == ""
 
@@ -246,7 +261,7 @@ def new_casino(casino_name, output, description):
     return file_name
 
 
-def write_player_info(file, fields, amount_label="Amount to credit"):
+def write_player_info(file, fields, amount_label="Amount to credit", include_transaction_ids=True):
     def safe(value):
         return str(value).strip() if value not in (None, "") else "-"
 
@@ -265,7 +280,7 @@ def write_player_info(file, fields, amount_label="Amount to credit"):
     file.write(f"Screen name: {safe(fields.get('screen_name'))}\n")
     file.write(f"Player Game ID: {safe(fields.get('player_game_id'))}\n")
     txn = fields.get("transaction_ids")
-    if not is_empty(txn):
+    if include_transaction_ids and not is_empty(txn):
         file.write(f"Transaction ID(s): {safe(txn)}\n")
     file.write(f"Amount of stake: {safe(fields.get('stake'))} {safe(fields.get('currency'))}\n")
     file.write(f"{amount_label}: {safe(fields.get('refund_display'))} {safe(fields.get('currency'))}\n\n")
@@ -292,8 +307,21 @@ def _row_fields(ws, row_idx, colmap):
     }
 
 
-def construct_text(file_name, credit_rows, debit_rows, ws, colmap, ft, fullName):
+def construct_text(
+    file_name,
+    credit_rows,
+    debit_rows,
+    ws,
+    colmap,
+    ft_keys,
+    tx_keys,
+    multiple_games,
+    fullName,
+):
     casino_name = os.path.splitext(os.path.basename(file_name))[0]
+    ckey = clean_casino_key(casino_name)
+    is_ft = ckey in ft_keys
+    include_tx = bool(multiple_games) and (ckey in tx_keys)
     logger.info(
         "Constructing text for '%s' — %d credit row(s), %d debit row(s)",
         casino_name,
@@ -302,7 +330,6 @@ def construct_text(file_name, credit_rows, debit_rows, ws, colmap, ft, fullName)
     )
     with open(file_name, "a", encoding="utf-8") as file:
         if credit_rows:
-            is_ft = casino_name in ft
             logger.debug("Casino '%s' FT status: %s", casino_name, is_ft)
             header = (
                 "Following players were credited in order to correct the game outcome:"
@@ -313,7 +340,12 @@ def construct_text(file_name, credit_rows, debit_rows, ws, colmap, ft, fullName)
             for row_idx in credit_rows:
                 fdict = _row_fields(ws, row_idx, colmap)
                 fdict["refund_display"] = fdict["refund_raw"]
-                write_player_info(file, fdict, amount_label="Amount to credit")
+                write_player_info(
+                    file,
+                    fdict,
+                    amount_label="Amount to credit",
+                    include_transaction_ids=include_tx,
+                )
         if debit_rows:
             logger.debug("Writing %d debit row(s) for casino '%s'", len(debit_rows), casino_name)
             file.write(
@@ -322,7 +354,12 @@ def construct_text(file_name, credit_rows, debit_rows, ws, colmap, ft, fullName)
             for row_idx in debit_rows:
                 fdict = _row_fields(ws, row_idx, colmap)
                 fdict["refund_display"] = -parse_amount(fdict["refund_raw"])
-                write_player_info(file, fdict, amount_label="Amount to debit")
+                write_player_info(
+                    file,
+                    fdict,
+                    amount_label="Amount to debit",
+                    include_transaction_ids=include_tx,
+                )
         file.write("We apologize for the inconvenience.\n")
         file.write("Regards,\n")
         file.write(f"{fullName} | Service Support Specialist")
@@ -359,13 +396,24 @@ def scanCasinos(excelFile, require_transaction_ids=False):
         wb.close()
 
 
-def generateDescriptions(excelFile, ft, fullName, description, require_transaction_ids=False):
+def generateDescriptions(
+    excelFile,
+    funds_transfer_casinos,
+    fullName,
+    description,
+    require_transaction_ids=False,
+    transaction_ids_casinos=None,
+):
     """
     excelFile : str
         Path to the Excel file containing the refund data.
 
-    ft : list[str]
-        List of FT casinos
+    funds_transfer_casinos : list[str]
+        Casinos that use funds-transfer credit wording.
+
+    transaction_ids_casinos : list[str] | None
+        In multiple-games mode, casinos for which Transaction ID(s) lines are written.
+        None or empty means none.
 
     fullName : str
         Full name of SSS
@@ -384,6 +432,11 @@ def generateDescriptions(excelFile, ft, fullName, description, require_transacti
         ws, colmap, err = select_payout_worksheet(wb, multiple_games=bool(require_transaction_ids))
         if err:
             raise ValueError(err)
+
+        multiple_games = bool(require_transaction_ids)
+        ft_keys = frozenset(clean_casino_key(c) for c in funds_transfer_casinos if c)
+        tx_list = transaction_ids_casinos if transaction_ids_casinos is not None else []
+        tx_keys = frozenset(clean_casino_key(c) for c in tx_list if c)
 
         folder_name = secrets.token_hex(10)
         os.makedirs(f"/factory/{folder_name}", exist_ok=True)
@@ -410,7 +463,17 @@ def generateDescriptions(excelFile, ft, fullName, description, require_transacti
                         logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
                         os.remove(file_name)
                     else:
-                        construct_text(file_name, credit_rows, debit_rows, ws, colmap, ft, fullName)
+                        construct_text(
+                            file_name,
+                            credit_rows,
+                            debit_rows,
+                            ws,
+                            colmap,
+                            ft_keys,
+                            tx_keys,
+                            multiple_games,
+                            fullName,
+                        )
                     casinos_processed += 1
                     current_casino = None
                     file_name = None
@@ -425,7 +488,17 @@ def generateDescriptions(excelFile, ft, fullName, description, require_transacti
                         logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
                         os.remove(file_name)
                     else:
-                        construct_text(file_name, credit_rows, debit_rows, ws, colmap, ft, fullName)
+                        construct_text(
+                            file_name,
+                            credit_rows,
+                            debit_rows,
+                            ws,
+                            colmap,
+                            ft_keys,
+                            tx_keys,
+                            multiple_games,
+                            fullName,
+                        )
                     casinos_processed += 1
                 current_casino = str(c).strip()
                 credit_rows = []
@@ -446,7 +519,17 @@ def generateDescriptions(excelFile, ft, fullName, description, require_transacti
                                 logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
                                 os.remove(file_name)
                             else:
-                                construct_text(file_name, credit_rows, debit_rows, ws, colmap, ft, fullName)
+                                construct_text(
+                                    file_name,
+                                    credit_rows,
+                                    debit_rows,
+                                    ws,
+                                    colmap,
+                                    ft_keys,
+                                    tx_keys,
+                                    multiple_games,
+                                    fullName,
+                                )
                             casinos_processed += 1
                         current_casino = row_casino
                         credit_rows = []
@@ -473,7 +556,17 @@ def generateDescriptions(excelFile, ft, fullName, description, require_transacti
                 logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
                 os.remove(file_name)
             else:
-                construct_text(file_name, credit_rows, debit_rows, ws, colmap, ft, fullName)
+                construct_text(
+                    file_name,
+                    credit_rows,
+                    debit_rows,
+                    ws,
+                    colmap,
+                    ft_keys,
+                    tx_keys,
+                    multiple_games,
+                    fullName,
+                )
             casinos_processed += 1
 
         logger.info(

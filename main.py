@@ -591,6 +591,9 @@ ctk.CTkButton(menu_content, text="Downtimes", width=220, height=48, font=ctk.CTk
 
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
 payouts_selected_file = {"path": None, "excel_ok": False}
+payouts_all_casinos = []
+payouts_ft_selected = set()
+payouts_tx_selected = set()
 
 payouts_outer = ctk.CTkFrame(payouts_frame, fg_color="transparent")
 payouts_outer.pack(expand=True, fill="both", padx=20, pady=10)
@@ -647,7 +650,7 @@ def payouts_recheck_excel_file():
         payouts_selected_file["path"] = None
         payouts_selected_file["excel_ok"] = False
         payouts_set_file_entry_text(None)
-        payouts_populate_casinos([])
+        payouts_set_casino_list([])
         payouts_status_label.configure(text="Status: File no longer found on disk.")
         payouts_update_continue_button()
         return
@@ -657,25 +660,25 @@ def payouts_recheck_excel_file():
         logger.error("Excel validation failed for %s: %s", path, e)
         payouts_selected_file["excel_ok"] = False
         payouts_status_label.configure(text="Status: Could not read file.")
-        payouts_populate_casinos([])
+        payouts_set_casino_list([])
         payouts_update_continue_button()
         return
     if not ok:
         payouts_selected_file["excel_ok"] = False
         payouts_status_label.configure(text=f"Status: {err or 'Invalid file; use Refresh.'}")
-        payouts_populate_casinos([])
+        payouts_set_casino_list([])
         payouts_update_continue_button()
         return
     payouts_selected_file["excel_ok"] = True
     try:
         casinos = refunds.scanCasinos(path, require_transaction_ids=payouts_require_transaction_ids())
-        payouts_populate_casinos(casinos)
+        payouts_set_casino_list(casinos)
         payouts_status_label.configure(text="Status: File OK for current payout mode.")
     except Exception as e:
         logger.error("Failed to scan casinos from %s: %s", path, e)
         payouts_selected_file["excel_ok"] = False
         payouts_status_label.configure(text="Status: Failed to read casinos from file.")
-        payouts_populate_casinos([])
+        payouts_set_casino_list([])
     payouts_update_continue_button()
 
 
@@ -705,36 +708,117 @@ ctk.CTkButton(payouts_browse_row, text="Refresh", corner_radius=20, command=payo
 payouts_status_label = ctk.CTkLabel(payouts_scroll, text="Status: File not selected.", fg_color="transparent")
 payouts_status_label.pack(anchor="w", pady=(2, 4))
 
-# ---------- Casino selection ----------
-ctk.CTkLabel(payouts_scroll, text="Select fund transfer casinos:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(6, 2))
+payouts_cas_req_frame = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_cas_req_frame.pack(fill="x", pady=(6, 8))
+ctk.CTkLabel(
+    payouts_cas_req_frame,
+    text="Number of selected casinos that require:",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="w")
+payouts_casino_req_summary = ctk.CTkLabel(
+    payouts_cas_req_frame,
+    text="• Transaction IDs: 0\n• Funds Transfer: 0",
+    justify="left",
+    anchor="w",
+)
+payouts_casino_req_summary.pack(anchor="w", padx=(10, 0))
 
-casinos_list_frame = ctk.CTkFrame(payouts_scroll, fg_color=("gray85", "gray25"), corner_radius=6)
-casinos_list_frame.pack(fill="x", pady=(0, 10))
 
-casino_checkbox_vars = {}
+def payouts_update_requirements_summary():
+    payouts_casino_req_summary.configure(
+        text=(
+            f"• Transaction IDs: {len(payouts_tx_selected)}\n"
+            f"• Funds Transfer: {len(payouts_ft_selected)}"
+        )
+    )
 
 
-def payouts_populate_casinos(casinos):
-    for widget in casinos_list_frame.winfo_children():
-        widget.destroy()
-    casino_checkbox_vars.clear()
-    if not casinos:
-        casinos_list_frame.configure(height=0)
-        casinos_list_frame.pack_propagate(True)
-        casinos_list_frame.update_idletasks()
+def payouts_update_edit_list_button_state():
+    ok = bool(payouts_selected_file.get("excel_ok")) and len(payouts_all_casinos) > 0
+    payouts_edit_lists_btn.configure(state="normal" if ok else "disabled")
+
+
+def payouts_open_edit_casinos_dialog():
+    if not payouts_all_casinos or not payouts_selected_file.get("excel_ok"):
         return
-    for casino in casinos:
-        var = ctk.BooleanVar(value=False)
-        casino_checkbox_vars[casino] = var
-        ctk.CTkCheckBox(casinos_list_frame, text=casino, variable=var).pack(anchor="w", padx=10, pady=3)
-    casinos_list_frame.update_idletasks()
+    win = ctk.CTkToplevel(root)
+    win.title("Casino lists")
+    win.geometry("440x520")
+    win.transient(root)
+    win.grab_set()
+
+    scroll = ctk.CTkScrollableFrame(win, height=400)
+    scroll.pack(fill="both", expand=True, padx=12, pady=(12, 8))
+
+    ctk.CTkLabel(scroll, text="Funds transfer", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(0, 4))
+    ft_vars = {}
+    for c in payouts_all_casinos:
+        v = ctk.BooleanVar(value=c in payouts_ft_selected)
+        ft_vars[c] = v
+        ctk.CTkCheckBox(scroll, text=c, variable=v).pack(anchor="w", padx=(4, 0), pady=2)
+
+    ctk.CTkLabel(
+        scroll,
+        text="Transaction IDs (multiple games only)",
+        font=ctk.CTkFont(weight="bold"),
+    ).pack(anchor="w", pady=(12, 4))
+    tx_vars = {}
+    for c in payouts_all_casinos:
+        v = ctk.BooleanVar(value=c in payouts_tx_selected)
+        tx_vars[c] = v
+        ctk.CTkCheckBox(scroll, text=c, variable=v).pack(anchor="w", padx=(4, 0), pady=2)
+
+    btns = ctk.CTkFrame(win, fg_color="transparent")
+    btns.pack(fill="x", padx=12, pady=(0, 12))
+
+    def save_lists():
+        payouts_ft_selected.clear()
+        payouts_tx_selected.clear()
+        for c, var in ft_vars.items():
+            if var.get():
+                payouts_ft_selected.add(c)
+        for c, var in tx_vars.items():
+            if var.get():
+                payouts_tx_selected.add(c)
+        backend.save_payout_preferences(
+            sorted(payouts_ft_selected),
+            sorted(payouts_tx_selected),
+        )
+        payouts_update_requirements_summary()
+        win.destroy()
+
+    ctk.CTkButton(btns, text="Save", width=100, command=save_lists).pack(side="left", padx=(0, 8))
+    ctk.CTkButton(btns, text="Cancel", width=100, command=win.destroy).pack(side="left")
 
 
-def payouts_get_selected_casinos():
-    selected = [name for name, var in casino_checkbox_vars.items() if var.get()]
-    logger.debug("Selected FT casinos: %s", selected)
-    return selected
+def payouts_set_casino_list(casinos):
+    payouts_all_casinos.clear()
+    payouts_all_casinos.extend(casinos)
+    payouts_ft_selected.clear()
+    payouts_tx_selected.clear()
+    if casinos:
+        prefs = backend.load_payout_preferences()
+        fk = {refunds.clean_casino_key(x) for x in prefs.get("funds_transfer_casinos", [])}
+        tk = {refunds.clean_casino_key(x) for x in prefs.get("transaction_ids_casinos", [])}
+        for c in casinos:
+            k = refunds.clean_casino_key(c)
+            if k in fk:
+                payouts_ft_selected.add(c)
+            if k in tk:
+                payouts_tx_selected.add(c)
+    payouts_update_requirements_summary()
+    payouts_update_edit_list_button_state()
 
+
+payouts_edit_lists_btn = ctk.CTkButton(
+    payouts_cas_req_frame,
+    text="Edit list",
+    corner_radius=20,
+    width=120,
+    state="disabled",
+    command=payouts_open_edit_casinos_dialog,
+)
+payouts_edit_lists_btn.pack(anchor="w", pady=(8, 0))
 
 # ---------- Input fields ----------
 ctk.CTkLabel(payouts_scroll, text="Table", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
@@ -823,18 +907,17 @@ def payouts_continue():
     gameID = payouts_game_id_entry.get().strip()
     relatedTo = payouts_related_var.get()
     link = payouts_related_entry.get().strip()
-    selectedCasinos = payouts_get_selected_casinos()
-
     logger.info("Payout continue - table: %s, gameID: %s, relatedTo: %s, agent: %s", tableNumber, gameID, relatedTo, fullName)
 
     # FIX #1: wrap the two core calls so any exception surfaces to the user instead of crashing silently
     try:
         code = refunds.generateDescriptions(
             excelFileLocation,
-            selectedCasinos,
+            sorted(payouts_ft_selected),
             fullName,
             description,
             require_transaction_ids=payouts_require_transaction_ids(),
+            transaction_ids_casinos=sorted(payouts_tx_selected),
         )
         backend.sendPayouts(code, tableNumber, gameTimeStamp, gameID, relatedTo, link)
     except Exception as e:
@@ -849,7 +932,7 @@ def payouts_continue():
     payouts_selected_file["excel_ok"] = False
     payouts_set_file_entry_text(None)
     payouts_status_label.configure(text="Status: File not selected.")
-    payouts_populate_casinos([])
+    payouts_set_casino_list([])
     payouts_table_entry.delete(0, "end")
     payouts_game_timestamp_entry.delete(0, "end")
     payouts_game_id_entry.delete(0, "end")

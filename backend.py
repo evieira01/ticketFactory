@@ -459,6 +459,57 @@ def dt(table, startTime, endTime, gameID, dt_type, description):
         logger.debug("Spawning thread for dt (type %s) on table %s", dt_type, table)  # FIX #6: log thread spawn
         thread.start()
 
+def factory_root_dir() -> Path:
+    """Root folder for refund output and preferences.txt (override with TICKET_FACTORY_DIR)."""
+    return Path(os.environ.get("TICKET_FACTORY_DIR", r"C:\factory"))
+
+
+def payout_preferences_path() -> Path:
+    return factory_root_dir() / "preferences.txt"
+
+
+def load_payout_preferences():
+    """Read payout casino selections from preferences.txt (JSON). Missing file => empty lists."""
+    path = payout_preferences_path()
+    empty = {"funds_transfer_casinos": [], "transaction_ids_casinos": []}
+    if not path.is_file():
+        return empty
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return {
+            "funds_transfer_casinos": list(data.get("funds_transfer_casinos", [])),
+            "transaction_ids_casinos": list(data.get("transaction_ids_casinos", [])),
+        }
+    except (json.JSONDecodeError, OSError, TypeError) as e:
+        logger.warning("Could not read payout preferences from %s: %s", path, e)
+        return empty
+
+
+def save_payout_preferences(funds_transfer_casinos, transaction_ids_casinos):
+    """Persist payout casino selections to preferences.txt under the factory folder."""
+    root = factory_root_dir()
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        logger.error("Could not create factory directory %s: %s", root, e)
+        return
+    path = payout_preferences_path()
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "funds_transfer_casinos": sorted(funds_transfer_casinos),
+                    "transaction_ids_casinos": sorted(transaction_ids_casinos),
+                },
+                f,
+                indent=2,
+            )
+        logger.info("Saved payout preferences to %s", path)
+    except OSError as e:
+        logger.error("Could not write payout preferences to %s: %s", path, e)
+
+
 def sendPayouts(code, table, timeStamp, gameID, relatedTo, link):
     timeNow = datetime.now(timezone.utc)
     currentTable, currentGF = getTable(table)
