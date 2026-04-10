@@ -591,8 +591,32 @@ menu_location_buttons_row = ctk.CTkFrame(menu_location_bar, fg_color="transparen
 menu_location_buttons_row.pack(anchor="center", pady=(0, 10))
 
 
-def menu_select_location_click():
-    print("Edu likes giraffe nipples")
+def menu_open_select_location_dialog():
+    win = ctk.CTkToplevel(root)
+    win.title("Select location")
+    win.geometry("440x520")
+    win.transient(root)
+    win.grab_set()
+
+    scroll = ctk.CTkScrollableFrame(win, height=400)
+    scroll.pack(fill="both", expand=True, padx=12, pady=(12, 8))
+
+    ctk.CTkLabel(
+        scroll,
+        text="Locations",
+        font=ctk.CTkFont(weight="bold"),
+    ).pack(anchor="w", pady=(0, 6))
+    ctk.CTkLabel(
+        scroll,
+        text="No location data loaded yet. This list will be filled when a data source is connected.",
+        wraplength=380,
+        justify="left",
+        anchor="w",
+    ).pack(anchor="w", padx=(4, 0), pady=(0, 8))
+
+    btns = ctk.CTkFrame(win, fg_color="transparent")
+    btns.pack(fill="x", padx=12, pady=(0, 12))
+    ctk.CTkButton(btns, text="Close", width=100, command=win.destroy).pack(side="right")
 
 
 def menu_update_locations_click():
@@ -603,7 +627,7 @@ ctk.CTkButton(
     menu_location_buttons_row,
     text="Select location",
     width=130,
-    command=menu_select_location_click,
+    command=menu_open_select_location_dialog,
 ).pack(side="left", padx=(0, 8))
 ctk.CTkButton(
     menu_location_buttons_row,
