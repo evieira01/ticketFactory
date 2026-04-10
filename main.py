@@ -590,7 +590,7 @@ ctk.CTkButton(menu_content, text="Downtimes", width=220, height=48, font=ctk.CTk
 
 
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
-payouts_selected_file = {"path": None}
+payouts_selected_file = {"path": None, "excel_ok": False}
 
 payouts_outer = ctk.CTkFrame(payouts_frame, fg_color="transparent")
 payouts_outer.pack(expand=True, fill="both", padx=20, pady=10)
@@ -626,35 +626,57 @@ def payouts_require_transaction_ids():
     return payouts_mode_var.get() == "Multiple games"
 
 
-def payouts_revalidate_selected_file():
+def payouts_set_file_entry_text(filepath):
+    payouts_file_entry.configure(state="normal")
+    payouts_file_entry.delete(0, "end")
+    if filepath:
+        payouts_file_entry.insert(0, filepath)
+    payouts_file_entry.configure(state="disabled")
+
+
+def payouts_recheck_excel_file():
+    """Re-run validation and casino scan for the current path. Keeps path when invalid so Refresh can retry."""
     path = payouts_selected_file["path"]
-    if not path or not os.path.exists(path):
+    if not path:
+        payouts_selected_file["excel_ok"] = False
+        payouts_status_label.configure(text="Status: No file selected.")
+        payouts_update_continue_button()
+        return
+    if not os.path.exists(path):
+        logger.warning("Excel path no longer exists: %s", path)
+        payouts_selected_file["path"] = None
+        payouts_selected_file["excel_ok"] = False
+        payouts_set_file_entry_text(None)
+        payouts_populate_casinos([])
+        payouts_status_label.configure(text="Status: File no longer found on disk.")
+        payouts_update_continue_button()
         return
     try:
         ok, err = refunds.isExcelValid(path, require_transaction_ids=payouts_require_transaction_ids())
     except Exception as e:
-        logger.error("Re-validation failed for %s: %s", path, e)
+        logger.error("Excel validation failed for %s: %s", path, e)
+        payouts_selected_file["excel_ok"] = False
         payouts_status_label.configure(text="Status: Could not read file.")
-        payouts_selected_file["path"] = None
         payouts_populate_casinos([])
         payouts_update_continue_button()
         return
     if not ok:
-        payouts_status_label.configure(text=f"Status: {err or 'Invalid file.'}")
-        payouts_selected_file["path"] = None
-        payouts_file_entry.configure(state="normal")
-        payouts_file_entry.delete(0, "end")
-        payouts_file_entry.configure(state="disabled")
+        payouts_selected_file["excel_ok"] = False
+        payouts_status_label.configure(text=f"Status: {err or 'Invalid file. Use Refresh after fixing the file.'}")
         payouts_populate_casinos([])
         payouts_update_continue_button()
         return
+    payouts_selected_file["excel_ok"] = True
     try:
         casinos = refunds.scanCasinos(path, require_transaction_ids=payouts_require_transaction_ids())
         payouts_populate_casinos(casinos)
         payouts_status_label.configure(text="Status: File OK for current payout mode.")
     except Exception as e:
-        logger.error("Re-scan casinos failed: %s", e)
+        logger.error("Failed to scan casinos from %s: %s", path, e)
+        payouts_selected_file["excel_ok"] = False
         payouts_status_label.configure(text="Status: Failed to read casinos from file.")
+        payouts_populate_casinos([])
+    payouts_update_continue_button()
 
 
 def payouts_browse():
@@ -667,67 +689,14 @@ def payouts_browse():
 
     logger.info("File selected for payouts: %s", filepath)
 
-    # FIX #2: isExcelValid can throw if the workbook cannot be read
-    try:
-        valid, err = refunds.isExcelValid(
-            filepath, require_transaction_ids=payouts_require_transaction_ids()
-        )
-    except Exception as e:
-        logger.error("Failed to validate Excel file %s: %s", filepath, e)
-        payouts_status_label.configure(text="Status: Could not read file.")
-        payouts_selected_file["path"] = None
-        payouts_populate_casinos([])
-        payouts_update_continue_button()
-        return
-
-    if not valid:
-        logger.warning("Excel file failed validation: %s", filepath)
-        payouts_status_label.configure(text=f"Status: {err or 'Invalid file. Please select another.'}")
-        payouts_selected_file["path"] = None
-        payouts_populate_casinos([])
-        payouts_update_continue_button()
-        return
-
     payouts_selected_file["path"] = filepath
-    payouts_file_entry.configure(state="normal")
-    payouts_file_entry.delete(0, "end")
-    payouts_file_entry.insert(0, filepath)
-    payouts_file_entry.configure(state="disabled")
-    payouts_status_label.configure(text="Status: File selected.")
-
-    try:
-        casinos = refunds.scanCasinos(filepath, require_transaction_ids=payouts_require_transaction_ids())
-        logger.debug("Scanned %d casino(s) from file", len(casinos))
-        payouts_populate_casinos(casinos)
-    except Exception as e:
-        logger.error("Failed to scan casinos from %s: %s", filepath, e)
-        payouts_status_label.configure(text="Status: Failed to read casinos from file.")
-        payouts_populate_casinos([])
-
-    payouts_update_continue_button()
+    payouts_set_file_entry_text(filepath)
+    payouts_recheck_excel_file()
 
 
 def payouts_refresh():
-    # FIX #5: actually re-scan the file instead of being a no-op
-    path = payouts_selected_file["path"]
-    if not path:
-        payouts_status_label.configure(text="Status: No file selected.")
-        return
-    if not os.path.exists(path):
-        logger.warning("Refresh attempted but file no longer exists: %s", path)
-        payouts_status_label.configure(text="Status: File no longer found on disk.")
-        payouts_selected_file["path"] = None
-        payouts_populate_casinos([])
-        payouts_update_continue_button()
-        return
-    try:
-        casinos = refunds.scanCasinos(path, require_transaction_ids=payouts_require_transaction_ids())
-        logger.info("Refreshed casinos from file - %d found", len(casinos))
-        payouts_populate_casinos(casinos)
-        payouts_status_label.configure(text="Status: File refreshed.")
-    except Exception as e:
-        logger.error("Failed to refresh casinos from %s: %s", path, e)
-        payouts_status_label.configure(text="Status: Failed to refresh file.")
+    logger.info("Refresh: re-checking Excel file")
+    payouts_recheck_excel_file()
 
 
 ctk.CTkButton(payouts_browse_row, text="Browse", corner_radius=20, command=payouts_browse).pack(side="left", padx=(0, 8))
@@ -808,7 +777,7 @@ def payouts_is_valid_timestamp(value):
 
 
 def payouts_fields_valid():
-    if not payouts_selected_file["path"]:
+    if not payouts_selected_file["path"] or not payouts_selected_file.get("excel_ok"):
         return False
     if not payouts_table_entry.get().strip():
         return False
@@ -843,7 +812,11 @@ def payouts_continue():
     )
     if not ok:
         logger.warning("Payout continue blocked: %s", err)
-        payouts_status_label.configure(text=f"Status: {err or 'Invalid Excel for this mode.'}")
+        payouts_selected_file["excel_ok"] = False
+        payouts_status_label.configure(
+            text=f"Status: {err or 'Invalid Excel for this mode.'} Use Refresh after fixing."
+        )
+        payouts_update_continue_button()
         return
     fullName = payouts_name_entry.get().strip()
     description = payouts_reason_textbox.get("1.0", "end").strip()
@@ -875,9 +848,8 @@ def payouts_continue():
 
     # Clear all fields
     payouts_selected_file["path"] = None
-    payouts_file_entry.configure(state="normal")
-    payouts_file_entry.delete(0, "end")
-    payouts_file_entry.configure(state="disabled")
+    payouts_selected_file["excel_ok"] = False
+    payouts_set_file_entry_text(None)
     payouts_status_label.configure(text="Status: File not selected.")
     payouts_populate_casinos([])
     payouts_table_entry.delete(0, "end")
@@ -900,8 +872,7 @@ payouts_related_var.trace_add("write", lambda *a: payouts_update_continue_button
 
 
 def payouts_on_payout_mode_change(*_):
-    payouts_revalidate_selected_file()
-    payouts_update_continue_button()
+    payouts_recheck_excel_file()
 
 
 payouts_mode_var.trace_add("write", payouts_on_payout_mode_change)
