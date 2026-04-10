@@ -848,7 +848,24 @@ payouts_related_radio_frame.pack(anchor="w", pady=(0, 4))
 ctk.CTkRadioButton(payouts_related_radio_frame, text="Jira", variable=payouts_related_var, value="jira").pack(side="left", padx=(0, 10))
 ctk.CTkRadioButton(payouts_related_radio_frame, text="TTS", variable=payouts_related_var, value="tts").pack(side="left")
 payouts_related_entry = ctk.CTkEntry(payouts_scroll, placeholder_text="Ticket ID or reference")
-payouts_related_entry.pack(fill="x", pady=(0, 10))
+payouts_related_entry.pack(fill="x", pady=(0, 4))
+
+_payout_ui_prefs = backend.load_payout_preferences()
+payouts_open_individual_tabs_var = ctk.BooleanVar(
+    value=_payout_ui_prefs.get("open_individual_payout_tabs", False),
+)
+ctk.CTkCheckBox(
+    payouts_scroll,
+    text="Also open each new payout issue in a separate tab (in addition to the filter)",
+    variable=payouts_open_individual_tabs_var,
+).pack(anchor="w", pady=(0, 10))
+
+
+def payouts_on_open_individual_tabs_changed(*_):
+    backend.save_open_individual_payout_tabs_preference(payouts_open_individual_tabs_var.get())
+
+
+payouts_open_individual_tabs_var.trace_add("write", payouts_on_open_individual_tabs_changed)
 
 
 # ---------- Logic ----------
@@ -919,7 +936,15 @@ def payouts_continue():
             require_transaction_ids=payouts_require_transaction_ids(),
             transaction_ids_casinos=sorted(payouts_tx_selected),
         )
-        backend.sendPayouts(code, tableNumber, gameTimeStamp, gameID, relatedTo, link)
+        backend.sendPayouts(
+            code,
+            tableNumber,
+            gameTimeStamp,
+            gameID,
+            relatedTo,
+            link,
+            open_individual_payout_tabs=payouts_open_individual_tabs_var.get(),
+        )
     except Exception as e:
         logger.error("Failed to process payouts: %s", e)
         payouts_status_label.configure(text=f"Status: Error - {e}")

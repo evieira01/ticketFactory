@@ -1,6 +1,7 @@
 import requests
 import keyring
 import json
+import re
 from datetime import datetime, timezone
 import pytz
 import sys
@@ -8,9 +9,11 @@ import os
 import webbrowser
 import threading
 from pathlib import Path
+from urllib.parse import quote
 import csv
 import logging
 import time
+from typing import List, Optional
 
 # ---------- Logging setup ----------
 logger = logging.getLogger(__name__)
@@ -22,6 +25,17 @@ WORKER_SEMAPHORE = threading.Semaphore(MAX_WORKERS)
 
 JIRA_URL = "https://jira.evolution.com/rest/api/2/issue"
 JIRA_BROWSE_URL = "https://jira.evolution.com/browse/"
+JIRA_ISSUES_SEARCH = "https://jira.evolution.com/issues/?jql="
+# Payout project / type filter templates (custom fields match Jira Payout issue configuration).
+_PAYOUT_JQL_JIRA_TMPL = (
+    'project = "45330" AND issuetype = Payout AND '
+    '"Reference to ticket related (Jira)" ~ "{ref}"'
+)
+_PAYOUT_JQL_TTS_TMPL = (
+    'project = "45330" AND issuetype = Payout AND '
+    '"Reference to ticket related (TTS)" = "{ref}"'
+)
+TTS_TICKET_URL_PREFIX = "https://helpdesk.evolution.com/ticket/view/"
 
 # -----------PAT------------
 def patDefined():
@@ -139,24 +153,72 @@ def _get_headers():
         "Content-Type": "application/json"
     }
 
-def _handle_response(response, caller="request"):
+def _handle_response(response, caller="request", open_browser=True):
+    """
+    Parse Jira create-issue response. Returns issue key on success, None on failure.
+    If open_browser is True, opens the new issue in the default browser.
+    """
     logger.info("[%s] Response code: %s", caller, response.status_code)
     if not response.ok:
         logger.error("[%s] Request failed with %s: %s", caller, response.status_code, response.text)
+        return None
     try:
         data = response.json()
     except ValueError:
         logger.error("[%s] Non-JSON response from Jira: possibly login page or HTML error.", caller)
-        return -1
+        return None
     key = data.get("key")
     if key:
         browse_url = f"{JIRA_BROWSE_URL}{key}"
-        logger.info("[%s] Opening %s", caller, browse_url)
-        webbrowser.open(browse_url)
-        return 0  # success
+        logger.info("[%s] Created issue %s", caller, key)
+        if open_browser:
+            logger.info("[%s] Opening %s", caller, browse_url)
+            webbrowser.open(browse_url)
+        return key
+    logger.error("[%s] No key found in response", caller)
+    return None
+
+
+def normalize_jira_related_reference(link: str) -> str:
+    """Value stored on Payout for Jira-related field: full browse URL, or bare PROJECT-123 expanded."""
+    s = (link or "").strip()
+    if not s:
+        return ""
+    if s.lower().startswith("http"):
+        return s
+    if re.match(r"^[A-Za-z][A-Za-z0-9]+-\d+$", s):
+        return f"{JIRA_BROWSE_URL}{s}"
+    return s
+
+
+def normalize_tts_related_reference(link: str) -> str:
+    """Exact URL expected by 'Reference to ticket related (TTS)'."""
+    s = (link or "").strip()
+    if not s:
+        return ""
+    if s.lower().startswith("http"):
+        return s
+    if s.isdigit():
+        return f"{TTS_TICKET_URL_PREFIX}{s}"
+    return s
+
+
+def build_payout_filter_url(related_to: str, link: str) -> Optional[str]:
+    """
+    Jira issue navigator URL listing Payout issues tied to the same related ticket (Jira or TTS).
+    related_to: 'jira' | 'tts' (same as payout payload branch).
+    """
+    if related_to == "tts":
+        ref = normalize_tts_related_reference(link)
+        if not ref:
+            return None
+        jql = _PAYOUT_JQL_TTS_TMPL.format(ref=ref.replace("\\", "\\\\").replace('"', '\\"'))
     else:
-        logger.error("[%s] No key found in response", caller)
-        return -1
+        ref = normalize_jira_related_reference(link)
+        if not ref:
+            return None
+        jql = _PAYOUT_JQL_JIRA_TMPL.format(ref=ref.replace("\\", "\\\\").replace('"', '\\"'))
+    return f"{JIRA_ISSUES_SEARCH}{quote(jql, safe='')}"
 
 def get_shift(dt_utc):
     spanish_tz = pytz.timezone("Europe/Madrid")
@@ -199,14 +261,27 @@ def mute_request(table, floor, formatted_datetime, shift):
         }
         try:
             response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
-            result = _handle_response(response, "mute_request")  # FIX #8: capture return value
-            if result == -1:
+            result = _handle_response(response, "mute_request")
+            if result is None:
                 logger.error("mute_request handler reported failure for table %s", table)
         except requests.RequestException as e:
             logger.error("Network error in mute_request for table %s: %s", table, e)
             return -1
 
-def payoutRequest(licensee, table, timeStamp, dateEvent, dateNow, gameID, description, relatedTo, link, shift):
+def payoutRequest(
+    licensee,
+    table,
+    timeStamp,
+    dateEvent,
+    dateNow,
+    gameID,
+    description,
+    relatedTo,
+    link,
+    shift,
+    created_keys,
+    keys_lock,
+):
     logger.info("New PAYOUT_REQUEST for table %s", table)
     with WORKER_SEMAPHORE:
         payload = {
@@ -232,10 +307,10 @@ def payoutRequest(licensee, table, timeStamp, dateEvent, dateNow, gameID, descri
         }
         if relatedTo == "tts":
             payload["fields"]["customfield_69477"] = {"id": "99235"}
-            payload["fields"]["customfield_64610"] = link
+            payload["fields"]["customfield_64610"] = normalize_tts_related_reference(link)
         else:
             payload["fields"]["customfield_69477"] = {"id": "99236"}
-            payload["fields"]["customfield_69240"] = link
+            payload["fields"]["customfield_69240"] = normalize_jira_related_reference(link)
         MAX_RETRIES = 5
         BASE_DELAY = 1  # seconds
         for attempt in range(1, MAX_RETRIES + 1):
@@ -252,8 +327,11 @@ def payoutRequest(licensee, table, timeStamp, dateEvent, dateNow, gameID, descri
                 logger.warning("[payout_request] Rate limited (attempt %d/%d), retrying in %ds", attempt, MAX_RETRIES, wait)
                 time.sleep(wait)
                 continue
-            result = _handle_response(response, "payout_request")
-            if result == -1:
+            key = _handle_response(response, "payout_request", open_browser=False)
+            if key:
+                with keys_lock:
+                    created_keys.append(key)
+            else:
                 logger.error("payout_request handler reported failure for table %s", table)
             break
         else:
@@ -294,8 +372,8 @@ def close_request(table, floor, formatted_datetime, shift, tableName):
         }
         try:
             response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
-            result = _handle_response(response, "close_request")  # FIX #8: capture return value
-            if result == -1:
+            result = _handle_response(response, "close_request")
+            if result is None:
                 logger.error("close_request handler reported failure for table %s", table)
         except requests.RequestException as e:
             logger.error("Network error in close_request for table %s: %s", table, e)
@@ -348,8 +426,8 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
 
         try:
             response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
-            result = _handle_response(response, "dt_request")  # FIX #8: capture return value
-            if result == -1:
+            result = _handle_response(response, "dt_request")
+            if result is None:
                 logger.error("dt_request handler reported failure for table %s", table)
         except requests.RequestException as e:
             logger.error("Network error in dt_request for table %s: %s", table, e)
@@ -387,8 +465,8 @@ def cleaning_request(table, floor, startTime, endTime, gameID, shift, tableName)
         }
         try:
             response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=10)
-            result = _handle_response(response, "cleaning_request")  # FIX #8: capture return value
-            if result == -1:
+            result = _handle_response(response, "cleaning_request")
+            if result is None:
                 logger.error("cleaning_request handler reported failure for table %s", table)
         except requests.RequestException as e:
             logger.error("Network error in cleaning_request for table %s: %s", table, e)
@@ -468,26 +546,30 @@ def payout_preferences_path() -> Path:
     return factory_root_dir() / "preferences.txt"
 
 
-def load_payout_preferences():
-    """Read payout casino selections from preferences.txt (JSON). Missing file => empty lists."""
+def _read_payout_preferences_raw() -> dict:
     path = payout_preferences_path()
-    empty = {"funds_transfer_casinos": [], "transaction_ids_casinos": []}
     if not path.is_file():
-        return empty
+        return {}
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return {
-            "funds_transfer_casinos": list(data.get("funds_transfer_casinos", [])),
-            "transaction_ids_casinos": list(data.get("transaction_ids_casinos", [])),
-        }
+        return data if isinstance(data, dict) else {}
     except (json.JSONDecodeError, OSError, TypeError) as e:
         logger.warning("Could not read payout preferences from %s: %s", path, e)
-        return empty
+        return {}
 
 
-def save_payout_preferences(funds_transfer_casinos, transaction_ids_casinos):
-    """Persist payout casino selections to preferences.txt under the factory folder."""
+def load_payout_preferences():
+    """Read payout UI state from preferences.txt (JSON)."""
+    data = _read_payout_preferences_raw()
+    return {
+        "funds_transfer_casinos": list(data.get("funds_transfer_casinos", [])),
+        "transaction_ids_casinos": list(data.get("transaction_ids_casinos", [])),
+        "open_individual_payout_tabs": bool(data.get("open_individual_payout_tabs", False)),
+    }
+
+
+def _write_payout_preferences_merged(updates: dict) -> None:
     root = factory_root_dir()
     try:
         root.mkdir(parents=True, exist_ok=True)
@@ -495,22 +577,36 @@ def save_payout_preferences(funds_transfer_casinos, transaction_ids_casinos):
         logger.error("Could not create factory directory %s: %s", root, e)
         return
     path = payout_preferences_path()
+    base = _read_payout_preferences_raw()
+    base.update(updates)
+    if "funds_transfer_casinos" in base:
+        base["funds_transfer_casinos"] = sorted(base["funds_transfer_casinos"])
+    if "transaction_ids_casinos" in base:
+        base["transaction_ids_casinos"] = sorted(base["transaction_ids_casinos"])
     try:
         with open(path, "w", encoding="utf-8") as f:
-            json.dump(
-                {
-                    "funds_transfer_casinos": sorted(funds_transfer_casinos),
-                    "transaction_ids_casinos": sorted(transaction_ids_casinos),
-                },
-                f,
-                indent=2,
-            )
+            json.dump(base, f, indent=2)
         logger.info("Saved payout preferences to %s", path)
     except OSError as e:
         logger.error("Could not write payout preferences to %s: %s", path, e)
 
 
-def sendPayouts(code, table, timeStamp, gameID, relatedTo, link):
+def save_payout_preferences(funds_transfer_casinos, transaction_ids_casinos):
+    """Persist casino checkbox lists; preserves other keys (e.g. open_individual_payout_tabs)."""
+    _write_payout_preferences_merged(
+        {
+            "funds_transfer_casinos": list(funds_transfer_casinos),
+            "transaction_ids_casinos": list(transaction_ids_casinos),
+        }
+    )
+
+
+def save_open_individual_payout_tabs_preference(enabled: bool):
+    """Persist 'also open each payout issue' checkbox."""
+    _write_payout_preferences_merged({"open_individual_payout_tabs": bool(enabled)})
+
+
+def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, open_individual_payout_tabs=False):
     timeNow = datetime.now(timezone.utc)
     currentTable, currentGF = getTable(table)
     if currentTable == -1:
@@ -528,6 +624,10 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link):
     if not files:
         logger.warning("sendPayouts - no .txt files found in folder: %s", folder)
         return
+    created_keys: List[str] = []
+    keys_lock = threading.Lock()
+    threads: List[threading.Thread] = []
+
     for file in files:
         filename = file.stem
         transformed = filename.replace(" (", "-").replace(")", "")
@@ -540,11 +640,42 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link):
         logger.debug("Scanned %s", file)
         thread = threading.Thread(
             target=payoutRequest,
-            args=(casinoCode, currentTable, timeStamp, dateEvent, dateNow, gameID, content, relatedTo, link, shift)
+            args=(
+                casinoCode,
+                currentTable,
+                timeStamp,
+                dateEvent,
+                dateNow,
+                gameID,
+                content,
+                relatedTo,
+                link,
+                shift,
+                created_keys,
+                keys_lock,
+            ),
         )
+        threads.append(thread)
         logger.debug("Spawning thread for payout on file %s", file)
         time.sleep(0.5)
         thread.start()
+
+    def _payout_browser_finalize():
+        for th in threads:
+            th.join(timeout=600)
+        filter_url = build_payout_filter_url(relatedTo, link)
+        if filter_url:
+            logger.info("Opening payout filter: %s", filter_url)
+            webbrowser.open(filter_url)
+        else:
+            logger.warning("No payout filter URL (check Related ticket field)")
+        if open_individual_payout_tabs:
+            with keys_lock:
+                keys_snapshot = list(created_keys)
+            for issue_key in keys_snapshot:
+                webbrowser.open(f"{JIRA_BROWSE_URL}{issue_key}")
+
+    threading.Thread(target=_payout_browser_finalize, daemon=True).start()
 
 
 def getTable(x):
