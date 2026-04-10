@@ -630,6 +630,8 @@ menu_subtitle.pack(pady=(0, 10))
 ctk.CTkButton(menu_content, text="Payouts", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_payouts).pack(pady=10)
 ctk.CTkButton(menu_content, text="Downtimes", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_downtimes).pack(pady=10)
 
+<<<<<<< HEAD
+<<<<<<< HEAD
 #girrafe-nipples Added location-picker data source placeholder and metadata helpers.
 def fetch_available_locations_from_aql():
     """
@@ -793,6 +795,16 @@ ctk.CTkLabel(
     justify="center",
 ).pack()
 
+<<<<<<< HEAD
+=======
+
+>>>>>>> parent of 01b75a0 (first blood)
+=======
+
+>>>>>>> parent of 01b75a0 (first blood)
+=======
+
+>>>>>>> parent of 01b75a0 (first blood)
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
 payouts_selected_file = {"path": None}
 
