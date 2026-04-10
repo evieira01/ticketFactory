@@ -57,6 +57,49 @@ def setPAT(newPAT):
     keyring.set_password("ticketFactory", "PAT", newPAT)
     logger.info("New PAT saved")
     return True
+
+
+JIRA_MYSELF_URL = "https://jira.evolution.com/rest/api/2/myself"
+
+
+def verifyPatStatus():
+    """
+    Probe the stored PAT against Jira REST (GET /myself).
+
+    Returns:
+        'empty' — nothing stored in keyring
+        'ok' — HTTP 200 and JSON body (token accepted)
+        'invalid' — missing/invalid token, non-200, or network error
+    """
+    logger.info("Verifying Personal Access Token")
+    pat = getPAT()
+    if pat is None or not str(pat).strip():
+        logger.info("PAT: Missing (not stored or empty)")
+        return "empty"
+    try:
+        r = requests.get(
+            JIRA_MYSELF_URL,
+            headers={
+                "Authorization": f"Bearer {str(pat).strip()}",
+                "Accept": "application/json",
+            },
+            timeout=12,
+        )
+        if r.status_code != 200:
+            logger.info("PAT: Invalid (Jira HTTP %s)", r.status_code)
+            return "invalid"
+        try:
+            r.json()
+        except ValueError:
+            logger.info("PAT: Invalid (response was not valid JSON)")
+            return "invalid"
+        logger.info("PAT: Valid")
+        return "ok"
+    except requests.RequestException as e:
+        logger.info("PAT: Invalid (network: %s)", e)
+        return "invalid"
+
+
 # -----------PAT------------
 
 

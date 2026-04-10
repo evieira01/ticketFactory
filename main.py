@@ -2,11 +2,12 @@ import customtkinter as ctk
 from tkinter import Listbox, Scrollbar, filedialog
 from datetime import datetime
 import os
+import threading
 import backend
 import pyperclip
 import refunds
 import logging
-#7
+
 logger = logging.getLogger(__name__)
 logger.debug("UI module loaded")
 
@@ -38,7 +39,7 @@ payouts_frame = ctk.CTkFrame(root, fg_color="transparent")
 
 menu_frame.pack(expand=True, fill="both")
 
-# ------------------ TOP BAR (PAT) ------------------ #
+# ------------------ TOP BAR (Downtimes — Back only; PAT lives on main menu) ------------------ #
 top_frame = ctk.CTkFrame(downtime_frame, fg_color="transparent")
 top_frame.pack(fill="x", padx=20, pady=(15, 5))
 
@@ -133,10 +134,32 @@ def show_tables_not_found_popup(missing_tables, had_success):
 
 
 def update_pat_button():
-    if backend.patDefined():
-        pat_button.configure(fg_color="#2d7d2d", hover_color="#236b23")
-    else:
-        pat_button.configure(fg_color="#c0392b", hover_color="#a93226")
+    """
+    PAT colors: red = empty, green = Jira /myself returned 200, orange = stored but not verified.
+    Network check runs in a thread so the UI stays responsive.
+    """
+
+    def apply_color(status: str):
+        try:
+            if not pat_button.winfo_exists():
+                return
+        except Exception:
+            return
+        if status == "empty":
+            pat_button.configure(fg_color="#c0392b", hover_color="#a93226")
+        elif status == "ok":
+            pat_button.configure(fg_color="#2d7d2d", hover_color="#236b23")
+        else:
+            pat_button.configure(fg_color="#d35400", hover_color="#b84700")
+
+    def work():
+        try:
+            status = backend.verifyPatStatus()
+        except Exception:
+            status = "invalid"
+        root.after(0, lambda s=status: apply_color(s))
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 def show_menu():
@@ -145,6 +168,7 @@ def show_menu():
     payouts_frame.pack_forget()
     menu_frame.pack(expand=True, fill="both")
     root.geometry("400x560")
+    update_pat_button()
 
 
 def show_downtimes():
@@ -163,9 +187,6 @@ def show_payouts():
 
 back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
 back_button.pack(side="left", padx=(0, 10))
-
-pat_button = ctk.CTkButton(top_frame, text="PAT", width=80, command=open_pat_window)
-pat_button.pack(side="left")
 
 # ------------------ TABBED INTERFACE (DOWNTIMES SCREEN) ------------------ #
 TAB_SIZES = {
@@ -540,14 +561,31 @@ def create_cleaning():
 ctk.CTkButton(cleaning_frame, text="Create Daily Cleaning", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_cleaning).pack(anchor="center")
 
 # ------------------ MAIN MENU LAYOUT ------------------ #
-menu_title = ctk.CTkLabel(menu_frame, text="Ticket Factory", font=ctk.CTkFont(size=22, weight="bold"))
-menu_title.pack(pady=(40, 20))
+menu_footer = ctk.CTkFrame(menu_frame, fg_color="transparent")
+menu_footer.pack(side="bottom", fill="x", pady=(0, 14))
+_footer_muted = ("gray45", "gray58")
+ctk.CTkLabel(
+    menu_footer,
+    text="Made by:\nEduardo Vieira (BoolachA)\nPowered by Alin Ciosici (OatCereals)",
+    font=ctk.CTkFont(size=11),
+    text_color=_footer_muted,
+    justify="center",
+).pack()
 
-menu_subtitle = ctk.CTkLabel(menu_frame, text="Choose a module:", font=ctk.CTkFont(size=14))
+menu_content = ctk.CTkFrame(menu_frame, fg_color="transparent")
+menu_content.pack(expand=True, fill="both")
+
+menu_title = ctk.CTkLabel(menu_content, text="Ticket Factory", font=ctk.CTkFont(size=22, weight="bold"))
+menu_title.pack(pady=(36, 10))
+
+pat_button = ctk.CTkButton(menu_content, text="PAT", width=88, command=open_pat_window)
+pat_button.pack(pady=(0, 14))
+
+menu_subtitle = ctk.CTkLabel(menu_content, text="Choose a module:", font=ctk.CTkFont(size=14))
 menu_subtitle.pack(pady=(0, 10))
 
-ctk.CTkButton(menu_frame, text="Payouts", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_payouts).pack(pady=10)
-ctk.CTkButton(menu_frame, text="Downtimes", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_downtimes).pack(pady=10)
+ctk.CTkButton(menu_content, text="Payouts", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_payouts).pack(pady=10)
+ctk.CTkButton(menu_content, text="Downtimes", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_downtimes).pack(pady=10)
 
 
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
