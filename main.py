@@ -563,7 +563,6 @@ ctk.CTkButton(cleaning_frame, text="Create Daily Cleaning", width=200, height=45
 
 # ------------------ MAIN MENU LAYOUT ------------------ #
 menu_footer = ctk.CTkFrame(menu_frame, fg_color="transparent")
-menu_footer.pack(side="bottom", fill="x", pady=(0, 14))
 _footer_muted = ("gray45", "gray58")
 ctk.CTkLabel(
     menu_footer,
@@ -572,6 +571,50 @@ ctk.CTkLabel(
     text_color=_footer_muted,
     justify="center",
 ).pack()
+
+menu_location_bar = ctk.CTkFrame(menu_frame, fg_color="transparent")
+menu_locations_summary_label = ctk.CTkLabel(
+    menu_location_bar,
+    text="Location(s) selected: none",
+    font=ctk.CTkFont(size=12),
+    anchor="w",
+)
+menu_locations_summary_label.pack(anchor="w", padx=20, pady=(0, 4))
+menu_last_update_label = ctk.CTkLabel(
+    menu_location_bar,
+    text="Last update: —",
+    font=ctk.CTkFont(size=12),
+    anchor="w",
+)
+menu_last_update_label.pack(anchor="w", padx=20, pady=(0, 8))
+menu_location_buttons_row = ctk.CTkFrame(menu_location_bar, fg_color="transparent")
+menu_location_buttons_row.pack(anchor="center", pady=(0, 10))
+
+
+def menu_select_location_click():
+    print("Edu likes giraffe nipples")
+
+
+def menu_update_locations_click():
+    print("Edu likes giraffe nipples")
+
+
+ctk.CTkButton(
+    menu_location_buttons_row,
+    text="Select location",
+    width=130,
+    command=menu_select_location_click,
+).pack(side="left", padx=(0, 8))
+ctk.CTkButton(
+    menu_location_buttons_row,
+    text="Update",
+    width=100,
+    command=menu_update_locations_click,
+).pack(side="left")
+
+# Bottom stack: credits at the very bottom, location bar above it, main content fills the rest.
+menu_footer.pack(side="bottom", fill="x", pady=(0, 8))
+menu_location_bar.pack(side="bottom", fill="x", pady=(0, 4))
 
 menu_content = ctk.CTkFrame(menu_frame, fg_color="transparent")
 menu_content.pack(expand=True, fill="both")
