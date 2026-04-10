@@ -43,7 +43,7 @@ def run_export(studio, PAT):
         'resultPerPage': 500
     }
 
-    print(f"Connecting to {BASE_URL}...")
+    logger.info("Connecting to %s", BASE_URL)
     response = requests.get(URL, params=params, headers=headers, verify=True)
     
     if response.status_code == 200:
@@ -66,6 +66,8 @@ def run_export(studio, PAT):
                     get_attr_by_id(attrs, TABLE_NUM_ID, use_key=False)   # Pulls Name/Value
                 ])
         
-        print(f"Success! Created {filename}")
+        logger.info("Success! Created %s", filename)
+        return 0
     else:
-        print(f"Failed! Status: {response.status_code}")
+        logger.error("Failed! Status %s", response.status_code)
+        return -1
