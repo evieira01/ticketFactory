@@ -17,7 +17,8 @@ HEADER_SYNONYMS = {
     "player_id": ("player id", "playerid"),
     "screen_name": ("screen name", "screenname"),
     "currency": ("currency",),
-    "player_stake": ("player stake", "amount of stake"),
+    # Single-game templates use "Total Bet"; multiple-game sheets often use "Player Stake" (both accepted).
+    "player_stake": ("total bet", "player stake", "amount of stake"),
     "player_refund": (
         "player refund",
         "total credit/debit",
@@ -37,6 +38,24 @@ REQUIRED_FOR_PAYOUT = (
     "player_stake",
     "player_refund",
 )
+
+
+def _payout_column_label(canonical_key: str, multiple_games: bool) -> str:
+    if canonical_key == "player_stake":
+        return "Player Stake" if multiple_games else "Total Bet"
+    return {
+        "casino_name": "Casino Name",
+        "player_id": "Player ID",
+        "screen_name": "Screen Name",
+        "currency": "Currency",
+        "player_refund": "Player Refund",
+        "transaction_ids": "Transaction ID(s)",
+    }[canonical_key]
+
+
+def format_missing_payout_columns(missing_keys, multiple_games: bool) -> str:
+    labels = [_payout_column_label(k, multiple_games) for k in missing_keys]
+    return "Missing " + ", ".join(labels) + "."
 
 
 # ---------- Helper Functions ----------
@@ -86,12 +105,12 @@ def _cell(ws, row_idx, colmap, key):
 
 
 def is_excel_headers_valid(colmap, require_transaction_ids):
+    multiple_games = bool(require_transaction_ids)
     missing = [k for k in REQUIRED_FOR_PAYOUT if k not in colmap]
     if missing:
-        nice = ", ".join(k.replace("_", " ").title() for k in missing)
-        return False, f"Missing required column(s): {nice}."
+        return False, format_missing_payout_columns(missing, multiple_games)
     if require_transaction_ids and "transaction_ids" not in colmap:
-        return False, "Multiple games mode requires a Transaction ID(s) column."
+        return False, "Missing Transaction ID(s)."
     return True, None
 
 
@@ -154,7 +173,7 @@ def _validate_payout_sheet(ws, require_transaction_ids):
         if bad_rows:
             sample = ", ".join(str(x) for x in bad_rows[:5])
             extra = f" (+{len(bad_rows) - 5} more)" if len(bad_rows) > 5 else ""
-            msg = f"Multiple games: fill Transaction ID(s) on player rows (e.g. rows {sample}{extra})."
+            msg = f"Missing Transaction ID(s) on rows {sample}{extra}."
             return False, msg, colmap
     return True, None, colmap
 
@@ -166,7 +185,7 @@ def select_payout_worksheet(wb, multiple_games: bool):
     """
     if not multiple_games:
         if SHEET_NAME_SINGLE not in wb.sheetnames:
-            return None, None, f"Missing sheet {SHEET_NAME_SINGLE!r}."
+            return None, None, f"Missing {SHEET_NAME_SINGLE!r} sheet."
         ws = wb[SHEET_NAME_SINGLE]
         ok, err, colmap = _validate_payout_sheet(ws, require_transaction_ids=False)
         if not ok:
@@ -185,7 +204,7 @@ def select_payout_worksheet(wb, multiple_games: bool):
     return (
         None,
         None,
-        f"No worksheet is valid for multiple games (need required columns and Transaction ID(s) on each player row). Tried: {preview}{more}.",
+        f"Missing valid worksheet for multiple games. Checked: {preview}{more}.",
     )
 
 

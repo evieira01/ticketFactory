@@ -662,7 +662,7 @@ def payouts_recheck_excel_file():
         return
     if not ok:
         payouts_selected_file["excel_ok"] = False
-        payouts_status_label.configure(text=f"Status: {err or 'Invalid file. Use Refresh after fixing the file.'}")
+        payouts_status_label.configure(text=f"Status: {err or 'Invalid file; use Refresh.'}")
         payouts_populate_casinos([])
         payouts_update_continue_button()
         return
@@ -813,9 +813,7 @@ def payouts_continue():
     if not ok:
         logger.warning("Payout continue blocked: %s", err)
         payouts_selected_file["excel_ok"] = False
-        payouts_status_label.configure(
-            text=f"Status: {err or 'Invalid Excel for this mode.'} Use Refresh after fixing."
-        )
+        payouts_status_label.configure(text=f"Status: {err or 'Invalid file; use Refresh.'}")
         payouts_update_continue_button()
         return
     fullName = payouts_name_entry.get().strip()
