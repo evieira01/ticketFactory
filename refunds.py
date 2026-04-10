@@ -7,6 +7,36 @@ logger = logging.getLogger(__name__)
 
 logger.debug("REFUNDS module loaded")
 
+SHEET_NAME = "Per Game"
+
+# Canonical column keys -> acceptable normalized header strings (lowercase, single spaces)
+HEADER_SYNONYMS = {
+    "casino_name": ("casino name",),
+    "player_id": ("player id", "playerid"),
+    "screen_name": ("screen name", "screenname"),
+    "currency": ("currency",),
+    "player_stake": ("player stake", "amount of stake"),
+    "player_refund": (
+        "player refund",
+        "total credit/debit",
+        "total credit / debit",
+    ),
+    "transaction_ids": ("transaction id", "transaction ids", "transactionids"),
+    "brand_id": ("brand id", "brandid"),
+    "skin_id": ("skin id", "skinid"),
+    "player_game_id": ("player game id", "playergameid"),
+}
+
+REQUIRED_FOR_PAYOUT = (
+    "casino_name",
+    "player_id",
+    "screen_name",
+    "currency",
+    "player_stake",
+    "player_refund",
+)
+
+
 # ---------- Helper Functions ----------
 def is_empty(value):
     return value is None or str(value).strip() == ""
@@ -16,6 +46,124 @@ def parse_amount(value):
     if value is None:
         return 0
     return float(str(value).replace(",", "").strip())
+
+
+def normalize_header(value):
+    if value is None:
+        return ""
+    return " ".join(str(value).strip().lower().split())
+
+
+def build_column_map(ws, header_row=1):
+    """Map canonical keys to 1-based column indices. First matching column wins."""
+    max_col = ws.max_column or 0
+    colmap = {}
+    used = set()
+    for key, synonyms in HEADER_SYNONYMS.items():
+        syn_set = {normalize_header(s) for s in synonyms}
+        syn_compact = {s.replace(" ", "") for s in syn_set}
+        for c in range(1, max_col + 1):
+            if c in used:
+                continue
+            nh = normalize_header(ws.cell(header_row, c).value)
+            if not nh:
+                continue
+            nhc = nh.replace(" ", "")
+            if nh in syn_set or nhc in syn_compact:
+                colmap[key] = c
+                used.add(c)
+                break
+    return colmap
+
+
+def _cell(ws, row_idx, colmap, key):
+    col = colmap.get(key)
+    if col is None:
+        return None
+    return ws.cell(row=row_idx, column=col).value
+
+
+def is_excel_headers_valid(colmap, require_transaction_ids):
+    missing = [k for k in REQUIRED_FOR_PAYOUT if k not in colmap]
+    if missing:
+        nice = ", ".join(k.replace("_", " ").title() for k in missing)
+        return False, f"Missing required column(s): {nice}."
+    if require_transaction_ids and "transaction_ids" not in colmap:
+        return False, "Multiple games mode requires a Transaction ID(s) column."
+    return True, None
+
+
+def player_rows_missing_transaction_ids(ws, colmap, first_data_row=2):
+    """Return list of row numbers (1-based) that are player data rows with empty transaction ID."""
+    txn_col = colmap.get("transaction_ids")
+    if txn_col is None:
+        return []
+    missing = []
+    for r in range(first_data_row, (ws.max_row or 0) + 1):
+        c = _cell(ws, r, colmap, "casino_name")
+        s = _cell(ws, r, colmap, "screen_name")
+        p = _cell(ws, r, colmap, "player_id")
+        if is_row_end(c, s, p):
+            continue
+        if is_casino_header_row(c, s, p):
+            continue
+        if not is_player_data_row(c, s, p):
+            continue
+        if is_empty(_cell(ws, r, colmap, "transaction_ids")):
+            missing.append(r)
+    return missing
+
+
+def is_row_end(casino_v, screen_v, player_id_v):
+    return is_empty(casino_v) and is_empty(screen_v) and is_empty(player_id_v)
+
+
+def is_casino_header_row(casino_v, screen_v, player_id_v):
+    return (not is_empty(casino_v)) and is_empty(screen_v) and is_empty(player_id_v)
+
+
+def is_player_data_row(casino_v, screen_v, player_id_v):
+    if is_row_end(casino_v, screen_v, player_id_v):
+        return False
+    if is_casino_header_row(casino_v, screen_v, player_id_v):
+        return False
+    return (not is_empty(screen_v)) or (not is_empty(player_id_v))
+
+
+def isExcelValid(excelFile, require_transaction_ids=False):
+    """
+    Validate the Per Game sheet using header row column names (case-insensitive).
+    Returns (ok, error_message). error_message is None when ok is True.
+    """
+    logger.debug("Validating Excel file: %s", excelFile)
+    wb = None
+    try:
+        wb = load_workbook(excelFile, data_only=True)
+        if SHEET_NAME not in wb.sheetnames:
+            return False, f"Missing sheet {SHEET_NAME!r}."
+        ws = wb[SHEET_NAME]
+        colmap = build_column_map(ws, header_row=1)
+        ok, msg = is_excel_headers_valid(colmap, require_transaction_ids)
+        if not ok:
+            logger.warning("Excel file failed validation: %s — %s", excelFile, msg)
+            return False, msg
+        if require_transaction_ids:
+            bad_rows = player_rows_missing_transaction_ids(ws, colmap, first_data_row=2)
+            if bad_rows:
+                sample = ", ".join(str(x) for x in bad_rows[:5])
+                extra = f" (+{len(bad_rows) - 5} more)" if len(bad_rows) > 5 else ""
+                msg = f"Multiple games: fill Transaction ID(s) on player rows (e.g. rows {sample}{extra})."
+                logger.warning("Excel file failed validation: %s — %s", excelFile, msg)
+                return False, msg
+    except Exception as e:
+        logger.warning("Could not validate workbook: %s", e)
+        return False, str(e)
+    finally:
+        if wb is not None:
+            wb.close()
+
+    logger.info("Excel file is valid: %s", excelFile)
+    return True, None
 
 
 def new_casino(casino_name, output, description):
@@ -29,26 +177,61 @@ def new_casino(casino_name, output, description):
     return file_name
 
 
-def write_player_info(file, row_data, amount_label="Amount to credit"):
+def write_player_info(file, fields, amount_label="Amount to credit"):
     def safe(value):
         return str(value).strip() if value not in (None, "") else "-"
 
-    logger.debug("Writing player info — Player ID: %s, Screen name: %s", safe(row_data[3]), safe(row_data[4]))
-    file.write(f"Casino: {safe(row_data[0].split('(')[0])}\n")
-    file.write(f"Brand ID: {safe(row_data[1])}\n")
-    file.write(f"Skin ID: {safe(row_data[2])}\n")
-    file.write(f"Player ID: {safe(row_data[3])}\n")
-    file.write(f"Screen name: {safe(row_data[4])}\n")
-    file.write(f"Player Game ID: {safe(row_data[5])}\n")
-    file.write(f"Amount of stake: {safe(row_data[7])} {safe(row_data[6])}\n")
-    file.write(f"{amount_label}: {safe(row_data[11])} {safe(row_data[6])}\n\n")
+    logger.debug(
+        "Writing player info — Player ID: %s, Screen name: %s",
+        safe(fields.get("player_id")),
+        safe(fields.get("screen_name")),
+    )
+    casino_line = safe(fields.get("casino_display"))
+    if "(" in casino_line:
+        casino_line = casino_line.split("(")[0].strip()
+    file.write(f"Casino: {casino_line}\n")
+    file.write(f"Brand ID: {safe(fields.get('brand_id'))}\n")
+    file.write(f"Skin ID: {safe(fields.get('skin_id'))}\n")
+    file.write(f"Player ID: {safe(fields.get('player_id'))}\n")
+    file.write(f"Screen name: {safe(fields.get('screen_name'))}\n")
+    file.write(f"Player Game ID: {safe(fields.get('player_game_id'))}\n")
+    txn = fields.get("transaction_ids")
+    if not is_empty(txn):
+        file.write(f"Transaction ID(s): {safe(txn)}\n")
+    file.write(f"Amount of stake: {safe(fields.get('stake'))} {safe(fields.get('currency'))}\n")
+    file.write(f"{amount_label}: {safe(fields.get('refund_display'))} {safe(fields.get('currency'))}\n\n")
 
 
-def construct_text(file_name, credit_rows, debit_rows, ws, ft, fullName):
+def _row_fields(ws, row_idx, colmap):
+    def gv(key):
+        return _cell(ws, row_idx, colmap, key)
+
+    refund_raw = gv("player_refund")
+    stake_raw = gv("player_stake")
+    casino_raw = gv("casino_name")
+    return {
+        "casino_display": casino_raw,
+        "brand_id": gv("brand_id"),
+        "skin_id": gv("skin_id"),
+        "player_id": gv("player_id"),
+        "screen_name": gv("screen_name"),
+        "player_game_id": gv("player_game_id"),
+        "currency": gv("currency"),
+        "stake": stake_raw,
+        "refund_raw": refund_raw,
+        "transaction_ids": gv("transaction_ids"),
+    }
+
+
+def construct_text(file_name, credit_rows, debit_rows, ws, colmap, ft, fullName):
     casino_name = os.path.splitext(os.path.basename(file_name))[0]
-    logger.info("Constructing text for '%s' — %d credit row(s), %d debit row(s)", casino_name, len(credit_rows), len(debit_rows))
+    logger.info(
+        "Constructing text for '%s' — %d credit row(s), %d debit row(s)",
+        casino_name,
+        len(credit_rows),
+        len(debit_rows),
+    )
     with open(file_name, "a", encoding="utf-8") as file:
-        # credit
         if credit_rows:
             is_ft = casino_name in ft
             logger.debug("Casino '%s' FT status: %s", casino_name, is_ft)
@@ -59,63 +242,55 @@ def construct_text(file_name, credit_rows, debit_rows, ws, ft, fullName):
             )
             file.write(header + ":\n\n")
             for row_idx in credit_rows:
-                row_data = [
-                    ws.cell(row=row_idx, column=i).value
-                    for i in range(1, ws.max_column + 1)
-                ]
-                write_player_info(file, row_data, amount_label="Amount to credit")
-        # debit
+                fdict = _row_fields(ws, row_idx, colmap)
+                fdict["refund_display"] = fdict["refund_raw"]
+                write_player_info(file, fdict, amount_label="Amount to credit")
         if debit_rows:
             logger.debug("Writing %d debit row(s) for casino '%s'", len(debit_rows), casino_name)
             file.write(
                 "Please decide if you would like to proceed with debiting the players who won according to the invalid game outcome:\n\n"
             )
             for row_idx in debit_rows:
-                row_data = [
-                    ws.cell(row=row_idx, column=i).value
-                    for i in range(1, ws.max_column + 1)
-                ]
-                row_data[11] = -parse_amount(row_data[11])
-                write_player_info(file, row_data, amount_label="Amount to debit")
+                fdict = _row_fields(ws, row_idx, colmap)
+                fdict["refund_display"] = -parse_amount(fdict["refund_raw"])
+                write_player_info(file, fdict, amount_label="Amount to debit")
         file.write("We apologize for the inconvenience.\n")
         file.write("Regards,\n")
         file.write(f"{fullName} | Service Support Specialist")
     logger.debug("Finished writing file: %s", file_name)
 
 
-def isExcelValid(excelFile):
-    logger.debug("Validating Excel file: %s", excelFile)
-    wb = load_workbook(excelFile)
-    ws = wb["Per Game"]
-
-    valid = (
-        ws.cell(1,1).value == "Casino Name" and
-        ws.cell(1,5).value == "Screen name" and
-        ws.cell(1,12).value == "Total Credit/Debit"
-    )
-
-    wb.close()
-    if valid:
-        logger.info("Excel file is valid: %s", excelFile)
-    else:
-        logger.warning("Excel file failed validation: %s — unexpected headers", excelFile)
-    return valid
-
 def scanCasinos(excelFile):
     logger.debug("Scanning casinos from file: %s", excelFile)
-    wb = load_workbook(excelFile)
-    ws = wb["Per Game"]
-    casinos = []
-    for x in range(2, ws.max_row + 2):
-        value = ws.cell(x,1).value
-        if not is_empty(value):
-            logger.debug("Found casino at row %d: '%s'", x, value)
-            casinos.append(value)
-    logger.info("scanCasinos complete - %d casino(s) found in '%s'", len(casinos), excelFile)
-    return casinos
-        
+    wb = load_workbook(excelFile, data_only=True)
+    try:
+        ws = wb[SHEET_NAME]
+        colmap = build_column_map(ws, header_row=1)
+        ok, _ = is_excel_headers_valid(colmap, require_transaction_ids=False)
+        if not ok:
+            logger.warning("scanCasinos: headers invalid, returning empty list")
+            return []
+        casinos = []
+        seen = set()
+        for r in range(2, (ws.max_row or 0) + 1):
+            c = _cell(ws, r, colmap, "casino_name")
+            s = _cell(ws, r, colmap, "screen_name")
+            p = _cell(ws, r, colmap, "player_id")
+            if is_casino_header_row(c, s, p):
+                name = str(c).strip()
+                if name not in seen:
+                    seen.add(name)
+                    casinos.append(name)
+            elif is_player_data_row(c, s, p) and not is_empty(c):
+                name = str(c).strip()
+                if name not in seen:
+                    seen.add(name)
+                    casinos.append(name)
+        logger.info("scanCasinos complete - %d casino(s) found in '%s'", len(casinos), excelFile)
+        return casinos
+    finally:
+        wb.close()
 
-# ---------- Main Processing ----------
 
 def generateDescriptions(excelFile, ft, fullName, description):
     """
@@ -131,48 +306,91 @@ def generateDescriptions(excelFile, ft, fullName, description):
     description : str
         Description for the payout
 
-        
+
     Returns -> A randomly generated folder name containing all produced .txt files.
     """
     logger.info("Starting generateDescriptions — file: %s, agent: %s", excelFile, fullName)
     wb = load_workbook(excelFile)
-    ws = wb["Per Game"]
+    try:
+        ws = wb[SHEET_NAME]
+        colmap = build_column_map(ws, header_row=1)
+        ok, err = is_excel_headers_valid(colmap, require_transaction_ids=False)
+        if not ok:
+            raise ValueError(err or "Invalid Excel headers")
 
-    folder_name = secrets.token_hex(10)
-    os.makedirs(f"/factory/{folder_name}", exist_ok=True)
-    logger.debug("Created output folder: /factory/%s", folder_name)
+        folder_name = secrets.token_hex(10)
+        os.makedirs(f"/factory/{folder_name}", exist_ok=True)
+        logger.debug("Created output folder: /factory/%s", folder_name)
 
-    current_casino = None
-    credit_rows = []
-    debit_rows = []
-    casinos_processed = 0
+        current_casino = None
+        credit_rows = []
+        debit_rows = []
+        casinos_processed = 0
+        file_name = None
+        casino_col = colmap["casino_name"]
 
-    for row_idx in range(3, ws.max_row + 2):
-        col1 = ws.cell(row=row_idx, column=1).value
-        col5 = ws.cell(row=row_idx, column=5).value
-        col12 = ws.cell(row=row_idx, column=12).value
+        for row_idx in range(2, ws.max_row + 2):
+            c = _cell(ws, row_idx, colmap, "casino_name")
+            s = _cell(ws, row_idx, colmap, "screen_name")
+            p = _cell(ws, row_idx, colmap, "player_id")
+            refund_cell = _cell(ws, row_idx, colmap, "player_refund")
+            amount = parse_amount(refund_cell)
 
-        # Case 1: New casino row
-        if not is_empty(col1) and is_empty(col5):
-            if current_casino:
-                logger.debug("Casino boundary hit at row %d, closing '%s'", row_idx, current_casino)
-                if (not credit_rows) and (not debit_rows):
-                    logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
-                    os.remove(file_name)
+            if is_row_end(c, s, p):
+                if current_casino:
+                    logger.debug("Empty row at %d, finalizing last casino '%s'", row_idx, current_casino)
+                    if (not credit_rows) and (not debit_rows):
+                        logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
+                        os.remove(file_name)
+                    else:
+                        construct_text(file_name, credit_rows, debit_rows, ws, colmap, ft, fullName)
+                    casinos_processed += 1
+                    current_casino = None
+                    file_name = None
+                    credit_rows = []
+                    debit_rows = []
+                break
+
+            if is_casino_header_row(c, s, p):
+                if current_casino:
+                    logger.debug("Casino boundary hit at row %d, closing '%s'", row_idx, current_casino)
+                    if (not credit_rows) and (not debit_rows):
+                        logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
+                        os.remove(file_name)
+                    else:
+                        construct_text(file_name, credit_rows, debit_rows, ws, colmap, ft, fullName)
+                    casinos_processed += 1
+                current_casino = str(c).strip()
+                credit_rows = []
+                debit_rows = []
+                logger.info("New casino detected at row %d: '%s'", row_idx, current_casino)
+                file_name = new_casino(current_casino, folder_name, description)
+                continue
+
+            if is_player_data_row(c, s, p):
+                row_casino = str(c).strip() if not is_empty(c) else None
+                if row_casino:
+                    if current_casino is None:
+                        current_casino = row_casino
+                        file_name = new_casino(current_casino, folder_name, description)
+                    elif row_casino != current_casino:
+                        if file_name:
+                            if (not credit_rows) and (not debit_rows):
+                                logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
+                                os.remove(file_name)
+                            else:
+                                construct_text(file_name, credit_rows, debit_rows, ws, colmap, ft, fullName)
+                            casinos_processed += 1
+                        current_casino = row_casino
+                        credit_rows = []
+                        debit_rows = []
+                        file_name = new_casino(current_casino, folder_name, description)
+                elif not current_casino:
+                    logger.warning("Row %d — player row encountered before any casino header, skipping", row_idx)
+                    continue
                 else:
-                    construct_text(file_name, credit_rows, debit_rows, ws, ft, fullName)
-                casinos_processed += 1
-            current_casino = col1
-            credit_rows = []
-            debit_rows = []
-            logger.info("New casino detected at row %d: '%s'", row_idx, current_casino)
-            file_name = new_casino(current_casino, folder_name, description)
+                    ws.cell(row=row_idx, column=casino_col).value = current_casino
 
-        # Case 2: Player row
-        elif is_empty(col1) and not is_empty(col5):
-            if current_casino:
-                ws.cell(row=row_idx, column=1).value = current_casino
-                amount = parse_amount(col12)
                 if amount > 0:
                     logger.debug("Row %d — credit row (amount: %s)", row_idx, amount)
                     credit_rows.append(row_idx)
@@ -181,20 +399,21 @@ def generateDescriptions(excelFile, ft, fullName, description):
                     debit_rows.append(row_idx)
                 else:
                     logger.warning("Row %d — player row with zero or unparseable amount, skipping", row_idx)
+
+        if current_casino and file_name:
+            logger.debug("End of sheet, finalizing last casino '%s'", current_casino)
+            if (not credit_rows) and (not debit_rows):
+                logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
+                os.remove(file_name)
             else:
-                logger.warning("Row %d — player row encountered before any casino header, skipping", row_idx)
+                construct_text(file_name, credit_rows, debit_rows, ws, colmap, ft, fullName)
+            casinos_processed += 1
+    finally:
+        wb.close()
 
-        # Case 3: End of relevant data
-        elif is_empty(col1) and is_empty(col5):
-            if current_casino:
-                logger.debug("Empty row at %d, finalizing last casino '%s'", row_idx, current_casino)
-                if (not credit_rows) and (not debit_rows):
-                    logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
-                    os.remove(file_name)
-                else:
-                    construct_text(file_name, credit_rows, debit_rows, ws, ft, fullName)
-                casinos_processed += 1
-            break
-
-    logger.info("generateDescriptions complete — %d casino(s) processed, folder: %s", casinos_processed, folder_name)
+    logger.info(
+        "generateDescriptions complete — %d casino(s) processed, folder: %s",
+        casinos_processed,
+        folder_name,
+    )
     return folder_name

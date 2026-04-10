@@ -3,11 +3,11 @@ from tkinter import Listbox, Scrollbar, filedialog
 from datetime import datetime
 import os
 import threading
-import backend
+import logger
 import pyperclip
 import refunds
 import logging
-import logger
+import backend
 
 logger = logging.getLogger(__name__)
 logger.debug("UI module loaded")
@@ -606,7 +606,7 @@ payouts_scroll.pack(expand=True, fill="both")
 
 # ---------- Mode toggle (UI only) ----------
 ctk.CTkLabel(payouts_scroll, text="Payout mode", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
-payouts_mode_var = ctk.StringVar(value="single")
+payouts_mode_var = ctk.StringVar(value="Single game")
 ctk.CTkSegmentedButton(
     payouts_scroll,
     values=["Single game", "Multiple games"],
@@ -622,6 +622,41 @@ payouts_browse_row = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
 payouts_browse_row.pack(fill="x", pady=(2, 0))
 
 
+def payouts_require_transaction_ids():
+    return payouts_mode_var.get() == "Multiple games"
+
+
+def payouts_revalidate_selected_file():
+    path = payouts_selected_file["path"]
+    if not path or not os.path.exists(path):
+        return
+    try:
+        ok, err = refunds.isExcelValid(path, require_transaction_ids=payouts_require_transaction_ids())
+    except Exception as e:
+        logger.error("Re-validation failed for %s: %s", path, e)
+        payouts_status_label.configure(text="Status: Could not read file.")
+        payouts_selected_file["path"] = None
+        payouts_populate_casinos([])
+        payouts_update_continue_button()
+        return
+    if not ok:
+        payouts_status_label.configure(text=f"Status: {err or 'Invalid file.'}")
+        payouts_selected_file["path"] = None
+        payouts_file_entry.configure(state="normal")
+        payouts_file_entry.delete(0, "end")
+        payouts_file_entry.configure(state="disabled")
+        payouts_populate_casinos([])
+        payouts_update_continue_button()
+        return
+    try:
+        casinos = refunds.scanCasinos(path)
+        payouts_populate_casinos(casinos)
+        payouts_status_label.configure(text="Status: File OK for current payout mode.")
+    except Exception as e:
+        logger.error("Re-scan casinos failed: %s", e)
+        payouts_status_label.configure(text="Status: Failed to read casinos from file.")
+
+
 def payouts_browse():
     filepath = filedialog.askopenfilename(
         title="Select xlsx file",
@@ -634,7 +669,9 @@ def payouts_browse():
 
     # FIX #2: isExcelValid can crash if "Per Game" sheet is missing
     try:
-        valid = refunds.isExcelValid(filepath)
+        valid, err = refunds.isExcelValid(
+            filepath, require_transaction_ids=payouts_require_transaction_ids()
+        )
     except Exception as e:
         logger.error("Failed to validate Excel file %s: %s", filepath, e)
         payouts_status_label.configure(text="Status: Could not read file.")
@@ -645,7 +682,7 @@ def payouts_browse():
 
     if not valid:
         logger.warning("Excel file failed validation: %s", filepath)
-        payouts_status_label.configure(text="Status: Invalid file. Please select another.")
+        payouts_status_label.configure(text=f"Status: {err or 'Invalid file. Please select another.'}")
         payouts_selected_file["path"] = None
         payouts_populate_casinos([])
         payouts_update_continue_button()
@@ -801,6 +838,13 @@ def payouts_continue():
         return
 
     excelFileLocation = payouts_selected_file["path"]
+    ok, err = refunds.isExcelValid(
+        excelFileLocation, require_transaction_ids=payouts_require_transaction_ids()
+    )
+    if not ok:
+        logger.warning("Payout continue blocked: %s", err)
+        payouts_status_label.configure(text=f"Status: {err or 'Invalid Excel for this mode.'}")
+        return
     fullName = payouts_name_entry.get().strip()
     description = payouts_reason_textbox.get("1.0", "end").strip()
     tableNumber = payouts_table_entry.get().strip()
@@ -847,6 +891,14 @@ for widget in [payouts_table_entry, payouts_game_timestamp_entry, payouts_game_i
 
 payouts_reason_textbox.bind("<KeyRelease>", lambda e: payouts_update_continue_button())
 payouts_related_var.trace_add("write", lambda *a: payouts_update_continue_button())
+
+
+def payouts_on_payout_mode_change(*_):
+    payouts_revalidate_selected_file()
+    payouts_update_continue_button()
+
+
+payouts_mode_var.trace_add("write", payouts_on_payout_mode_change)
 
 payouts_continue_btn = ctk.CTkButton(
     payouts_outer,
