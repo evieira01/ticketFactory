@@ -649,7 +649,7 @@ def payouts_revalidate_selected_file():
         payouts_update_continue_button()
         return
     try:
-        casinos = refunds.scanCasinos(path)
+        casinos = refunds.scanCasinos(path, require_transaction_ids=payouts_require_transaction_ids())
         payouts_populate_casinos(casinos)
         payouts_status_label.configure(text="Status: File OK for current payout mode.")
     except Exception as e:
@@ -667,7 +667,7 @@ def payouts_browse():
 
     logger.info("File selected for payouts: %s", filepath)
 
-    # FIX #2: isExcelValid can crash if "Per Game" sheet is missing
+    # FIX #2: isExcelValid can throw if the workbook cannot be read
     try:
         valid, err = refunds.isExcelValid(
             filepath, require_transaction_ids=payouts_require_transaction_ids()
@@ -696,7 +696,7 @@ def payouts_browse():
     payouts_status_label.configure(text="Status: File selected.")
 
     try:
-        casinos = refunds.scanCasinos(filepath)
+        casinos = refunds.scanCasinos(filepath, require_transaction_ids=payouts_require_transaction_ids())
         logger.debug("Scanned %d casino(s) from file", len(casinos))
         payouts_populate_casinos(casinos)
     except Exception as e:
@@ -721,7 +721,7 @@ def payouts_refresh():
         payouts_update_continue_button()
         return
     try:
-        casinos = refunds.scanCasinos(path)
+        casinos = refunds.scanCasinos(path, require_transaction_ids=payouts_require_transaction_ids())
         logger.info("Refreshed casinos from file - %d found", len(casinos))
         payouts_populate_casinos(casinos)
         payouts_status_label.configure(text="Status: File refreshed.")
@@ -858,7 +858,13 @@ def payouts_continue():
 
     # FIX #1: wrap the two core calls so any exception surfaces to the user instead of crashing silently
     try:
-        code = refunds.generateDescriptions(excelFileLocation, selectedCasinos, fullName, description)
+        code = refunds.generateDescriptions(
+            excelFileLocation,
+            selectedCasinos,
+            fullName,
+            description,
+            require_transaction_ids=payouts_require_transaction_ids(),
+        )
         backend.sendPayouts(code, tableNumber, gameTimeStamp, gameID, relatedTo, link)
     except Exception as e:
         logger.error("Failed to process payouts: %s", e)

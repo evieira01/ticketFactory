@@ -7,7 +7,9 @@ logger = logging.getLogger(__name__)
 
 logger.debug("REFUNDS module loaded")
 
-SHEET_NAME = "Per Game"
+# Single-game payout templates use this sheet name. Multiple-games mode accepts any worksheet
+# with valid headers (non–Per Game sheets are tried first).
+SHEET_NAME_SINGLE = "Per Game"
 
 # Canonical column keys -> acceptable normalized header strings (lowercase, single spaces)
 HEADER_SYNONYMS = {
@@ -130,31 +132,79 @@ def is_player_data_row(casino_v, screen_v, player_id_v):
     return (not is_empty(screen_v)) or (not is_empty(player_id_v))
 
 
+def _is_per_game_sheet_title(name):
+    return normalize_header(name) == "per game"
+
+
+def _sheet_names_multi_game_preference(sheetnames):
+    """Prefer non–Per Game sheets so multi-game workbooks do not need a Per Game tab."""
+    non_per = [s for s in sheetnames if not _is_per_game_sheet_title(s)]
+    per_only = [s for s in sheetnames if _is_per_game_sheet_title(s)]
+    return non_per + per_only
+
+
+def _validate_payout_sheet(ws, require_transaction_ids):
+    """Returns (ok, error_message, colmap). colmap is always built when ws is usable."""
+    colmap = build_column_map(ws, header_row=1)
+    ok, msg = is_excel_headers_valid(colmap, require_transaction_ids)
+    if not ok:
+        return False, msg, colmap
+    if require_transaction_ids:
+        bad_rows = player_rows_missing_transaction_ids(ws, colmap, first_data_row=2)
+        if bad_rows:
+            sample = ", ".join(str(x) for x in bad_rows[:5])
+            extra = f" (+{len(bad_rows) - 5} more)" if len(bad_rows) > 5 else ""
+            msg = f"Multiple games: fill Transaction ID(s) on player rows (e.g. rows {sample}{extra})."
+            return False, msg, colmap
+    return True, None, colmap
+
+
+def select_payout_worksheet(wb, multiple_games: bool):
+    """
+    Pick the worksheet used for payout parsing/validation.
+    Returns (worksheet, colmap, None) on success, or (None, None, error_message).
+    """
+    if not multiple_games:
+        if SHEET_NAME_SINGLE not in wb.sheetnames:
+            return None, None, f"Missing sheet {SHEET_NAME_SINGLE!r}."
+        ws = wb[SHEET_NAME_SINGLE]
+        ok, err, colmap = _validate_payout_sheet(ws, require_transaction_ids=False)
+        if not ok:
+            return None, None, err
+        return ws, colmap, None
+
+    tried_labels = []
+    for name in _sheet_names_multi_game_preference(wb.sheetnames):
+        ws = wb[name]
+        ok, err, colmap = _validate_payout_sheet(ws, require_transaction_ids=True)
+        tried_labels.append(name)
+        if ok:
+            return ws, colmap, None
+    preview = ", ".join(repr(n) for n in tried_labels[:6])
+    more = f" (+{len(tried_labels) - 6} more)" if len(tried_labels) > 6 else ""
+    return (
+        None,
+        None,
+        f"No worksheet is valid for multiple games (need required columns and Transaction ID(s) on each player row). Tried: {preview}{more}.",
+    )
+
+
 def isExcelValid(excelFile, require_transaction_ids=False):
     """
-    Validate the Per Game sheet using header row column names (case-insensitive).
+    Validate payout data using header row column names (case-insensitive).
+    Single-game mode requires a sheet named "Per Game". Multiple-games mode uses the first
+    valid worksheet (Per Game is optional and only used if no other sheet qualifies).
     Returns (ok, error_message). error_message is None when ok is True.
     """
     logger.debug("Validating Excel file: %s", excelFile)
     wb = None
     try:
         wb = load_workbook(excelFile, data_only=True)
-        if SHEET_NAME not in wb.sheetnames:
-            return False, f"Missing sheet {SHEET_NAME!r}."
-        ws = wb[SHEET_NAME]
-        colmap = build_column_map(ws, header_row=1)
-        ok, msg = is_excel_headers_valid(colmap, require_transaction_ids)
-        if not ok:
-            logger.warning("Excel file failed validation: %s — %s", excelFile, msg)
-            return False, msg
-        if require_transaction_ids:
-            bad_rows = player_rows_missing_transaction_ids(ws, colmap, first_data_row=2)
-            if bad_rows:
-                sample = ", ".join(str(x) for x in bad_rows[:5])
-                extra = f" (+{len(bad_rows) - 5} more)" if len(bad_rows) > 5 else ""
-                msg = f"Multiple games: fill Transaction ID(s) on player rows (e.g. rows {sample}{extra})."
-                logger.warning("Excel file failed validation: %s — %s", excelFile, msg)
-                return False, msg
+        multiple = bool(require_transaction_ids)
+        _ws, _colmap, err = select_payout_worksheet(wb, multiple_games=multiple)
+        if err:
+            logger.warning("Excel file failed validation: %s — %s", excelFile, err)
+            return False, err
     except Exception as e:
         logger.warning("Could not validate workbook: %s", e)
         return False, str(e)
@@ -260,15 +310,13 @@ def construct_text(file_name, credit_rows, debit_rows, ws, colmap, ft, fullName)
     logger.debug("Finished writing file: %s", file_name)
 
 
-def scanCasinos(excelFile):
+def scanCasinos(excelFile, require_transaction_ids=False):
     logger.debug("Scanning casinos from file: %s", excelFile)
     wb = load_workbook(excelFile, data_only=True)
     try:
-        ws = wb[SHEET_NAME]
-        colmap = build_column_map(ws, header_row=1)
-        ok, _ = is_excel_headers_valid(colmap, require_transaction_ids=False)
-        if not ok:
-            logger.warning("scanCasinos: headers invalid, returning empty list")
+        ws, colmap, err = select_payout_worksheet(wb, multiple_games=bool(require_transaction_ids))
+        if err:
+            logger.warning("scanCasinos: %s", err)
             return []
         casinos = []
         seen = set()
@@ -292,7 +340,7 @@ def scanCasinos(excelFile):
         wb.close()
 
 
-def generateDescriptions(excelFile, ft, fullName, description):
+def generateDescriptions(excelFile, ft, fullName, description, require_transaction_ids=False):
     """
     excelFile : str
         Path to the Excel file containing the refund data.
@@ -306,17 +354,17 @@ def generateDescriptions(excelFile, ft, fullName, description):
     description : str
         Description for the payout
 
+    require_transaction_ids : bool
+        True for multiple-games mode (sheet need not be named Per Game).
 
     Returns -> A randomly generated folder name containing all produced .txt files.
     """
     logger.info("Starting generateDescriptions — file: %s, agent: %s", excelFile, fullName)
     wb = load_workbook(excelFile)
     try:
-        ws = wb[SHEET_NAME]
-        colmap = build_column_map(ws, header_row=1)
-        ok, err = is_excel_headers_valid(colmap, require_transaction_ids=False)
-        if not ok:
-            raise ValueError(err or "Invalid Excel headers")
+        ws, colmap, err = select_payout_worksheet(wb, multiple_games=bool(require_transaction_ids))
+        if err:
+            raise ValueError(err)
 
         folder_name = secrets.token_hex(10)
         os.makedirs(f"/factory/{folder_name}", exist_ok=True)
@@ -408,12 +456,12 @@ def generateDescriptions(excelFile, ft, fullName, description):
             else:
                 construct_text(file_name, credit_rows, debit_rows, ws, colmap, ft, fullName)
             casinos_processed += 1
+
+        logger.info(
+            "generateDescriptions complete — %d casino(s) processed, folder: %s",
+            casinos_processed,
+            folder_name,
+        )
+        return folder_name
     finally:
         wb.close()
-
-    logger.info(
-        "generateDescriptions complete — %d casino(s) processed, folder: %s",
-        casinos_processed,
-        folder_name,
-    )
-    return folder_name
