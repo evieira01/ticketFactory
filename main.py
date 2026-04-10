@@ -151,42 +151,6 @@ def show_tables_not_found_popup(missing_tables, had_success):
     popup.geometry(f"+{x}+{y}")
 
 
-def show_payout_jira_failed_popup(message: str):
-    """When refund .txt files exist but sendPayouts did not queue any Jira creates (or aborted)."""
-    logger.error("Payout Jira phase failed: %s", message)
-    popup = ctk.CTkToplevel(root)
-    popup.title("Payout — Jira not started")
-    popup.geometry("440x200")
-    popup.transient(root)
-    frame = ctk.CTkFrame(
-        popup,
-        fg_color=("gray90", "gray20"),
-        corner_radius=8,
-        border_width=1,
-        border_color=("gray70", "gray30"),
-    )
-    frame.pack(fill="both", expand=True, padx=10, pady=10)
-    ctk.CTkLabel(
-        frame,
-        text="Letters were generated, but Jira payout tickets were not sent.",
-        font=ctk.CTkFont(size=13, weight="bold"),
-        wraplength=400,
-        justify="center",
-    ).pack(pady=(12, 6), padx=10)
-    ctk.CTkLabel(
-        frame,
-        text=message,
-        font=ctk.CTkFont(size=12),
-        wraplength=400,
-        justify="left",
-    ).pack(pady=(0, 10), padx=12)
-    ctk.CTkButton(frame, text="OK", width=100, command=popup.destroy).pack(pady=(0, 12))
-    popup.update_idletasks()
-    x = root.winfo_x() + (root.winfo_width() - popup.winfo_reqwidth()) // 2
-    y = root.winfo_y() + (root.winfo_height() - popup.winfo_reqheight()) // 2
-    popup.geometry(f"+{x}+{y}")
-
-
 def update_pat_button():
     """
     PAT colors: red = empty, green = Jira /myself returned 200, orange = stored but not verified.
@@ -632,6 +596,7 @@ ctk.CTkButton(menu_content, text="Downtimes", width=220, height=48, font=ctk.CTk
 
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
 #girrafe-nipples Added location-picker data source placeholder and metadata helpers.
 def fetch_available_locations_from_aql():
     """
@@ -796,6 +761,9 @@ ctk.CTkLabel(
 ).pack()
 
 <<<<<<< HEAD
+=======
+
+>>>>>>> parent of 01b75a0 (first blood)
 =======
 
 >>>>>>> parent of 01b75a0 (first blood)
@@ -1397,7 +1365,7 @@ def payouts_continue():
     try:
         code = payouts_run_generate_descriptions()
         payouts_reveal_output_folder(code)
-        payout_send_result = backend.sendPayouts(
+        backend.sendPayouts(
             code,
             tableNumber,
             gameTimeStamp,
@@ -1411,18 +1379,6 @@ def payouts_continue():
         logger.error("Failed to process payouts: %s", e)
         payouts_status_label.configure(text=f"Status: Error - {e}")
         return
-
-    if payout_send_result.get("error") or payout_send_result.get("threads_started", 0) < 1:
-        msg = payout_send_result.get("error") or "No Jira payout threads were started."
-        payouts_status_label.configure(text=f"Status: {msg}")
-        show_payout_jira_failed_popup(msg)
-        return
-
-    logger.info(
-        "Payout Jira: queued %s thread(s) (%s file(s) on disk)",
-        payout_send_result.get("threads_started"),
-        payout_send_result.get("files_seen"),
-    )
 
     play_sound()
 

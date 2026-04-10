@@ -212,20 +212,6 @@ def normalize_payout_related_reference_url(related_to: str, link: str):
     return link
 
 
-def _parse_payout_timestamp_to_date(time_stamp: str):
-    """
-    Date part for Jira customfield_18156. Accepts '... UTC' explicitly so parsing does not rely on
-    platform-specific %Z handling for the literal 'UTC'.
-    """
-    ts = (time_stamp or "").strip()
-    if not ts:
-        raise ValueError("empty game timestamp")
-    if ts.upper().endswith(" UTC"):
-        core = ts[:-4].rstrip()
-        return datetime.strptime(core, "%Y-%m-%d %H:%M:%S").date()
-    return datetime.strptime(ts, "%Y-%m-%d %H:%M:%S %Z").date()
-
-
 def build_payout_batch_filter_url(related_to: str, link: str):
     """
     One issues navigator URL listing all Payout issues tied to the same related reference
@@ -572,51 +558,27 @@ def sendPayouts(
     """
     title: optional Jira summary (multiple-games flow). Passed through to payoutRequest as summary.
 
-    After all payout threads finish, opens a single SDSYNC issues filter (by related Jira/TTS link)
-    only if at least one payout thread was started.
-
-    Returns:
-        dict with keys threads_started (int), files_seen (int), files_skipped_unknown_casino (int),
-        error (str | None). If error is set or threads_started == 0, no Jira creates were queued.
+    After all payout threads finish, always opens a single SDSYNC issues filter (by related Jira/TTS link).
+    If open_each_issue_tab is True, each successful Jira create also opens its browse URL (many tabs).
     """
-    result = {
-        "threads_started": 0,
-        "files_seen": 0,
-        "files_skipped_unknown_casino": 0,
-        "error": None,
-    }
     timeNow = datetime.now(timezone.utc)
     currentTable, currentGF = getTable(table)
     if currentTable == -1:
-        result["error"] = f"Table '{table}' was not found. Check the studio table number."
         logger.error("sendPayouts aborted - table '%s' not found", table)
-        return result
-    try:
-        dateEvent = _parse_payout_timestamp_to_date(timeStamp)
-    except ValueError as e:
-        result["error"] = (
-            "Game timestamp must be: YYYY-MM-DD HH:MM:SS UTC (example: 2026-04-06 14:30:00 UTC)."
-        )
-        logger.error("sendPayouts aborted - bad timestamp %r: %s", timeStamp, e)
-        return result
+        return
+    dateEvent = datetime.strptime(timeStamp, "%Y-%m-%d %H:%M:%S %Z").date()
     shift = get_shift(timeNow)
     dateNow = timeNow.date()
     logger.info("Request to create payouts %s", code)
     factory_root = Path(os.environ.get("TICKET_FACTORY_REFUND_DIR", "/factory"))
     folder = factory_root / code
     if not folder.exists():
-        result["error"] = (
-            f"Refund output folder was not found: {folder}. "
-            "If you use TICKET_FACTORY_REFUND_DIR, it must match where letters were written."
-        )
         logger.error("sendPayouts aborted - folder not found: %s", folder)
-        return result
+        return
     files = list(folder.glob("*.txt"))
-    result["files_seen"] = len(files)
     if not files:
-        result["error"] = f"No .txt refund files in folder: {folder}"
         logger.warning("sendPayouts - no .txt files found in folder: %s", folder)
-        return result
+        return
     threads = []
     for file in files:
         transformed = payout_filename_stem_to_casino_lookup_key(file.stem)
@@ -624,7 +586,6 @@ def sendPayouts(
             content = f.read()
         casinoCode = getCasinoCode(transformed)
         if casinoCode == -1:
-            result["files_skipped_unknown_casino"] += 1
             logger.error("Skipping %s - no casino code found for '%s'", file, transformed)
             continue
         logger.debug("Scanned %s", file)
@@ -646,22 +607,9 @@ def sendPayouts(
             ),
         )
         threads.append(thread)
-        result["threads_started"] += 1
         logger.debug("Spawning thread for payout on file %s", file)
         time.sleep(0.5)
         thread.start()
-
-    if not threads:
-        result["error"] = (
-            "Refund .txt files were created, but no Jira payouts were started — "
-            "no casino name matched casinos.csv (check spelling vs Excel / FT prefix)."
-        )
-        logger.error(
-            "sendPayouts: %d file(s) in %s but all skipped (unknown casino)",
-            len(files),
-            folder,
-        )
-        return result
 
     def _open_batch_filter_when_done():
         for t in threads:
@@ -674,7 +622,6 @@ def sendPayouts(
             logger.warning("Could not build payout batch filter URL (related link empty or invalid)")
 
     threading.Thread(target=_open_batch_filter_when_done, daemon=True).start()
-    return result
 
 
 def getTable(x):
