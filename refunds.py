@@ -4,7 +4,7 @@ import re
 import secrets
 import logging
 
-from EzBulk import parse_amount
+from EzBulk import format_amount_2dp, parse_amount
 
 logger = logging.getLogger(__name__)
 
@@ -435,7 +435,7 @@ def construct_text(
             file.write(header + ":\n\n")
             for row_idx in credit_rows:
                 fdict = _row_fields(ws, row_idx, colmap)
-                fdict["refund_display"] = fdict["refund_raw"]
+                fdict["refund_display"] = format_amount_2dp(parse_amount(fdict["refund_raw"]))
                 write_player_info(
                     file,
                     fdict,
@@ -453,7 +453,7 @@ def construct_text(
             )
             for row_idx in debit_rows:
                 fdict = _row_fields(ws, row_idx, colmap)
-                fdict["refund_display"] = -parse_amount(fdict["refund_raw"])
+                fdict["refund_display"] = format_amount_2dp(parse_amount(fdict["refund_raw"]))
                 write_player_info(
                     file,
                     fdict,
