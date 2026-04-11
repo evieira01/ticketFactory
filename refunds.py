@@ -4,6 +4,8 @@ import re
 import secrets
 import logging
 
+from EzBulk import parse_amount
+
 logger = logging.getLogger(__name__)
 
 logger.debug("REFUNDS module loaded")
@@ -126,12 +128,6 @@ def clean_casino_key(name):
 
 def is_empty(value):
     return value is None or str(value).strip() == ""
-
-
-def parse_amount(value):
-    if value is None:
-        return 0
-    return float(str(value).replace(",", "").strip())
 
 
 def normalize_header(value):
