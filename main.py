@@ -710,7 +710,7 @@ def payouts_recheck_excel_file():
     if not path:
         payouts_selected_file["excel_ok"] = False
         payouts_status_label.configure(text="Status: No file selected.")
-        payouts_update_continue_button()
+        payouts_update_action_buttons()
         return
     if not os.path.exists(path):
         logger.warning("Excel path no longer exists: %s", path)
@@ -719,7 +719,7 @@ def payouts_recheck_excel_file():
         payouts_set_file_entry_text(None)
         payouts_set_casino_list([])
         payouts_status_label.configure(text="Status: File no longer found on disk.")
-        payouts_update_continue_button()
+        payouts_update_action_buttons()
         return
     try:
         ok, err = refunds.isExcelValid(path, require_transaction_ids=payouts_require_transaction_ids())
@@ -728,13 +728,13 @@ def payouts_recheck_excel_file():
         payouts_selected_file["excel_ok"] = False
         payouts_status_label.configure(text="Status: Could not read file.")
         payouts_set_casino_list([])
-        payouts_update_continue_button()
+        payouts_update_action_buttons()
         return
     if not ok:
         payouts_selected_file["excel_ok"] = False
         payouts_status_label.configure(text=f"Status: {err or 'Invalid file; use Refresh.'}")
         payouts_set_casino_list([])
-        payouts_update_continue_button()
+        payouts_update_action_buttons()
         return
     payouts_selected_file["excel_ok"] = True
     try:
@@ -746,7 +746,7 @@ def payouts_recheck_excel_file():
         payouts_selected_file["excel_ok"] = False
         payouts_status_label.configure(text="Status: Failed to read casinos from file.")
         payouts_set_casino_list([])
-    payouts_update_continue_button()
+    payouts_update_action_buttons()
 
 
 def payouts_browse():
@@ -962,11 +962,21 @@ def payouts_fields_valid():
     return True
 
 
-def payouts_update_continue_button():
-    if payouts_fields_valid():
-        payouts_continue_btn.configure(state="normal")
-    else:
-        payouts_continue_btn.configure(state="disabled")
+def payouts_files_only_fields_valid():
+    if not payouts_selected_file["path"] or not payouts_selected_file.get("excel_ok"):
+        return False
+    if not payouts_name_entry.get().strip():
+        return False
+    if not payouts_reason_textbox.get("1.0", "end").strip():
+        return False
+    return True
+
+
+def payouts_update_action_buttons():
+    payouts_files_only_btn.configure(
+        state="normal" if payouts_files_only_fields_valid() else "disabled"
+    )
+    payouts_continue_btn.configure(state="normal" if payouts_fields_valid() else "disabled")
 
 
 def payouts_continue():
@@ -982,7 +992,7 @@ def payouts_continue():
         logger.warning("Payout continue blocked: %s", err)
         payouts_selected_file["excel_ok"] = False
         payouts_status_label.configure(text=f"Status: {err or 'Invalid file; use Refresh.'}")
-        payouts_update_continue_button()
+        payouts_update_action_buttons()
         return
     fullName = payouts_name_entry.get().strip()
     description = payouts_reason_textbox.get("1.0", "end").strip()
@@ -1032,16 +1042,81 @@ def payouts_continue():
     payouts_reason_textbox.delete("1.0", "end")
     payouts_related_entry.delete(0, "end")
     payouts_related_var.set("jira")
-    payouts_update_continue_button()
+    payouts_update_action_buttons()
     logger.info("Payout flow completed successfully, fields cleared")
+
+
+def payouts_files_only():
+    if not payouts_files_only_fields_valid():
+        logger.warning("payouts_files_only called with invalid fields, aborting")
+        return
+
+    excelFileLocation = payouts_selected_file["path"]
+    ok, err = refunds.isExcelValid(
+        excelFileLocation, require_transaction_ids=payouts_require_transaction_ids()
+    )
+    if not ok:
+        logger.warning("Payout files-only blocked: %s", err)
+        payouts_selected_file["excel_ok"] = False
+        payouts_status_label.configure(text=f"Status: {err or 'Invalid file; use Refresh.'}")
+        payouts_update_action_buttons()
+        return
+
+    fullName = payouts_name_entry.get().strip()
+    description = payouts_reason_textbox.get("1.0", "end").strip()
+    logger.info("Payout files-only - agent: %s", fullName)
+
+    try:
+        code = refunds.generateDescriptions(
+            excelFileLocation,
+            sorted(payouts_ft_selected),
+            fullName,
+            description,
+            require_transaction_ids=payouts_require_transaction_ids(),
+            transaction_ids_casinos=sorted(payouts_tx_selected),
+        )
+    except Exception as e:
+        logger.error("Failed to generate payout text files: %s", e)
+        payouts_status_label.configure(text=f"Status: Error - {e}")
+        return
+
+    play_sound()
+    payouts_status_label.configure(text=f"Status: Text files created (folder {code}).")
+    logger.info("Payout files-only completed, folder %s", code)
+
+
+payouts_actions_row = ctk.CTkFrame(payouts_outer, fg_color="transparent")
+payouts_actions_row.pack(pady=(10, 5))
+
+payouts_files_only_btn = ctk.CTkButton(
+    payouts_actions_row,
+    text="Files Only",
+    corner_radius=20,
+    width=160,
+    height=45,
+    state="disabled",
+    command=payouts_files_only,
+)
+payouts_files_only_btn.pack(side="left", padx=(0, 10))
+
+payouts_continue_btn = ctk.CTkButton(
+    payouts_actions_row,
+    text="Files+Tickets",
+    corner_radius=20,
+    width=160,
+    height=45,
+    state="disabled",
+    command=payouts_continue,
+)
+payouts_continue_btn.pack(side="left")
 
 
 for widget in [payouts_table_entry, payouts_game_timestamp_entry, payouts_game_id_entry,
                payouts_name_entry, payouts_related_entry]:
-    widget.bind("<KeyRelease>", lambda e: payouts_update_continue_button())
+    widget.bind("<KeyRelease>", lambda e: payouts_update_action_buttons())
 
-payouts_reason_textbox.bind("<KeyRelease>", lambda e: payouts_update_continue_button())
-payouts_related_var.trace_add("write", lambda *a: payouts_update_continue_button())
+payouts_reason_textbox.bind("<KeyRelease>", lambda e: payouts_update_action_buttons())
+payouts_related_var.trace_add("write", lambda *a: payouts_update_action_buttons())
 
 
 def payouts_on_payout_mode_change(*_):
@@ -1049,17 +1124,6 @@ def payouts_on_payout_mode_change(*_):
 
 
 payouts_mode_var.trace_add("write", payouts_on_payout_mode_change)
-
-payouts_continue_btn = ctk.CTkButton(
-    payouts_outer,
-    text="Continue",
-    corner_radius=20,
-    width=160,
-    height=45,
-    state="disabled",
-    command=payouts_continue,
-)
-payouts_continue_btn.pack(pady=(10, 5))
 
 
 # ------------------ INIT ------------------ #
