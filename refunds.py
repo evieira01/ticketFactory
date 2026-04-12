@@ -116,9 +116,29 @@ def is_empty(value):
 
 
 def parse_amount(value):
+    """
+    Parse a monetary cell: plain numbers, or strings with labels/currency
+    (e.g. 'Amount to credit 152.00 EUR', 'EUR 10.50'). Same behavior as EzBulk.parse_amount.
+    """
     if value is None:
-        return 0
-    return float(str(value).replace(",", "").strip())
+        return 0.0
+    if isinstance(value, (int, float)):
+        return float(value)
+    s = str(value).strip()
+    if not s:
+        return 0.0
+    normalized = s.replace(",", "")
+    try:
+        return float(normalized)
+    except ValueError:
+        pass
+    m = re.search(r"-?\d+(?:\.\d+)?", normalized)
+    if m:
+        try:
+            return float(m.group(0))
+        except ValueError:
+            return 0.0
+    return 0.0
 
 
 def format_amount_2dp(value):
