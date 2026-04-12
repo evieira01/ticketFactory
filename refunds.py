@@ -115,12 +115,6 @@ def is_empty(value):
     return value is None or str(value).strip() == ""
 
 
-# Refund cells may be numbers or prose templates. Whole-word "debit" / "credit" picks the
-# letter section (same behavior as the legacy bulk tool); plain values use numeric sign.
-_REFUND_DEBIT_WORD = re.compile(r"\bdebit\b", re.IGNORECASE)
-_REFUND_CREDIT_WORD = re.compile(r"\bcredit\b", re.IGNORECASE)
-
-
 def parse_amount(value):
     """Parse a monetary cell: plain numbers, or strings with labels/currency."""
     if value is None:
@@ -153,43 +147,68 @@ def format_amount_2dp(value):
     return f"{parse_amount(value):.2f}"
 
 
-def payout_refund_kind_and_amount(value):
+def format_stake_for_letter(value):
+    """Stake line in payout letters — matches EzBulk write_template_info ({:.2f})."""
+    if is_empty(value):
+        return "-"
+    return f"{parse_amount(value):.2f}"
+
+
+def sanitize_transaction_ids_for_letter(value):
     """
-    Classify refund column for credit vs debit; return (kind, magnitude) with magnitude >= 0.
-    Strings: word 'debit' => debit, word 'credit' => credit (if both, earlier word wins).
-    Numbers: sign only (negative => debit). No prose words => sign of parsed number.
+    Match EzBulk write_template_info: strip [, ], ', split on commas, rejoin cleanly.
     """
     if value is None:
-        return (None, 0.0)
-    if isinstance(value, (int, float)):
-        v = float(value)
-        if v == 0.0:
-            return (None, 0.0)
-        if v < 0:
-            return ("debit", abs(v))
-        return ("credit", v)
-
+        return ""
+    if isinstance(value, (list, tuple)):
+        parts = [str(x).strip() for x in value if str(x).strip()]
+        return ", ".join(parts)
     s = str(value).strip()
     if not s:
+        return ""
+    for ch in "[]'":
+        s = s.replace(ch, "")
+    parts = [p.strip() for p in s.split(",")]
+    parts = [p for p in parts if p]
+    return ", ".join(parts)
+
+
+def refund_signed_numeric(value):
+    """
+    Signed refund amount for credit vs debit grouping (mirrors EzBulk.extract_numeric_value).
+    Positive => credit, negative => debit. Prose with 'credit' / 'debit' forces sign on magnitude.
+    """
+    if value is None:
+        return 0.0
+    if isinstance(value, (int, float)):
+        return float(value)
+    s = str(value).strip().lower()
+    if not s or s in {"nan", "none"}:
+        return 0.0
+    cleaned = re.sub(r"[^0-9,.-]", "", s)
+    if "," in cleaned and "." in cleaned:
+        cleaned = cleaned.replace(",", "")
+    elif "," in cleaned and "." not in cleaned:
+        cleaned = cleaned.replace(",", ".")
+    match = re.search(r"-?\d+(?:\.\d+)?", cleaned)
+    if not match:
+        return 0.0
+    raw = float(match.group())
+    if "credit" in s:
+        return abs(raw)
+    if "debit" in s:
+        return -abs(raw)
+    return raw
+
+
+def payout_refund_kind_and_amount(value):
+    """Classify refund column; return (kind, magnitude) with magnitude >= 0."""
+    n = refund_signed_numeric(value)
+    if n == 0.0:
         return (None, 0.0)
-
-    mag = abs(parse_amount(s))
-    if mag == 0.0:
-        return (None, 0.0)
-
-    d = _REFUND_DEBIT_WORD.search(s)
-    c = _REFUND_CREDIT_WORD.search(s)
-    if d and not c:
-        return ("debit", mag)
-    if c and not d:
-        return ("credit", mag)
-    if d and c:
-        return ("debit", mag) if d.start() < c.start() else ("credit", mag)
-
-    signed = parse_amount(s)
-    if signed < 0:
-        return ("debit", abs(signed))
-    return ("credit", mag)
+    if n < 0:
+        return ("debit", abs(n))
+    return ("credit", n)
 
 
 def normalize_header(value):
@@ -434,8 +453,12 @@ def write_player_info(
         file.write(f"Player Game ID: {safe(fields.get('player_game_id'))}\n")
     txn = fields.get("transaction_ids")
     if include_transaction_ids and not is_empty(txn):
-        file.write(f"Transaction ID(s): {safe(txn)}\n")
-    file.write(f"Amount of stake: {safe(fields.get('stake'))} {safe(fields.get('currency'))}\n")
+        txn_clean = sanitize_transaction_ids_for_letter(txn)
+        if txn_clean:
+            file.write(f"Transaction ID(s): {txn_clean}\n")
+    file.write(
+        f"Amount of stake: {format_stake_for_letter(fields.get('stake'))} {safe(fields.get('currency'))}\n"
+    )
     file.write(f"{amount_label}: {safe(fields.get('refund_display'))} {safe(fields.get('currency'))}\n\n")
 
 
@@ -484,12 +507,13 @@ def construct_text(
     with open(file_name, "a", encoding="utf-8") as file:
         if credit_rows:
             logger.debug("Casino '%s' FT status: %s", casino_name, is_ft)
-            header = (
-                "Following players were credited in order to correct the game outcome:"
+            credit_header = (
+                "\nPlease note that the following players were credited according to the correct outcome of the game:\n\n"
                 if is_ft
-                else "Please decide whether you would like to proceed with crediting the player in order to correct the game outcome"
+                else "\nPlease decide whether you would like to proceed with the following transactions to the players in order to correct the game outcome:\n\n"
             )
-            file.write(header + ":\n\n")
+            file.write(credit_header)
+            credit_amount_label = "Amount credited" if is_ft else "Amount to credit"
             for row_idx in credit_rows:
                 fdict = _row_fields(ws, row_idx, colmap)
                 _kind, mag = payout_refund_kind_and_amount(fdict["refund_raw"])
@@ -497,14 +521,14 @@ def construct_text(
                 write_player_info(
                     file,
                     fdict,
-                    amount_label="Amount to credit",
+                    amount_label=credit_amount_label,
                     include_transaction_ids=include_tx,
                     multiple_games=multiple_games,
                 )
         if debit_rows:
             logger.debug("Writing %d debit row(s) for casino '%s'", len(debit_rows), casino_name)
             file.write(
-                "Please decide if you would like to proceed with debiting the players who won according to the invalid game outcome:\n\n"
+                "\nPlease decide if you would like to debit the following customer(s) in order to correct the game outcome:\n\n"
             )
             for row_idx in debit_rows:
                 fdict = _row_fields(ws, row_idx, colmap)
@@ -517,9 +541,8 @@ def construct_text(
                     include_transaction_ids=include_tx,
                     multiple_games=multiple_games,
                 )
-        file.write("We apologize for the inconvenience.\n")
-        file.write("Regards,\n")
-        file.write(f"{fullName} | Service Support Specialist")
+        file.write("\nWe apologize for the inconvenience.\n\nBest regards,\n\n")
+        file.write(f"{fullName} | Service Support Specialist\n")
     logger.debug("Finished writing file: %s", file_name)
 
 
