@@ -115,11 +115,14 @@ def is_empty(value):
     return value is None or str(value).strip() == ""
 
 
+# Refund cells may be numbers or prose templates. Whole-word "debit" / "credit" picks the
+# letter section (same behavior as the legacy bulk tool); plain values use numeric sign.
+_REFUND_DEBIT_WORD = re.compile(r"\bdebit\b", re.IGNORECASE)
+_REFUND_CREDIT_WORD = re.compile(r"\bcredit\b", re.IGNORECASE)
+
+
 def parse_amount(value):
-    """
-    Parse a monetary cell: plain numbers, or strings with labels/currency
-    (e.g. 'Amount to credit 152.00 EUR', 'EUR 10.50'). Same behavior as EzBulk.parse_amount.
-    """
+    """Parse a monetary cell: plain numbers, or strings with labels/currency."""
     if value is None:
         return 0.0
     if isinstance(value, (int, float)):
@@ -142,14 +145,51 @@ def parse_amount(value):
 
 
 def format_amount_2dp(value):
-    """Format payout amounts for .txt output (2 decimal places), matching prior EzBulk-style output."""
+    """Format amount for payout .txt lines (2 decimal places)."""
     if value is None:
         return "0.00"
     if isinstance(value, (int, float)):
-        n = float(value)
-    else:
-        n = parse_amount(value)
-    return f"{n:.2f}"
+        return f"{float(value):.2f}"
+    return f"{parse_amount(value):.2f}"
+
+
+def payout_refund_kind_and_amount(value):
+    """
+    Classify refund column for credit vs debit; return (kind, magnitude) with magnitude >= 0.
+    Strings: word 'debit' => debit, word 'credit' => credit (if both, earlier word wins).
+    Numbers: sign only (negative => debit). No prose words => sign of parsed number.
+    """
+    if value is None:
+        return (None, 0.0)
+    if isinstance(value, (int, float)):
+        v = float(value)
+        if v == 0.0:
+            return (None, 0.0)
+        if v < 0:
+            return ("debit", abs(v))
+        return ("credit", v)
+
+    s = str(value).strip()
+    if not s:
+        return (None, 0.0)
+
+    mag = abs(parse_amount(s))
+    if mag == 0.0:
+        return (None, 0.0)
+
+    d = _REFUND_DEBIT_WORD.search(s)
+    c = _REFUND_CREDIT_WORD.search(s)
+    if d and not c:
+        return ("debit", mag)
+    if c and not d:
+        return ("credit", mag)
+    if d and c:
+        return ("debit", mag) if d.start() < c.start() else ("credit", mag)
+
+    signed = parse_amount(s)
+    if signed < 0:
+        return ("debit", abs(signed))
+    return ("credit", mag)
 
 
 def normalize_header(value):
@@ -452,7 +492,8 @@ def construct_text(
             file.write(header + ":\n\n")
             for row_idx in credit_rows:
                 fdict = _row_fields(ws, row_idx, colmap)
-                fdict["refund_display"] = format_amount_2dp(parse_amount(fdict["refund_raw"]))
+                _kind, mag = payout_refund_kind_and_amount(fdict["refund_raw"])
+                fdict["refund_display"] = format_amount_2dp(mag)
                 write_player_info(
                     file,
                     fdict,
@@ -467,7 +508,8 @@ def construct_text(
             )
             for row_idx in debit_rows:
                 fdict = _row_fields(ws, row_idx, colmap)
-                fdict["refund_display"] = format_amount_2dp(parse_amount(fdict["refund_raw"]))
+                _kind, mag = payout_refund_kind_and_amount(fdict["refund_raw"])
+                fdict["refund_display"] = format_amount_2dp(mag)
                 write_player_info(
                     file,
                     fdict,
@@ -569,7 +611,7 @@ def generateDescriptions(
             s = _cell(ws, row_idx, colmap, "screen_name")
             p = _cell(ws, row_idx, colmap, "player_id")
             refund_cell = _cell(ws, row_idx, colmap, "player_refund")
-            amount = parse_amount(refund_cell)
+            refund_kind, _refund_mag = payout_refund_kind_and_amount(refund_cell)
 
             if is_row_end(c, s, p):
                 if current_casino:
@@ -658,14 +700,14 @@ def generateDescriptions(
                 else:
                     ws.cell(row=row_idx, column=casino_col).value = current_casino
 
-                if amount > 0:
-                    logger.debug("Row %d — credit row (amount: %s)", row_idx, amount)
+                if refund_kind == "credit":
+                    logger.debug("Row %d — credit row", row_idx)
                     credit_rows.append(row_idx)
-                elif amount < 0:
-                    logger.debug("Row %d — debit row (amount: %s)", row_idx, amount)
+                elif refund_kind == "debit":
+                    logger.debug("Row %d — debit row", row_idx)
                     debit_rows.append(row_idx)
                 else:
-                    logger.warning("Row %d — player row with zero or unparseable amount, skipping", row_idx)
+                    logger.warning("Row %d — player row with zero or unparseable refund, skipping", row_idx)
 
         if current_casino and file_name:
             logger.debug("End of sheet, finalizing last casino '%s'", current_casino)
