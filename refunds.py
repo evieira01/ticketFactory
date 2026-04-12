@@ -419,7 +419,7 @@ def new_casino(casino_name, output, description):
     with open(file_name, "w", encoding="utf-8") as file:
         file.write("Dear Casino Team,\n\n")
         file.write("We would like to inform you about the following situation:\n\n")
-        file.write(f"{description}\n\n")
+        file.write(f"{description}\n")
     logger.info("Created casino file: %s", file_name)
     return file_name
 
