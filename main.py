@@ -962,7 +962,7 @@ def payouts_fields_valid():
     return True
 
 
-def payouts_files_only_fields_valid():
+def payouts_fields_valid_for_files_only():
     if not payouts_selected_file["path"] or not payouts_selected_file.get("excel_ok"):
         return False
     if not payouts_name_entry.get().strip():
@@ -973,9 +973,7 @@ def payouts_files_only_fields_valid():
 
 
 def payouts_update_action_buttons():
-    payouts_files_only_btn.configure(
-        state="normal" if payouts_files_only_fields_valid() else "disabled"
-    )
+    payouts_files_only_btn.configure(state="normal" if payouts_fields_valid_for_files_only() else "disabled")
     payouts_continue_btn.configure(state="normal" if payouts_fields_valid() else "disabled")
 
 
@@ -1047,7 +1045,7 @@ def payouts_continue():
 
 
 def payouts_files_only():
-    if not payouts_files_only_fields_valid():
+    if not payouts_fields_valid_for_files_only():
         logger.warning("payouts_files_only called with invalid fields, aborting")
         return
 
@@ -1064,7 +1062,7 @@ def payouts_files_only():
 
     fullName = payouts_name_entry.get().strip()
     description = payouts_reason_textbox.get("1.0", "end").strip()
-    logger.info("Payout files-only - agent: %s", fullName)
+    logger.info("Payout files-only — agent: %s", fullName)
 
     try:
         code = refunds.generateDescriptions(
@@ -1081,34 +1079,9 @@ def payouts_files_only():
         return
 
     play_sound()
-    payouts_status_label.configure(text=f"Status: Text files created (folder {code}).")
-    logger.info("Payout files-only completed, folder %s", code)
-
-
-payouts_actions_row = ctk.CTkFrame(payouts_outer, fg_color="transparent")
-payouts_actions_row.pack(pady=(10, 5))
-
-payouts_files_only_btn = ctk.CTkButton(
-    payouts_actions_row,
-    text="Files Only",
-    corner_radius=20,
-    width=160,
-    height=45,
-    state="disabled",
-    command=payouts_files_only,
-)
-payouts_files_only_btn.pack(side="left", padx=(0, 10))
-
-payouts_continue_btn = ctk.CTkButton(
-    payouts_actions_row,
-    text="Files+Tickets",
-    corner_radius=20,
-    width=160,
-    height=45,
-    state="disabled",
-    command=payouts_continue,
-)
-payouts_continue_btn.pack(side="left")
+    payouts_status_label.configure(text=f"Status: .txt files created in /factory/{code}/ (tickets not sent).")
+    payouts_update_action_buttons()
+    logger.info("Payout files-only completed, folder: %s", code)
 
 
 for widget in [payouts_table_entry, payouts_game_timestamp_entry, payouts_game_id_entry,
@@ -1117,6 +1090,30 @@ for widget in [payouts_table_entry, payouts_game_timestamp_entry, payouts_game_i
 
 payouts_reason_textbox.bind("<KeyRelease>", lambda e: payouts_update_action_buttons())
 payouts_related_var.trace_add("write", lambda *a: payouts_update_action_buttons())
+
+
+payouts_buttons_row = ctk.CTkFrame(payouts_outer, fg_color="transparent")
+payouts_files_only_btn = ctk.CTkButton(
+    payouts_buttons_row,
+    text="Files only",
+    corner_radius=20,
+    width=160,
+    height=45,
+    state="disabled",
+    command=payouts_files_only,
+)
+payouts_continue_btn = ctk.CTkButton(
+    payouts_buttons_row,
+    text="Continue",
+    corner_radius=20,
+    width=160,
+    height=45,
+    state="disabled",
+    command=payouts_continue,
+)
+payouts_files_only_btn.pack(side="left", padx=(0, 10))
+payouts_continue_btn.pack(side="left")
+payouts_buttons_row.pack(pady=(10, 5))
 
 
 def payouts_on_payout_mode_change(*_):

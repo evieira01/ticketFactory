@@ -4,8 +4,6 @@ import re
 import secrets
 import logging
 
-from EzBulk import format_amount_2dp, parse_amount
-
 logger = logging.getLogger(__name__)
 
 logger.debug("REFUNDS module loaded")
@@ -66,21 +64,8 @@ _MISSING_COLUMN_MESSAGE_ORDER = (
     "player_stake",
     "player_refund",
     "transaction_ids",
-    "game_round_ids",
+    "player_game_id",
 )
-
-
-def _find_multi_only_game_round_ids_column(ws, header_row=1):
-    """
-    Multiple-games only: column whose header normalizes to 'game round ids' (e.g. 'Game Round IDs').
-    Does not use HEADER_SYNONYMS / build_column_map — single-game code is untouched.
-    """
-    max_col = ws.max_column or 0
-    for c in range(1, max_col + 1):
-        nh = normalize_header(ws.cell(header_row, c).value)
-        if nh == "game round ids":
-            return c
-    return None
 
 
 def _payout_column_short_label(canonical_key: str, multiple_games: bool) -> str:
@@ -93,7 +78,7 @@ def _payout_column_short_label(canonical_key: str, multiple_games: bool) -> str:
         "currency": "Currency",
         "player_refund": "Refund",
         "transaction_ids": "Transactions",
-        "game_round_ids": "Game Round IDs",
+        "player_game_id": "Game Round IDs" if multiple_games else "Player Game ID",
     }[canonical_key]
 
 
@@ -128,6 +113,23 @@ def clean_casino_key(name):
 
 def is_empty(value):
     return value is None or str(value).strip() == ""
+
+
+def parse_amount(value):
+    if value is None:
+        return 0
+    return float(str(value).replace(",", "").strip())
+
+
+def format_amount_2dp(value):
+    """Format payout amounts for .txt output (2 decimal places), matching prior EzBulk-style output."""
+    if value is None:
+        return "0.00"
+    if isinstance(value, (int, float)):
+        n = float(value)
+    else:
+        n = parse_amount(value)
+    return f"{n:.2f}"
 
 
 def normalize_header(value):
@@ -168,11 +170,10 @@ def _cell(ws, row_idx, colmap, key):
 def is_excel_headers_valid(colmap, require_transaction_ids):
     multiple_games = bool(require_transaction_ids)
     missing = [k for k in REQUIRED_FOR_PAYOUT if k not in colmap]
-    if require_transaction_ids:
-        if "transaction_ids" not in colmap:
-            missing.append("transaction_ids")
-        if "game_round_ids" not in colmap:
-            missing.append("game_round_ids")
+    if require_transaction_ids and "transaction_ids" not in colmap:
+        missing.append("transaction_ids")
+    if require_transaction_ids and "player_game_id" not in colmap:
+        missing.append("player_game_id")
     if missing:
         return False, format_missing_columns_user_message(missing, multiple_games)
     return True, None
@@ -200,8 +201,9 @@ def player_rows_missing_transaction_ids(ws, colmap, first_data_row=2):
 
 
 def player_rows_missing_game_round_ids(ws, colmap, first_data_row=2):
-    """Multiple-games validation only (colmap must include game_round_ids)."""
-    if "game_round_ids" not in colmap:
+    """Player rows with empty Game Round IDs / player game id cell (multiple-games payout sheets)."""
+    gid_col = colmap.get("player_game_id")
+    if gid_col is None:
         return []
     missing = []
     for r in range(first_data_row, (ws.max_row or 0) + 1):
@@ -214,7 +216,7 @@ def player_rows_missing_game_round_ids(ws, colmap, first_data_row=2):
             continue
         if not is_player_data_row(c, s, p):
             continue
-        if is_empty(_cell(ws, r, colmap, "game_round_ids")):
+        if is_empty(_cell(ws, r, colmap, "player_game_id")):
             missing.append(r)
     return missing
 
@@ -249,10 +251,6 @@ def _sheet_names_multi_game_preference(sheetnames):
 def _validate_payout_sheet(ws, require_transaction_ids):
     """Returns (ok, error_message, colmap). colmap is always built when ws is usable."""
     colmap = build_column_map(ws, header_row=1)
-    if require_transaction_ids:
-        gr_col = _find_multi_only_game_round_ids_column(ws)
-        if gr_col is not None:
-            colmap["game_round_ids"] = gr_col
     ok, msg = is_excel_headers_valid(colmap, require_transaction_ids)
     if not ok:
         return False, msg, colmap
@@ -263,10 +261,10 @@ def _validate_payout_sheet(ws, require_transaction_ids):
             extra = f" (+{len(bad_rows) - 5} more)" if len(bad_rows) > 5 else ""
             msg = f"Transactions missing or empty on rows {sample}{extra}."
             return False, msg, colmap
-        bad_gr = player_rows_missing_game_round_ids(ws, colmap, first_data_row=2)
-        if bad_gr:
-            sample = ", ".join(str(x) for x in bad_gr[:5])
-            extra = f" (+{len(bad_gr) - 5} more)" if len(bad_gr) > 5 else ""
+        bad_gid = player_rows_missing_game_round_ids(ws, colmap, first_data_row=2)
+        if bad_gid:
+            sample = ", ".join(str(x) for x in bad_gid[:5])
+            extra = f" (+{len(bad_gid) - 5} more)" if len(bad_gid) > 5 else ""
             msg = f"Game Round IDs missing or empty on rows {sample}{extra}."
             return False, msg, colmap
     return True, None, colmap
@@ -352,9 +350,7 @@ def write_player_info(
     fields,
     amount_label="Amount to credit",
     include_transaction_ids=True,
-    *,
-    include_game_ids_line=False,
-    game_round_ids_raw=None,
+    multiple_games=False,
 ):
     def safe(value):
         return str(value).strip() if value not in (None, "") else "-"
@@ -372,9 +368,10 @@ def write_player_info(
     file.write(f"Skin ID: {safe(fields.get('skin_id'))}\n")
     file.write(f"Player ID: {safe(fields.get('player_id'))}\n")
     file.write(f"Screen name: {safe(fields.get('screen_name'))}\n")
-    if include_game_ids_line:
-        file.write(f"Game IDs : {safe(game_round_ids_raw)}\n")
-    file.write(f"Player Game ID: {safe(fields.get('player_game_id'))}\n")
+    if multiple_games:
+        file.write(f"Game IDs : {safe(fields.get('player_game_id'))}\n")
+    else:
+        file.write(f"Player Game ID: {safe(fields.get('player_game_id'))}\n")
     txn = fields.get("transaction_ids")
     if include_transaction_ids and not is_empty(txn):
         file.write(f"Transaction ID(s): {safe(txn)}\n")
@@ -441,10 +438,7 @@ def construct_text(
                     fdict,
                     amount_label="Amount to credit",
                     include_transaction_ids=include_tx,
-                    include_game_ids_line=multiple_games,
-                    game_round_ids_raw=_cell(ws, row_idx, colmap, "game_round_ids")
-                    if multiple_games
-                    else None,
+                    multiple_games=multiple_games,
                 )
         if debit_rows:
             logger.debug("Writing %d debit row(s) for casino '%s'", len(debit_rows), casino_name)
@@ -459,10 +453,7 @@ def construct_text(
                     fdict,
                     amount_label="Amount to debit",
                     include_transaction_ids=include_tx,
-                    include_game_ids_line=multiple_games,
-                    game_round_ids_raw=_cell(ws, row_idx, colmap, "game_round_ids")
-                    if multiple_games
-                    else None,
+                    multiple_games=multiple_games,
                 )
         file.write("We apologize for the inconvenience.\n")
         file.write("Regards,\n")
