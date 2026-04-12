@@ -810,30 +810,52 @@ def payouts_open_edit_casinos_dialog():
         return
     win = ctk.CTkToplevel(root)
     win.title("Casino lists")
-    win.geometry("440x520")
+    win.geometry("560x520")
     win.transient(root)
     win.grab_set()
 
     scroll = ctk.CTkScrollableFrame(win, height=400)
     scroll.pack(fill="both", expand=True, padx=12, pady=(12, 8))
 
-    ctk.CTkLabel(scroll, text="Funds transfer", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(0, 4))
-    ft_vars = {}
-    for c in payouts_all_casinos:
-        v = ctk.BooleanVar(value=c in payouts_ft_selected)
-        ft_vars[c] = v
-        ctk.CTkCheckBox(scroll, text=c, variable=v).pack(anchor="w", padx=(4, 0), pady=2)
-
     ctk.CTkLabel(
         scroll,
-        text="Transaction IDs (multiple games only)",
-        font=ctk.CTkFont(weight="bold"),
-    ).pack(anchor="w", pady=(12, 4))
+        text="Per casino: enable Transaction ID(s) in the letter, and/or funds-transfer credit wording.",
+        wraplength=520,
+        justify="left",
+        anchor="w",
+        font=ctk.CTkFont(size=12),
+    ).pack(anchor="w", pady=(0, 8))
+
+    grid = ctk.CTkFrame(scroll, fg_color="transparent")
+    grid.pack(fill="both", expand=True)
+    grid.grid_columnconfigure(0, weight=1)
+
+    ctk.CTkLabel(grid, text="Casino", font=ctk.CTkFont(weight="bold")).grid(
+        row=0, column=0, sticky="w", padx=(4, 8), pady=(0, 6)
+    )
+    ctk.CTkLabel(grid, text="Transaction IDs", font=ctk.CTkFont(weight="bold")).grid(
+        row=0, column=1, padx=8, pady=(0, 6)
+    )
+    ctk.CTkLabel(grid, text="Funds transfer", font=ctk.CTkFont(weight="bold")).grid(
+        row=0, column=2, padx=8, pady=(0, 6)
+    )
+
+    ft_vars = {}
     tx_vars = {}
-    for c in payouts_all_casinos:
-        v = ctk.BooleanVar(value=c in payouts_tx_selected)
-        tx_vars[c] = v
-        ctk.CTkCheckBox(scroll, text=c, variable=v).pack(anchor="w", padx=(4, 0), pady=2)
+    for row_idx, c in enumerate(payouts_all_casinos, start=1):
+        ctk.CTkLabel(grid, text=c, anchor="w").grid(
+            row=row_idx, column=0, sticky="ew", padx=(4, 8), pady=2
+        )
+        tv = ctk.BooleanVar(value=c in payouts_tx_selected)
+        fv = ctk.BooleanVar(value=c in payouts_ft_selected)
+        tx_vars[c] = tv
+        ft_vars[c] = fv
+        ctk.CTkCheckBox(grid, text="", variable=tv, width=24).grid(
+            row=row_idx, column=1, padx=8, pady=2
+        )
+        ctk.CTkCheckBox(grid, text="", variable=fv, width=24).grid(
+            row=row_idx, column=2, padx=8, pady=2
+        )
 
     btns = ctk.CTkFrame(win, fg_color="transparent")
     btns.pack(fill="x", padx=12, pady=(0, 12))
