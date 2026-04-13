@@ -1,0 +1,168 @@
+import requests
+import csv
+import logging
+import os
+
+logger = logging.getLogger(__name__)
+logger.debug("FETCH_TABLES module loaded")
+
+# --- Configuration ---
+BASE_URL       = "https://jira.evolution.com"
+FACTORY_FOLDER = f"{os.path.expanduser('~/Documents')}/factory"
+
+# --- Attribute IDs ---
+STUDIO_CODE_ID = "2752"
+FLOOR_ID       = "3418"
+TABLE_NUM_ID   = "2753"
+
+
+# ---------------------------------------------------------------------------
+# Shared helpers
+# ---------------------------------------------------------------------------
+
+def _build_headers(pat: str) -> dict:
+    return {"Authorization": f"Bearer {pat}", "Accept": "application/json"}
+
+
+def _fetch_objects(pat: str, aql: str, include_attributes: bool = False, result_per_page: int = 500) -> list | None:
+    """
+    Executes an IQL query against the Insight API and returns the list of
+    object entries, or None on failure.
+    """
+    url = f"{BASE_URL}/rest/insight/1.0/iql/objects"
+    params = {
+        "iql":               aql,
+        "includeAttributes": str(include_attributes).lower(),
+        "resultPerPage":     result_per_page,
+    }
+
+    logger.info("Querying Insight API  |  url=%s", url)
+    logger.debug("AQL: %s", aql)
+    logger.debug("Params: %s", params)
+
+    response = requests.get(url, params=params, headers=_build_headers(pat), verify=True)
+    logger.info("Response received  |  status=%s", response.status_code)
+
+    if response.status_code != 200:
+        logger.error("Request failed  |  status=%s  |  body=%s", response.status_code, response.text)
+        return None
+
+    objects = response.json().get("objectEntries", [])
+    logger.info("Objects returned: %d", len(objects))
+    return objects
+
+
+def _write_csv(filename: str, headers: list, rows: list[list]) -> None:
+    """Writes rows to a CSV file, creating parent directories if needed."""
+    os.makedirs(os.path.dirname(filename), exist_ok=True)
+    with open(filename, mode="w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(headers)
+        writer.writerows(rows)
+    logger.info("CSV written  |  path=%s  |  rows=%d", filename, len(rows))
+
+
+def get_attr_by_id(attributes: list, attr_id: str, use_key: bool = False) -> str:
+    """
+    Finds an attribute value by its objectTypeAttributeId.
+    - use_key=True  → returns the Jira object key (e.g. BODATA-123)
+    - use_key=False → returns the display name (e.g. Madrid Studio)
+    """
+    for attr in attributes:
+        if str(attr.get("objectTypeAttributeId")) == str(attr_id):
+            vals = attr.get("objectAttributeValues", [])
+            if vals:
+                ref_obj = vals[0].get("referencedObject")
+                if use_key and ref_obj:
+                    return ref_obj.get("objectKey", "")
+                return vals[0].get("displayValue", "")
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# Public fetch functions
+# ---------------------------------------------------------------------------
+
+def fetchTables(studio: str, pat: str) -> int:
+    """
+    Fetches all active tables for a given studio code and exports them to
+    tables.csv.  Returns 0 on success, -1 on failure.
+    """
+    logger.info("=== fetchTables  |  studio=%s ===", studio)
+
+    aql = (
+        f'"Studio Code" IN ("{studio}") '
+        f'AND "Status" IN ("BODATA-1450656") '
+        f'AND "Table Number" IS NOT EMPTY'
+    )
+    objects = _fetch_objects(pat, aql, include_attributes=True)
+
+    if objects is None:
+        return -1
+    if not objects:
+        logger.warning("No active tables found for studio=%s", studio)
+        return 0
+
+    rows = [
+        [
+            obj.get("objectKey"),
+            obj.get("label"),
+            get_attr_by_id(obj.get("attributes", []), STUDIO_CODE_ID, use_key=True),
+            get_attr_by_id(obj.get("attributes", []), FLOOR_ID,       use_key=True),
+            get_attr_by_id(obj.get("attributes", []), TABLE_NUM_ID,   use_key=False),
+        ]
+        for obj in objects
+    ]
+
+    _write_csv(
+        filename=f"{FACTORY_FOLDER}/tables.csv",
+        headers=["Key", "Name", "Studio Code Key", "Floor Key", "Table Number"],
+        rows=rows,
+    )
+    return 0
+
+
+def fetchStudios(pat: str) -> None:
+    """Fetches all non-Academy studios and exports them to Studios.csv."""
+    logger.info("=== fetchStudios ===")
+
+    aql = 'objectTypeId = 517 AND "Name" NOT LIKE "Academy"'
+    objects = _fetch_objects(pat, aql, include_attributes=False, result_per_page=500)
+
+    if objects is None:
+        return
+    if not objects:
+        logger.warning("No studios found matching the criteria.")
+        return
+
+    rows = [[obj.get("objectKey"), obj.get("label")] for obj in objects]
+
+    _write_csv(
+        filename=f"{FACTORY_FOLDER}/studios.csv",
+        headers=["BODATA Key", "Name"],
+        rows=rows,
+    )
+
+
+def fetchCasinos(pat: str) -> None:
+    """Fetches all active casinos and exports them to casinos.csv."""
+    logger.info("=== fetchCasinos ===")
+
+    aql = 'objectTypeId = 514 AND "Status" IN ("BODATA-1450656")'
+    objects = _fetch_objects(pat, aql, include_attributes=False, result_per_page=10_000)
+
+    if objects is None:
+        return
+    if not objects:
+        logger.warning("No active casinos found.")
+        return
+
+    rows = [[obj.get("objectKey"), obj.get("label")] for obj in objects]
+
+    _write_csv(
+        filename=f"{FACTORY_FOLDER}/casinos.csv",
+        headers=["BODATA Key", "Name"],
+        rows=rows,
+    )
+
+fetchTables("BODATA-1608125","NTgyMzQ5NTY2MjgwOl9kwfS8kBx4n1ZqJGpY7Xed2+Pq")
