@@ -113,11 +113,12 @@ def get_attr_by_id(attributes: list, attr_id: str, use_key: bool = False) -> str
 
 def fetchTables(studioList: list, pat: str) -> int:
     studios = ", ".join(studioList)
+    print(studios)
     """
     Fetches all active tables for a given studio code and exports them to
     tables.csv.  Returns 0 on success, -1 on failure.
     """
-    logger.info("Starting fetchTables workflow. Selected studio = %s", studio)
+    logger.info("Starting fetchTables workflow. Selected studio = %s", studios)
 
     aql = (
         f'"Studio Code" IN ("{studios}") '
@@ -129,7 +130,7 @@ def fetchTables(studioList: list, pat: str) -> int:
     if objects is None:
         return -1
     if not objects:
-        logger.warning("No active tables found for studio=%s", studio)
+        logger.warning("No active tables found for studio=%s", studios)
         return 0
 
     rows = [
