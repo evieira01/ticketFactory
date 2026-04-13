@@ -88,14 +88,14 @@ def fetchTables(studio: str, pat: str) -> int:
     Fetches all active tables for a given studio code and exports them to
     tables.csv.  Returns 0 on success, -1 on failure.
     """
-    logger.info("=== fetchTables  |  studio=%s ===", studio)
+    logger.info("Starting fetchTables workflow. Selected studio = %s", studio)
 
     aql = (
         f'"Studio Code" IN ("{studio}") '
         f'AND "Status" IN ("BODATA-1450656") '
         f'AND "Table Number" IS NOT EMPTY'
     )
-    objects = _fetch_objects(pat, aql, include_attributes=True)
+    objects = _fetch_objects(pat, aql, include_attributes=True, result_per_page=500)
 
     if objects is None:
         return -1
@@ -122,31 +122,27 @@ def fetchTables(studio: str, pat: str) -> int:
     return 0
 
 
-def fetchStudios(pat: str) -> None:
-    """Fetches all non-Academy studios and exports them to Studios.csv."""
-    logger.info("=== fetchStudios ===")
+def fetchStudios(pat: str) -> dict | None:
+    """Fetches all non-Academy studios. Returns {name: bodata_key} or None on failure."""
+    logger.info("Starting fetchStudios workflow.")
 
     aql = 'objectTypeId = 517 AND "Name" NOT LIKE "Academy"'
-    objects = _fetch_objects(pat, aql, include_attributes=False, result_per_page=500)
+    objects = _fetch_objects(pat, aql, include_attributes=False, result_per_page=50)
 
     if objects is None:
-        return
+        return None
     if not objects:
         logger.warning("No studios found matching the criteria.")
-        return
+        return {}
 
-    rows = [[obj.get("objectKey"), obj.get("label")] for obj in objects]
-
-    _write_csv(
-        filename=f"{FACTORY_FOLDER}/studios.csv",
-        headers=["BODATA Key", "Name"],
-        rows=rows,
-    )
+    studios = {obj.get("label"): obj.get("objectKey") for obj in objects}
+    logger.info("Fetched %d studios", len(studios))
+    return studios
 
 
 def fetchCasinos(pat: str) -> None:
     """Fetches all active casinos and exports them to casinos.csv."""
-    logger.info("=== fetchCasinos ===")
+    logger.info("Starting fetchCasinos workflow.")
 
     aql = 'objectTypeId = 514 AND "Status" IN ("BODATA-1450656")'
     objects = _fetch_objects(pat, aql, include_attributes=False, result_per_page=10_000)
@@ -164,5 +160,3 @@ def fetchCasinos(pat: str) -> None:
         headers=["BODATA Key", "Name"],
         rows=rows,
     )
-
-fetchTables("BODATA-1608125","NTgyMzQ5NTY2MjgwOl9kwfS8kBx4n1ZqJGpY7Xed2+Pq")

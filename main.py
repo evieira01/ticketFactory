@@ -8,6 +8,7 @@ import pyperclip
 import refunds
 import logging
 import backend
+import fetch
 
 logger = logging.getLogger(__name__)
 logger.debug("UI module loaded")
