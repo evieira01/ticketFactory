@@ -574,13 +574,17 @@ ctk.CTkLabel(
 ).pack()
 
 menu_location_bar = ctk.CTkFrame(menu_frame, fg_color="transparent")
+# ~400px window minus horizontal padding → wrap so long location lists stay on screen
+_MENU_LOCATIONS_WRAP = 350
 menu_locations_summary_label = ctk.CTkLabel(
     menu_location_bar,
     text="Location(s) selected: none",
     font=ctk.CTkFont(size=12),
     anchor="w",
+    justify="left",
+    wraplength=_MENU_LOCATIONS_WRAP,
 )
-menu_locations_summary_label.pack(anchor="w", padx=20, pady=(0, 4))
+menu_locations_summary_label.pack(anchor="w", padx=20, pady=(0, 4), fill="x")
 menu_last_update_label = ctk.CTkLabel(
     menu_location_bar,
     text="Last update: —",
