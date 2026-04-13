@@ -1,5 +1,5 @@
 import customtkinter as ctk
-from tkinter import Listbox, Scrollbar, filedialog
+from tkinter import Listbox, Scrollbar, filedialog, messagebox
 from datetime import datetime
 import os
 import threading
@@ -591,8 +591,27 @@ menu_last_update_label.pack(anchor="w", padx=20, pady=(0, 8))
 menu_location_buttons_row = ctk.CTkFrame(menu_location_bar, fg_color="transparent")
 menu_location_buttons_row.pack(anchor="center", pady=(0, 10))
 
+# Latest fetch: display name -> BODATA object key (from fetch.fetchStudios)
+menu_studios_fetched: dict = {}
 
-def menu_open_select_location_dialog():
+
+def menu_update_locations_click():
+    """Reserved for future refresh / last-update behaviour."""
+    logger.debug("Update (locations) clicked — not wired yet")
+
+
+def menu_refresh_locations_summary():
+    locs = backend.load_studio_locations()
+    if not locs:
+        menu_locations_summary_label.configure(text="Location(s) selected: none")
+        return
+    names = [x["name"] for x in locs]
+    menu_locations_summary_label.configure(text="Location(s) selected: " + ", ".join(names))
+
+
+def menu_show_studio_pick_dialog():
+    if not menu_studios_fetched:
+        return
     win = ctk.CTkToplevel(root)
     win.title("Select location")
     win.geometry("440x520")
@@ -604,38 +623,89 @@ def menu_open_select_location_dialog():
 
     ctk.CTkLabel(
         scroll,
-        text="Locations",
+        text="Studios (select any that apply)",
         font=ctk.CTkFont(weight="bold"),
-    ).pack(anchor="w", pady=(0, 6))
-    ctk.CTkLabel(
-        scroll,
-        text="No location data loaded yet. This list will be filled when a data source is connected.",
-        wraplength=380,
-        justify="left",
-        anchor="w",
-    ).pack(anchor="w", padx=(4, 0), pady=(0, 8))
+    ).pack(anchor="w", pady=(0, 8))
+
+    saved_names = {x["name"] for x in backend.load_studio_locations()}
+    name_vars: dict = {}
+    for name in sorted(menu_studios_fetched.keys(), key=str.casefold):
+        var = ctk.BooleanVar(value=name in saved_names)
+        name_vars[name] = var
+        ctk.CTkCheckBox(scroll, text=name, variable=var).pack(anchor="w", padx=(4, 0), pady=2)
 
     btns = ctk.CTkFrame(win, fg_color="transparent")
     btns.pack(fill="x", padx=12, pady=(0, 12))
-    ctk.CTkButton(btns, text="Close", width=100, command=win.destroy).pack(side="right")
+
+    def confirm():
+        picked = [
+            {"name": n, "bodata_key": menu_studios_fetched[n]}
+            for n in name_vars
+            if name_vars[n].get()
+        ]
+        backend.save_studio_locations(picked)
+        menu_refresh_locations_summary()
+        win.destroy()
+
+    ctk.CTkButton(btns, text="Cancel", width=100, command=win.destroy).pack(side="right", padx=(8, 0))
+    ctk.CTkButton(btns, text="OK", width=100, command=confirm).pack(side="right")
 
 
-def menu_update_locations_click():
-    print("Edu likes giraffe nipples")
+def menu_on_studios_fetched(data):
+    try:
+        if menu_select_location_btn.winfo_exists():
+            menu_select_location_btn.configure(text="Select location", state="normal")
+    except Exception:
+        return
+    if data is None:
+        messagebox.showerror("Locations", "Failed to fetch studios from Jira Insight. Check PAT and network.")
+        return
+    menu_studios_fetched.clear()
+    for k, v in (data or {}).items():
+        if k is not None and v is not None:
+            ks, vs = str(k).strip(), str(v).strip()
+            if ks and vs:
+                menu_studios_fetched[ks] = vs
+    if not menu_studios_fetched:
+        messagebox.showinfo("Locations", "No studios were returned.")
+        return
+    menu_show_studio_pick_dialog()
 
 
-ctk.CTkButton(
+def menu_select_location_click():
+    try:
+        if str(menu_select_location_btn.cget("state")) == "disabled":
+            return
+    except Exception:
+        return
+    if not backend.getPAT():
+        messagebox.showerror("PAT", "Configure PAT first (PAT button).")
+        return
+    menu_select_location_btn.configure(text="Loading", state="disabled")
+
+    def work():
+        pat = backend.getPAT()
+        data = fetch.fetchStudios(pat) if pat else None
+        root.after(0, lambda d=data: menu_on_studios_fetched(d))
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+menu_select_location_btn = ctk.CTkButton(
     menu_location_buttons_row,
     text="Select location",
     width=130,
-    command=menu_open_select_location_dialog,
-).pack(side="left", padx=(0, 8))
+    command=menu_select_location_click,
+)
+menu_select_location_btn.pack(side="left", padx=(0, 8))
 ctk.CTkButton(
     menu_location_buttons_row,
     text="Update",
     width=100,
     command=menu_update_locations_click,
 ).pack(side="left")
+
+menu_refresh_locations_summary()
 
 # Bottom stack: credits at the very bottom, location bar above it, main content fills the rest.
 menu_footer.pack(side="bottom", fill="x", pady=(0, 8))

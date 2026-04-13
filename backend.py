@@ -607,6 +607,36 @@ def save_open_individual_payout_tabs_preference(enabled: bool):
     _write_payout_preferences_merged({"open_individual_payout_tabs": bool(enabled)})
 
 
+def load_studio_locations():
+    """Studio picks from preferences.txt: list of {"name", "bodata_key"}."""
+    data = _read_payout_preferences_raw()
+    locs = data.get("studio_locations", [])
+    if not isinstance(locs, list):
+        return []
+    out = []
+    for item in locs:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        key = item.get("bodata_key")
+        if name is not None and key is not None and str(name).strip() and str(key).strip():
+            out.append({"name": str(name).strip(), "bodata_key": str(key).strip()})
+    return out
+
+
+def save_studio_locations(entries: list) -> None:
+    """Persist selected studios (name + BODATA key pairs)."""
+    clean = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name")
+        key = item.get("bodata_key")
+        if name is not None and key is not None and str(name).strip() and str(key).strip():
+            clean.append({"name": str(name).strip(), "bodata_key": str(key).strip()})
+    _write_payout_preferences_merged({"studio_locations": clean})
+
+
 def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, open_individual_payout_tabs=False):
     timeNow = datetime.now(timezone.utc)
     currentTable, currentGF = getTable(table)

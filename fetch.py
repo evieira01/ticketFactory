@@ -47,7 +47,35 @@ def _fetch_objects(pat: str, aql: str, include_attributes: bool = False, result_
         logger.error("Request failed  |  status=%s  |  body=%s", response.status_code, response.text)
         return None
 
-    objects = response.json().get("objectEntries", [])
+    text = (response.text or "").strip()
+    if not text:
+        logger.error(
+            "Insight IQL returned HTTP 200 with an empty body — often a proxy/HTML error or wrong endpoint. "
+            "URL=%s",
+            response.url,
+        )
+        return None
+
+    try:
+        payload = response.json()
+    except requests.exceptions.JSONDecodeError as e:
+        logger.error(
+            "Insight IQL returned non-JSON (HTTP 200): %s | content-type=%s | body_start=%r",
+            e,
+            response.headers.get("Content-Type", ""),
+            text[:800],
+        )
+        return None
+
+    if not isinstance(payload, dict):
+        logger.error("Insight IQL JSON root is not an object: %r", type(payload).__name__)
+        return None
+
+    objects = payload.get("objectEntries", [])
+    if not isinstance(objects, list):
+        logger.error("objectEntries is not a list: %r", type(objects).__name__)
+        return None
+
     logger.info("Objects returned: %d", len(objects))
     return objects
 
