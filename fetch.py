@@ -2,6 +2,7 @@ import requests
 import csv
 import logging
 import os
+from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 logger.debug("FETCH_TABLES module loaded")
@@ -24,19 +25,25 @@ def _build_headers(pat: str) -> dict:
     return {"Authorization": f"Bearer {pat}", "Accept": "application/json"}
 
 
-def _fetch_objects(pat: str, aql: str, include_attributes: bool = False, result_per_page: int = 500) -> list | None:
+def _iql_objects_request_page(
+    pat: str,
+    aql: str,
+    include_attributes: bool,
+    result_per_page: int,
+    page: int,
+) -> dict | None:
     """
-    Executes an IQL query against the Insight API and returns the list of
-    object entries, or None on failure.
+    Single GET /iql/objects page. Returns parsed JSON dict or None on failure.
     """
     url = f"{BASE_URL}/rest/insight/1.0/iql/objects"
     params = {
-        "iql":               aql,
+        "iql": aql,
         "includeAttributes": str(include_attributes).lower(),
-        "resultPerPage":     result_per_page,
+        "resultPerPage": result_per_page,
+        "page": page,
     }
 
-    logger.info("Querying Insight API  |  url=%s", url)
+    logger.info("Querying Insight API  |  url=%s  |  page=%s", url, page)
     logger.debug("AQL: %s", aql)
     logger.debug("Params: %s", params)
 
@@ -76,8 +83,62 @@ def _fetch_objects(pat: str, aql: str, include_attributes: bool = False, result_
         logger.error("objectEntries is not a list: %r", type(objects).__name__)
         return None
 
-    logger.info("Objects returned: %d", len(objects))
-    return objects
+    logger.info("Objects returned (page %s): %d", page, len(objects))
+    return payload
+
+
+def _fetch_objects(pat: str, aql: str, include_attributes: bool = False, result_per_page: int = 500) -> list | None:
+    """
+    Executes an IQL query — first page only (backward compatible for small result sets).
+    """
+    payload = _iql_objects_request_page(pat, aql, include_attributes, result_per_page, page=1)
+    if payload is None:
+        return None
+    return payload.get("objectEntries", [])
+
+
+def _fetch_all_iql_objects(
+    pat: str,
+    aql: str,
+    include_attributes: bool,
+    result_per_page: int,
+    on_progress=None,
+) -> list | None:
+    """
+    Paginate through all IQL results (Insight uses ``page`` + ``resultPerPage``).
+    ``on_progress(loaded_count, total_filter_count_or_none)`` called after each page.
+    """
+    all_entries: list = []
+    page = 1
+    total_filter: int | None = None
+    max_pages = 5000
+
+    while page <= max_pages:
+        payload = _iql_objects_request_page(pat, aql, include_attributes, result_per_page, page)
+        if payload is None:
+            return None
+
+        if total_filter is None:
+            tf = payload.get("totalFilterCount")
+            if isinstance(tf, int) and tf >= 0:
+                total_filter = tf
+                logger.info("IQL totalFilterCount=%s", total_filter)
+
+        batch = payload.get("objectEntries", [])
+        if not batch:
+            break
+
+        all_entries.extend(batch)
+        if on_progress:
+            on_progress(len(all_entries), total_filter)
+
+        if total_filter is not None and len(all_entries) >= total_filter:
+            break
+        if len(batch) < result_per_page:
+            break
+        page += 1
+
+    return all_entries
 
 
 def _write_csv(filename: str, headers: list, rows: list[list]) -> None:
@@ -130,13 +191,22 @@ def format_tables_csv_mtime() -> str | None:
         return None
 
 
-def fetchTables(studioList: list, pat: str) -> int:
+def fetchTables(
+    studioList: list,
+    pat: str,
+    progress_callback: Callable[[float], None] | None = None,
+) -> int:
     """
     Fetches active tables for all given studio keys (Insight \"Studio Code\" IN (...))
     and writes tables.csv. Returns 0 on success (including no rows), -1 on API/IO failure.
+
+    ``progress_callback(fraction)`` is optional: called with values in [0, 1] as pages are
+    loaded (using ``totalFilterCount`` when present), then while building rows, then on CSV write.
     """
     if not studioList:
         logger.warning("fetchTables called with empty studioList; skipping.")
+        if progress_callback:
+            progress_callback(1.0)
         return 0
 
     studios = ", ".join(f'"{x}"' for x in studioList)
@@ -147,30 +217,57 @@ def fetchTables(studioList: list, pat: str) -> int:
         f'AND "Status" IN ("BODATA-1450656") '
         f'AND "Table Number" IS NOT EMPTY'
     )
-    objects = _fetch_objects(pat, aql, include_attributes=True, result_per_page=500)
+
+    per_page = 500
+
+    def on_page_progress(loaded: int, total: int | None) -> None:
+        if not progress_callback:
+            return
+        if total and total > 0:
+            progress_callback(min(0.78, 0.78 * loaded / total))
+        else:
+            progress_callback(min(0.70, 0.70 * loaded / (loaded + per_page)))
+
+    objects = _fetch_all_iql_objects(pat, aql, True, per_page, on_progress=on_page_progress)
 
     if objects is None:
         return -1
     if not objects:
         logger.warning("No active tables found for studio=%s", studios)
+        if progress_callback:
+            progress_callback(1.0)
         return 0
 
-    rows = [
-        [
-            obj.get("objectKey"),
-            obj.get("label"),
-            get_attr_by_id(obj.get("attributes", []), STUDIO_CODE_ID, use_key=True),
-            get_attr_by_id(obj.get("attributes", []), FLOOR_ID,       use_key=True),
-            get_attr_by_id(obj.get("attributes", []), TABLE_NUM_ID,   use_key=False),
-        ]
-        for obj in objects
-    ]
+    n = len(objects)
+    rows: list[list] = []
+    row_step = max(400, n // 50)
+
+    for i, obj in enumerate(objects):
+        rows.append(
+            [
+                obj.get("objectKey"),
+                obj.get("label"),
+                get_attr_by_id(obj.get("attributes", []), STUDIO_CODE_ID, use_key=True),
+                get_attr_by_id(obj.get("attributes", []), FLOOR_ID, use_key=True),
+                get_attr_by_id(obj.get("attributes", []), TABLE_NUM_ID, use_key=False),
+            ]
+        )
+        if progress_callback and n > 0:
+            done = i + 1
+            if done == n or done % row_step == 0:
+                progress_callback(0.78 + 0.18 * (done / n))
+
+    if progress_callback:
+        progress_callback(0.97)
 
     _write_csv(
         filename=f"{FACTORY_FOLDER}/tables.csv",
         headers=["Key", "Name", "Studio Code Key", "Floor Key", "Table Number"],
         rows=rows,
     )
+
+    if progress_callback:
+        progress_callback(1.0)
     return 0
 
 

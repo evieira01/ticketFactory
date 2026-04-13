@@ -635,8 +635,6 @@ def menu_tables_fetch_start_ui():
 
 def menu_tables_fetch_finish_ui(return_code: int):
     menu_tables_fetch_ui["busy"] = False
-    menu_tables_progress_bar.set(1)
-    root.update_idletasks()
     menu_tables_progress_container.pack_forget()
     menu_tables_progress_bar.set(0)
     try:
@@ -669,7 +667,12 @@ def menu_run_fetch_tables_async():
 
     def work():
         try:
-            rc = fetch.fetchTables(keys, pat)
+
+            def progress_report(fraction: float):
+                v = max(0.0, min(1.0, float(fraction)))
+                root.after(0, lambda u=v: menu_tables_progress_bar.set(u))
+
+            rc = fetch.fetchTables(keys, pat, progress_callback=progress_report)
         except Exception as e:
             logger.exception("fetchTables failed: %s", e)
             rc = -1
