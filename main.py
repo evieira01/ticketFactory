@@ -600,7 +600,11 @@ menu_tables_fetch_label = ctk.CTkLabel(
     font=ctk.CTkFont(size=11),
 )
 menu_tables_fetch_label.pack(pady=(0, 4))
-menu_tables_progress_bar = ctk.CTkProgressBar(menu_tables_progress_container, width=300)
+menu_tables_progress_bar = ctk.CTkProgressBar(
+    menu_tables_progress_container,
+    width=300,
+    mode="indeterminate",
+)
 menu_tables_progress_bar.pack()
 
 menu_location_buttons_row = ctk.CTkFrame(menu_location_bar, fg_color="transparent")
@@ -625,7 +629,10 @@ def menu_tables_fetch_start_ui():
     menu_location_buttons_row.pack_forget()
     menu_tables_progress_container.pack(fill="x", padx=20, pady=(0, 8))
     menu_location_buttons_row.pack(**_MENU_BTN_ROW_PACK)
-    menu_tables_progress_bar.set(0)
+    try:
+        menu_tables_progress_bar.start()
+    except Exception:
+        pass
     try:
         menu_select_location_btn.configure(state="disabled")
         menu_update_location_btn.configure(state="disabled")
@@ -635,8 +642,11 @@ def menu_tables_fetch_start_ui():
 
 def menu_tables_fetch_finish_ui(return_code: int):
     menu_tables_fetch_ui["busy"] = False
+    try:
+        menu_tables_progress_bar.stop()
+    except Exception:
+        pass
     menu_tables_progress_container.pack_forget()
-    menu_tables_progress_bar.set(0)
     try:
         menu_select_location_btn.configure(state="normal")
         menu_update_location_btn.configure(state="normal")
@@ -667,12 +677,7 @@ def menu_run_fetch_tables_async():
 
     def work():
         try:
-
-            def progress_report(fraction: float):
-                v = max(0.0, min(1.0, float(fraction)))
-                root.after(0, lambda u=v: menu_tables_progress_bar.set(u))
-
-            rc = fetch.fetchTables(keys, pat, progress_callback=progress_report)
+            rc = fetch.fetchTables(keys, pat)
         except Exception as e:
             logger.exception("fetchTables failed: %s", e)
             rc = -1

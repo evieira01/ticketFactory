@@ -2,7 +2,6 @@ import requests
 import csv
 import logging
 import os
-from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 logger.debug("FETCH_TABLES module loaded")
@@ -191,22 +190,14 @@ def format_tables_csv_mtime() -> str | None:
         return None
 
 
-def fetchTables(
-    studioList: list,
-    pat: str,
-    progress_callback: Callable[[float], None] | None = None,
-) -> int:
+def fetchTables(studioList: list, pat: str) -> int:
     """
     Fetches active tables for all given studio keys (Insight \"Studio Code\" IN (...))
     and writes tables.csv. Returns 0 on success (including no rows), -1 on API/IO failure.
-
-    ``progress_callback(fraction)`` is optional: called with values in [0, 1] as pages are
-    loaded (using ``totalFilterCount`` when present), then while building rows, then on CSV write.
+    Paginates automatically for large result sets.
     """
     if not studioList:
         logger.warning("fetchTables called with empty studioList; skipping.")
-        if progress_callback:
-            progress_callback(1.0)
         return 0
 
     studios = ", ".join(f'"{x}"' for x in studioList)
@@ -219,55 +210,30 @@ def fetchTables(
     )
 
     per_page = 500
-
-    def on_page_progress(loaded: int, total: int | None) -> None:
-        if not progress_callback:
-            return
-        if total and total > 0:
-            progress_callback(min(0.78, 0.78 * loaded / total))
-        else:
-            progress_callback(min(0.70, 0.70 * loaded / (loaded + per_page)))
-
-    objects = _fetch_all_iql_objects(pat, aql, True, per_page, on_progress=on_page_progress)
+    objects = _fetch_all_iql_objects(pat, aql, True, per_page, on_progress=None)
 
     if objects is None:
         return -1
     if not objects:
         logger.warning("No active tables found for studio=%s", studios)
-        if progress_callback:
-            progress_callback(1.0)
         return 0
 
-    n = len(objects)
-    rows: list[list] = []
-    row_step = max(400, n // 50)
-
-    for i, obj in enumerate(objects):
-        rows.append(
-            [
-                obj.get("objectKey"),
-                obj.get("label"),
-                get_attr_by_id(obj.get("attributes", []), STUDIO_CODE_ID, use_key=True),
-                get_attr_by_id(obj.get("attributes", []), FLOOR_ID, use_key=True),
-                get_attr_by_id(obj.get("attributes", []), TABLE_NUM_ID, use_key=False),
-            ]
-        )
-        if progress_callback and n > 0:
-            done = i + 1
-            if done == n or done % row_step == 0:
-                progress_callback(0.78 + 0.18 * (done / n))
-
-    if progress_callback:
-        progress_callback(0.97)
+    rows = [
+        [
+            obj.get("objectKey"),
+            obj.get("label"),
+            get_attr_by_id(obj.get("attributes", []), STUDIO_CODE_ID, use_key=True),
+            get_attr_by_id(obj.get("attributes", []), FLOOR_ID, use_key=True),
+            get_attr_by_id(obj.get("attributes", []), TABLE_NUM_ID, use_key=False),
+        ]
+        for obj in objects
+    ]
 
     _write_csv(
         filename=f"{FACTORY_FOLDER}/tables.csv",
         headers=["Key", "Name", "Studio Code Key", "Floor Key", "Table Number"],
         rows=rows,
     )
-
-    if progress_callback:
-        progress_callback(1.0)
     return 0
 
 
