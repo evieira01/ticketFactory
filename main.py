@@ -609,29 +609,7 @@ menu_location_buttons_row.pack(**_MENU_BTN_ROW_PACK)
 
 # Latest fetch: display name -> BODATA object key (from fetch.fetchStudios)
 menu_studios_fetched: dict = {}
-menu_tables_fetch_ui = {"busy": False, "pulse_after_id": None}
-
-
-def _menu_stop_tables_progress_pulse():
-    aid = menu_tables_fetch_ui.get("pulse_after_id")
-    if aid is not None:
-        try:
-            root.after_cancel(aid)
-        except Exception:
-            pass
-        menu_tables_fetch_ui["pulse_after_id"] = None
-
-
-def _menu_pulse_tables_progress():
-    if not menu_tables_fetch_ui["busy"]:
-        menu_tables_fetch_ui["pulse_after_id"] = None
-        return
-    ph = menu_tables_fetch_ui.setdefault("phase", 0.0)
-    ph = (ph + 0.07) % 1.0
-    menu_tables_fetch_ui["phase"] = ph
-    x = abs(ph * 2.0 - 1.0)
-    menu_tables_progress_bar.set(0.15 + 0.7 * x)
-    menu_tables_fetch_ui["pulse_after_id"] = root.after(45, _menu_pulse_tables_progress)
+menu_tables_fetch_ui = {"busy": False}
 
 
 def menu_refresh_last_update_label():
@@ -644,13 +622,10 @@ def menu_refresh_last_update_label():
 
 def menu_tables_fetch_start_ui():
     menu_tables_fetch_ui["busy"] = True
-    menu_tables_fetch_ui["phase"] = 0.0
     menu_location_buttons_row.pack_forget()
     menu_tables_progress_container.pack(fill="x", padx=20, pady=(0, 8))
     menu_location_buttons_row.pack(**_MENU_BTN_ROW_PACK)
-    menu_tables_progress_bar.set(0.2)
-    _menu_stop_tables_progress_pulse()
-    _menu_pulse_tables_progress()
+    menu_tables_progress_bar.set(0)
     try:
         menu_select_location_btn.configure(state="disabled")
         menu_update_location_btn.configure(state="disabled")
@@ -660,7 +635,8 @@ def menu_tables_fetch_start_ui():
 
 def menu_tables_fetch_finish_ui(return_code: int):
     menu_tables_fetch_ui["busy"] = False
-    _menu_stop_tables_progress_pulse()
+    menu_tables_progress_bar.set(1)
+    root.update_idletasks()
     menu_tables_progress_container.pack_forget()
     menu_tables_progress_bar.set(0)
     try:
