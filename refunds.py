@@ -3,6 +3,7 @@ import os
 import re
 import secrets
 import logging
+factoryFolder = f"{os.path.expanduser("~/Documents")}/factory"
 
 logger = logging.getLogger(__name__)
 
@@ -414,7 +415,7 @@ def isExcelValid(excelFile, require_transaction_ids=False):
 
 
 def new_casino(casino_name, output, description):
-    file_name = f"/factory/{output}/{casino_name}.txt"
+    file_name = f"{factoryFolder}/{output}/{casino_name}.txt"
     logger.debug("Creating file for casino '%s' at %s", casino_name, file_name)
     with open(file_name, "w", encoding="utf-8") as file:
         file.write("Dear Casino Team,\n\n")
@@ -619,8 +620,8 @@ def generateDescriptions(
         tx_keys = frozenset(clean_casino_key(c) for c in tx_list if c)
 
         folder_name = secrets.token_hex(10)
-        os.makedirs(f"/factory/{folder_name}", exist_ok=True)
-        logger.debug("Created output folder: /factory/%s", folder_name)
+        os.makedirs(f"{factoryFolder}/{folder_name}", exist_ok=True)
+        logger.debug("Created output folder: Documents/factory/%s", folder_name)
 
         current_casino = None
         credit_rows = []

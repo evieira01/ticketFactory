@@ -539,7 +539,8 @@ def dt(table, startTime, endTime, gameID, dt_type, description):
 
 def factory_root_dir() -> Path:
     """Root folder for refund output and preferences.txt (override with TICKET_FACTORY_DIR)."""
-    return Path(os.environ.get("TICKET_FACTORY_DIR", r"C:\factory"))
+    factoryFolder = f"{os.path.expanduser("~/Documents")}/factory"
+    return Path(os.environ.get("TICKET_FACTORY_DIR", factoryFolder))
 
 
 def payout_preferences_path() -> Path:
@@ -616,7 +617,8 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, open_individual
     shift = get_shift(timeNow)
     dateNow = timeNow.date()
     logger.info("Request to create payouts %s", code)
-    folder = Path(f'/factory/{code}/')
+    factoryFolder = f"{os.path.expanduser("~/Documents")}/factory"
+    folder = Path(f'{factoryFolder}/{code}/')
     if not folder.exists():
         logger.error("sendPayouts aborted - folder not found: %s", folder)
         return
