@@ -111,13 +111,36 @@ def get_attr_by_id(attributes: list, attr_id: str, use_key: bool = False) -> str
 # Public fetch functions
 # ---------------------------------------------------------------------------
 
+def tables_csv_path() -> str:
+    """Absolute path to the exported tables CSV."""
+    return os.path.join(FACTORY_FOLDER, "tables.csv")
+
+
+def format_tables_csv_mtime() -> str | None:
+    """Local date-time string from tables.csv modification time, or None if missing."""
+    p = tables_csv_path()
+    try:
+        if not os.path.isfile(p):
+            return None
+        from datetime import datetime
+
+        m = os.path.getmtime(p)
+        return datetime.fromtimestamp(m).strftime("%Y-%m-%d %H:%M:%S")
+    except OSError:
+        return None
+
+
 def fetchTables(studioList: list, pat: str) -> int:
+    """
+    Fetches active tables for all given studio keys (Insight \"Studio Code\" IN (...))
+    and writes tables.csv. Returns 0 on success (including no rows), -1 on API/IO failure.
+    """
+    if not studioList:
+        logger.warning("fetchTables called with empty studioList; skipping.")
+        return 0
+
     studios = ", ".join(f'"{x}"' for x in studioList)
-    """
-    Fetches all active tables for a given studio code and exports them to
-    tables.csv.  Returns 0 on success, -1 on failure.
-    """
-    logger.info("Starting fetchTables workflow. Selected studio = %s", studios)
+    logger.info("Starting fetchTables workflow. Selected studios = %s", studios)
 
     aql = (
         f'"Studio Code" IN ({studios}) '

@@ -592,16 +592,118 @@ menu_last_update_label = ctk.CTkLabel(
     anchor="w",
 )
 menu_last_update_label.pack(anchor="w", padx=20, pady=(0, 8))
+
+menu_tables_progress_container = ctk.CTkFrame(menu_location_bar, fg_color="transparent")
+menu_tables_fetch_label = ctk.CTkLabel(
+    menu_tables_progress_container,
+    text="Updating tables…",
+    font=ctk.CTkFont(size=11),
+)
+menu_tables_fetch_label.pack(pady=(0, 4))
+menu_tables_progress_bar = ctk.CTkProgressBar(menu_tables_progress_container, width=300)
+menu_tables_progress_bar.pack()
+
 menu_location_buttons_row = ctk.CTkFrame(menu_location_bar, fg_color="transparent")
-menu_location_buttons_row.pack(anchor="center", pady=(0, 10))
+_MENU_BTN_ROW_PACK = {"anchor": "center", "pady": (0, 10)}
+menu_location_buttons_row.pack(**_MENU_BTN_ROW_PACK)
 
 # Latest fetch: display name -> BODATA object key (from fetch.fetchStudios)
 menu_studios_fetched: dict = {}
+menu_tables_fetch_ui = {"busy": False, "pulse_after_id": None}
+
+
+def _menu_stop_tables_progress_pulse():
+    aid = menu_tables_fetch_ui.get("pulse_after_id")
+    if aid is not None:
+        try:
+            root.after_cancel(aid)
+        except Exception:
+            pass
+        menu_tables_fetch_ui["pulse_after_id"] = None
+
+
+def _menu_pulse_tables_progress():
+    if not menu_tables_fetch_ui["busy"]:
+        menu_tables_fetch_ui["pulse_after_id"] = None
+        return
+    ph = menu_tables_fetch_ui.setdefault("phase", 0.0)
+    ph = (ph + 0.07) % 1.0
+    menu_tables_fetch_ui["phase"] = ph
+    x = abs(ph * 2.0 - 1.0)
+    menu_tables_progress_bar.set(0.15 + 0.7 * x)
+    menu_tables_fetch_ui["pulse_after_id"] = root.after(45, _menu_pulse_tables_progress)
+
+
+def menu_refresh_last_update_label():
+    ts = fetch.format_tables_csv_mtime()
+    if ts:
+        menu_last_update_label.configure(text=f"Last update: {ts}")
+    else:
+        menu_last_update_label.configure(text="Last update: —")
+
+
+def menu_tables_fetch_start_ui():
+    menu_tables_fetch_ui["busy"] = True
+    menu_tables_fetch_ui["phase"] = 0.0
+    menu_location_buttons_row.pack_forget()
+    menu_tables_progress_container.pack(fill="x", padx=20, pady=(0, 8))
+    menu_location_buttons_row.pack(**_MENU_BTN_ROW_PACK)
+    menu_tables_progress_bar.set(0.2)
+    _menu_stop_tables_progress_pulse()
+    _menu_pulse_tables_progress()
+    try:
+        menu_select_location_btn.configure(state="disabled")
+        menu_update_location_btn.configure(state="disabled")
+    except Exception:
+        pass
+
+
+def menu_tables_fetch_finish_ui(return_code: int):
+    menu_tables_fetch_ui["busy"] = False
+    _menu_stop_tables_progress_pulse()
+    menu_tables_progress_container.pack_forget()
+    menu_tables_progress_bar.set(0)
+    try:
+        menu_select_location_btn.configure(state="normal")
+        menu_update_location_btn.configure(state="normal")
+    except Exception:
+        pass
+    menu_refresh_last_update_label()
+    if return_code == -1:
+        messagebox.showerror("Tables", "Failed to download tables. Check PAT, network, and studio keys.")
+
+
+def menu_run_fetch_tables_async():
+    if menu_tables_fetch_ui["busy"]:
+        return
+    pat = backend.getPAT()
+    if not pat:
+        messagebox.showerror("PAT", "Configure PAT first (PAT button).")
+        return
+    locs = backend.load_studio_locations()
+    if not locs:
+        messagebox.showinfo("Tables", "Select at least one location first.")
+        return
+    keys = [x["bodata_key"] for x in locs if x.get("bodata_key")]
+    if not keys:
+        messagebox.showinfo("Tables", "No studio keys in saved preferences.")
+        return
+
+    menu_tables_fetch_start_ui()
+
+    def work():
+        try:
+            rc = fetch.fetchTables(keys, pat)
+        except Exception as e:
+            logger.exception("fetchTables failed: %s", e)
+            rc = -1
+        root.after(0, lambda r=rc: menu_tables_fetch_finish_ui(r))
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 def menu_update_locations_click():
-    """Reserved for future refresh / last-update behaviour."""
-    logger.debug("Update (locations) clicked — not wired yet")
+    menu_run_fetch_tables_async()
 
 
 def menu_refresh_locations_summary():
@@ -650,6 +752,8 @@ def menu_show_studio_pick_dialog():
         backend.save_studio_locations(picked)
         menu_refresh_locations_summary()
         win.destroy()
+        if picked:
+            menu_run_fetch_tables_async()
 
     ctk.CTkButton(btns, text="Cancel", width=100, command=win.destroy).pack(side="right", padx=(8, 0))
     ctk.CTkButton(btns, text="OK", width=100, command=confirm).pack(side="right")
@@ -702,14 +806,16 @@ menu_select_location_btn = ctk.CTkButton(
     command=menu_select_location_click,
 )
 menu_select_location_btn.pack(side="left", padx=(0, 8))
-ctk.CTkButton(
+menu_update_location_btn = ctk.CTkButton(
     menu_location_buttons_row,
     text="Update",
     width=100,
     command=menu_update_locations_click,
-).pack(side="left")
+)
+menu_update_location_btn.pack(side="left")
 
 menu_refresh_locations_summary()
+menu_refresh_last_update_label()
 
 # Bottom stack: credits at the very bottom, location bar above it, main content fills the rest.
 menu_footer.pack(side="bottom", fill="x", pady=(0, 8))
