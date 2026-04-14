@@ -544,7 +544,7 @@ def close(tables, startTime):
             logger.debug("Spawning thread for close on table %s", x)  # FIX #6: log thread spawn
             thread.start()
 
-def dt(table, startTime, endTime, gameID, dt_type, description):
+def dt(table, startTime, endTime, gameID, dt_type, description=""):
     dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
     dtB = datetime.strptime(endTime, "%Y-%m-%d %H:%M")
     dtA_utc = dtA.replace(tzinfo=timezone.utc)
