@@ -4,6 +4,7 @@ from datetime import datetime
 import os
 import threading
 import time
+import webbrowser
 import logger
 import pyperclip
 import refunds
@@ -194,7 +195,7 @@ back_button.pack(side="left", padx=(0, 10))
 
 # ------------------ TABBED INTERFACE (DOWNTIMES SCREEN) ------------------ #
 TAB_SIZES = {
-    "Mute/Close": "400x560",
+    "Mute/Close": "400x590",
     "Downtime": "400x600",
     "Daily Cleaning": "400x600",
 }
@@ -361,6 +362,19 @@ def close_tables():
 
 ctk.CTkButton(buttons_frame, text="Mute", width=140, height=40, command=mute_tables).pack(side="left", padx=(0, 10))
 ctk.CTkButton(buttons_frame, text="Close", width=140, height=40, command=close_tables).pack(side="left")
+
+
+def lr_auto_mode():
+    print("I am LIGHTNING McQueen")
+
+
+ctk.CTkButton(
+    main_frame,
+    text="LR-AutoMode",
+    width=150,
+    height=40,
+    command=lr_auto_mode,
+).pack(anchor="center", pady=(1, 8))
 
 # ------------------ TAB 2: DOWNTIME ------------------ #
 DT_TYPE_OPTIONS = [
@@ -1024,7 +1038,23 @@ payouts_scroll = ctk.CTkScrollableFrame(payouts_outer, fg_color="transparent")
 payouts_scroll.pack(expand=True, fill="both")
 
 # ---------- Mode toggle (UI only) ----------
-ctk.CTkLabel(payouts_scroll, text="Payout mode", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_mode_row = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_mode_row.pack(fill="x", pady=(5, 2))
+ctk.CTkLabel(payouts_mode_row, text="Payout mode", font=ctk.CTkFont(weight="bold")).pack(side="left")
+
+
+def open_payout_requirements():
+    webbrowser.open_new_tab("https://wiki.evolution.com/spaces/SD/pages/71377332/Operator+requirements")
+
+
+ctk.CTkButton(
+    payouts_mode_row,
+    text="Open Open Requirements",
+    width=170,
+    height=28,
+    command=open_payout_requirements,
+).pack(side="right")
+
 payouts_mode_var = ctk.StringVar(value="Single game")
 ctk.CTkSegmentedButton(
     payouts_scroll,
