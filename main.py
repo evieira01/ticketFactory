@@ -1416,7 +1416,7 @@ payouts_related_var.trace_add("write", lambda *a: payouts_update_action_buttons(
 payouts_buttons_row = ctk.CTkFrame(payouts_outer, fg_color="transparent")
 payouts_continue_btn = ctk.CTkButton(
     payouts_buttons_row,
-    text="Continue",
+    text="Create Ticket(s)",
     corner_radius=20,
     width=160,
     height=45,
