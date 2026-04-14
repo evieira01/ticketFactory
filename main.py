@@ -1340,6 +1340,8 @@ def payouts_update_action_buttons():
 
 def payouts_continue():
     if not payouts_fields_valid():
+        if not payouts_casinos_fetch_ui.get("ready", False):
+            payouts_status_label.configure(text="Status: Casinos are still updating. Please wait.")
         logger.warning("payouts_continue called with invalid fields, aborting")
         return
 

@@ -4,7 +4,6 @@ import json
 import re
 from datetime import datetime, timezone
 import pytz
-import sys
 import os
 import webbrowser
 import threading
@@ -104,21 +103,20 @@ def verifyPatStatus():
 # -----------PAT------------
 
 
-# -----------TABLE DATA (tables.csv)------------
-def resource_path(filename):
-    logger.info("Loading %s", filename)  # FIX #1: added missing comma
-    if hasattr(sys, "_MEIPASS"):  # Running from PyInstaller bundle
-        loaded = os.path.join(sys._MEIPASS, filename)
-        logger.debug("loaded %s", loaded)
-        return loaded
-    return os.path.join(os.path.abspath("."), filename)
-
 _TABLE_CACHE = {"mtime": None, "index": {}}
 
 
-def _tables_csv_path() -> Path:
+def _factory_root() -> Path:
     root = os.environ.get("TICKET_FACTORY_DIR", f"{os.path.expanduser('~/Documents')}/factory")
-    return Path(root) / "tables.csv"
+    return Path(root)
+
+
+def _tables_csv_path() -> Path:
+    return _factory_root() / "tables.csv"
+
+
+def _casinos_csv_path() -> Path:
+    return _factory_root() / "casinos.csv"
 
 
 def _load_table_index_from_csv(path: Path) -> dict:
@@ -760,15 +758,21 @@ def getTable(x):
 
 def getCasinoCode(name):
     logger.debug("looking for casino code: %s", name)
+    path = _casinos_csv_path()
     try:
-        with open(resource_path("casinos.csv"), newline="", encoding="utf-8") as f:
-            reader = csv.reader(f, delimiter=";")
+        with open(path, newline="", encoding="utf-8") as f:
+            sample = f.read(1024)
+            f.seek(0)
+            delimiter = ";" if sample.count(";") > sample.count(",") else ","
+            reader = csv.reader(f, delimiter=delimiter)
             for row in reader:
+                if len(row) < 2:
+                    continue
                 if row[1] == name:
                     logger.debug("%s is %s", row[1], row[0])
                     return row[0]
             logger.warning("BODATA not found for casino: %s", name)
             return -1
     except FileNotFoundError as e:
-        logger.critical("casinos.csv not found: %s", e)
+        logger.critical("casinos.csv not found at %s: %s", path, e)
         return -1
