@@ -624,7 +624,14 @@ menu_location_buttons_row.pack(**_MENU_BTN_ROW_PACK)
 
 # Latest fetch: display name -> BODATA object key (from fetch.fetchStudios)
 menu_studios_fetched: dict = {}
-menu_tables_fetch_ui = {"busy": False, "started_at": None, "timer_after_id": None, "warned": False}
+menu_tables_fetch_ui = {
+    "busy": False,
+    "started_at": None,
+    "timer_after_id": None,
+    "warned": False,
+    "activity_text": "Updating tables…",
+    "warning_text": "Note: if tables update takes more than 1min 30s, Jira might be experiencing issues.",
+}
 
 
 def _menu_stop_fetch_timer():
@@ -647,12 +654,11 @@ def _menu_tick_fetch_elapsed():
         return
     elapsed_s = int(max(0, time.monotonic() - started))
     mm, ss = divmod(elapsed_s, 60)
-    menu_tables_fetch_label.configure(text=f"Updating tables… ({mm:02d}:{ss:02d})")
+    base = menu_tables_fetch_ui.get("activity_text", "Updating…")
+    menu_tables_fetch_label.configure(text=f"{base} ({mm:02d}:{ss:02d})")
     if elapsed_s >= 90 and not menu_tables_fetch_ui.get("warned"):
         menu_tables_fetch_ui["warned"] = True
-        menu_tables_warning_label.configure(
-            text="Note: if tables update takes more than 1min 30s, Jira might be experiencing issues."
-        )
+        menu_tables_warning_label.configure(text=menu_tables_fetch_ui.get("warning_text", ""))
     menu_tables_fetch_ui["timer_after_id"] = root.after(1000, _menu_tick_fetch_elapsed)
 
 
@@ -664,14 +670,20 @@ def menu_refresh_last_update_label():
         menu_last_update_label.configure(text="Last update: —")
 
 
-def menu_tables_fetch_start_ui():
+def menu_tables_fetch_start_ui(activity_text="Updating tables…", warning_text=None):
     menu_tables_fetch_ui["busy"] = True
     menu_tables_fetch_ui["warned"] = False
     menu_tables_fetch_ui["started_at"] = time.monotonic()
+    menu_tables_fetch_ui["activity_text"] = activity_text
+    menu_tables_fetch_ui["warning_text"] = (
+        warning_text
+        if warning_text is not None
+        else "Note: if tables update takes more than 1min 30s, Jira might be experiencing issues."
+    )
     menu_location_buttons_row.pack_forget()
     menu_tables_progress_container.pack(fill="x", padx=20, pady=(0, 8))
     menu_location_buttons_row.pack(**_MENU_BTN_ROW_PACK)
-    menu_tables_fetch_label.configure(text="Updating tables… (00:00)")
+    menu_tables_fetch_label.configure(text=f"{menu_tables_fetch_ui['activity_text']} (00:00)")
     menu_tables_warning_label.configure(text="")
     _menu_stop_fetch_timer()
     _menu_tick_fetch_elapsed()
@@ -686,7 +698,7 @@ def menu_tables_fetch_start_ui():
         pass
 
 
-def menu_tables_fetch_finish_ui(return_code: int):
+def menu_tables_fetch_finish_ui(return_code: int, error_title="Tables", error_text=None):
     menu_tables_fetch_ui["busy"] = False
     menu_tables_fetch_ui["started_at"] = None
     _menu_stop_fetch_timer()
@@ -702,7 +714,8 @@ def menu_tables_fetch_finish_ui(return_code: int):
         pass
     menu_refresh_last_update_label()
     if return_code == -1:
-        messagebox.showerror("Tables", "Failed to download tables. Check PAT, network, and studio keys.")
+        msg = error_text or "Failed to download tables. Check PAT, network, and studio keys."
+        messagebox.showerror(error_title, msg)
 
 
 def menu_run_fetch_tables_async():
@@ -736,6 +749,36 @@ def menu_run_fetch_tables_async():
 
 def menu_update_locations_click():
     menu_run_fetch_tables_async()
+
+
+def menu_refresh_casinos_startup():
+    if menu_tables_fetch_ui["busy"]:
+        return
+    pat = backend.getPAT()
+    if not pat:
+        return
+    menu_tables_fetch_start_ui(
+        activity_text="Refreshing casinos",
+        warning_text="Note: if casinos refresh takes more than 1min 30s, Jira might be experiencing issues.",
+    )
+
+    def work():
+        rc = 0
+        try:
+            fetch.fetchCasinos(pat)
+        except Exception as e:
+            logger.exception("fetchCasinos failed: %s", e)
+            rc = -1
+        root.after(
+            0,
+            lambda r=rc: menu_tables_fetch_finish_ui(
+                r,
+                error_title="Casinos",
+                error_text="Failed to refresh casinos. Check PAT, network, and Jira Insight.",
+            ),
+        )
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 def menu_refresh_locations_summary():
@@ -1362,5 +1405,6 @@ payouts_mode_var.trace_add("write", payouts_on_payout_mode_change)
 logger.info("UI initialized")
 update_pat_button()
 tabview.set("Mute/Close")
+root.after(300, menu_refresh_casinos_startup)
 
 root.mainloop()

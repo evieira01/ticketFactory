@@ -104,7 +104,7 @@ def verifyPatStatus():
 # -----------PAT------------
 
 
-# -----------TABLE DATA (loaded once at startup)------------
+# -----------TABLE DATA (tables.csv)------------
 def resource_path(filename):
     logger.info("Loading %s", filename)  # FIX #1: added missing comma
     if hasattr(sys, "_MEIPASS"):  # Running from PyInstaller bundle
@@ -113,34 +113,68 @@ def resource_path(filename):
         return loaded
     return os.path.join(os.path.abspath("."), filename)
 
-_TABLE_CONFIGS = {
-    "2": ("juegosdeespectaculo.json", "BODATA-1508588"),
-    "3": ("catalunya.json",           "BODATA-1508514"),
-    "5": ("andalucia.json",           "BODATA-1508547"),
-    "6": ("galicia.json",             "BODATA-1508536"),
-    "7": ("asturias.json",            "BODATA-1551583"),
-}
+_TABLE_CACHE = {"mtime": None, "index": {}}
 
-def _load_table_maps():
-    logger.debug("Request to load _TABLE_CONFIGS")
-    maps = {}
-    for key, (filename, gf_key) in _TABLE_CONFIGS.items():
+
+def _tables_csv_path() -> Path:
+    root = os.environ.get("TICKET_FACTORY_DIR", f"{os.path.expanduser('~/Documents')}/factory")
+    return Path(root) / "tables.csv"
+
+
+def _load_table_index_from_csv(path: Path) -> dict:
+    """
+    Build lookup: table_number(str) -> (table_key, floor_key, table_name).
+    """
+    out = {}
+    with open(path, newline="", encoding="utf-8") as f:
+        sample = f.read(2048)
+        f.seek(0)
+        delimiter = ";" if sample.count(";") > sample.count(",") else ","
+        reader = csv.DictReader(f, delimiter=delimiter)
+        for row in reader:
+            table_number = str(row.get("Table Number", "")).strip()
+            table_key = str(row.get("Key", "")).strip()
+            floor_key = str(row.get("Floor Key", row.get("Floor", ""))).strip()
+            table_name = str(row.get("Name", "")).strip()
+            if not table_number or not table_key or not floor_key:
+                continue
+            out[table_number] = (table_key, floor_key, table_name)
+    return out
+
+
+def _get_table_index() -> dict:
+    path = _tables_csv_path()
+    if not path.exists():
+        logger.warning("tables.csv not found at %s", path)
+        _TABLE_CACHE["mtime"] = None
+        _TABLE_CACHE["index"] = {}
+        return _TABLE_CACHE["index"]
+    try:
+        mtime = path.stat().st_mtime
+    except OSError as e:
+        logger.error("Could not stat tables.csv at %s: %s", path, e)
+        return _TABLE_CACHE["index"]
+
+    if _TABLE_CACHE["mtime"] != mtime:
         try:
-            with open(resource_path(filename), "r", encoding="utf-8") as f:
-                maps[key] = (json.load(f), gf_key)
-        except (FileNotFoundError, json.JSONDecodeError) as e:
-            logger.critical("Failed to load table config '%s': %s", filename, e)
-            raise  # re-raise so the app doesn't silently start with incomplete data
-    return maps
+            _TABLE_CACHE["index"] = _load_table_index_from_csv(path)
+            _TABLE_CACHE["mtime"] = mtime
+            logger.info("Loaded %d table entries from %s", len(_TABLE_CACHE["index"]), path)
+        except Exception as e:
+            logger.error("Failed loading tables.csv from %s: %s", path, e)
+            _TABLE_CACHE["index"] = {}
+            _TABLE_CACHE["mtime"] = None
+    return _TABLE_CACHE["index"]
 
-def _load_names_map():
-    logger.debug("Request to load tables.json")
-    with open(resource_path("tables.json"), "r", encoding="utf-8") as f:
-        return json.load(f)
 
-# Loaded once, reused everywhere
-TABLE_MAPS = _load_table_maps()
-TABLE_NAMES = _load_names_map()
+def getTableName(table_number: str):
+    entry = _get_table_index().get(str(table_number))
+    if not entry:
+        return -1
+    _table_key, _floor_key, table_name = entry
+    return table_name if table_name else -1
+
+
 logger.info("PAT present at startup: %s", patDefined())  # FIX #9: log PAT status on startup
 # -----------TABLE DATA------------
 
@@ -502,7 +536,7 @@ def close(tables, startTime):
         if currentTable == -1:
             logger.warning("Table %s not found, ignoring", x)
         else:
-            tableName = TABLE_NAMES.get(x, -1)
+            tableName = getTableName(x)
             thread = threading.Thread(
                 target=close_request,
                 args=(currentTable, currentGF, formatted, shift, tableName)
@@ -522,7 +556,7 @@ def dt(table, startTime, endTime, gameID, dt_type, description):
     if currentTable == -1:
         logger.warning("Table %s not found, ignoring", table)  # FIX #2: was referencing undefined `x`, now uses `table`
     else:
-        tableName = TABLE_NAMES.get(table, -1)
+        tableName = getTableName(table)
         shift = get_shift(dtA_utc)
         if dt_type != 4:
             thread = threading.Thread(
@@ -715,13 +749,14 @@ def getTable(x):
     if(len(x) < 2):
         logger.warning("Table has less than 2 digits, ignoring")
         return -1, None #prevent that numbers <2 digts crashes the app
-    table_key = str(x)
-    config = TABLE_MAPS.get(x[1])
-    if config is None:
+    table_key = str(x).strip()
+    entry = _get_table_index().get(table_key)
+    if entry is None:
+        logger.warning("Table %s not found in tables.csv index", table_key)
         return -1, None
-    data, gf_key = config
-    logger.debug("Found %s on TABLE_MAPS for table_key = '%s'", data.get(table_key, -1), table_key)
-    return data.get(table_key, -1), gf_key
+    table_bodata_key, gf_key, _table_name = entry
+    logger.debug("Found table '%s' => key=%s floor=%s", table_key, table_bodata_key, gf_key)
+    return table_bodata_key, gf_key
 
 def getCasinoCode(name):
     logger.debug("looking for casino code: %s", name)
