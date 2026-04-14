@@ -3,6 +3,7 @@ from tkinter import Listbox, Scrollbar, filedialog, messagebox
 from datetime import datetime
 import os
 import threading
+import time
 import logger
 import pyperclip
 import refunds
@@ -596,7 +597,7 @@ menu_last_update_label.pack(anchor="w", padx=20, pady=(0, 8))
 menu_tables_progress_container = ctk.CTkFrame(menu_location_bar, fg_color="transparent")
 menu_tables_fetch_label = ctk.CTkLabel(
     menu_tables_progress_container,
-    text="Updating tables…",
+    text="Updating tables… (00:00)",
     font=ctk.CTkFont(size=11),
 )
 menu_tables_fetch_label.pack(pady=(0, 4))
@@ -606,6 +607,16 @@ menu_tables_progress_bar = ctk.CTkProgressBar(
     mode="indeterminate",
 )
 menu_tables_progress_bar.pack()
+menu_tables_warning_label = ctk.CTkLabel(
+    menu_tables_progress_container,
+    text="",
+    font=ctk.CTkFont(size=11),
+    text_color=("orange", "orange"),
+    wraplength=350,
+    justify="left",
+    anchor="w",
+)
+menu_tables_warning_label.pack(anchor="w", pady=(4, 0), fill="x")
 
 menu_location_buttons_row = ctk.CTkFrame(menu_location_bar, fg_color="transparent")
 _MENU_BTN_ROW_PACK = {"anchor": "center", "pady": (0, 10)}
@@ -613,7 +624,36 @@ menu_location_buttons_row.pack(**_MENU_BTN_ROW_PACK)
 
 # Latest fetch: display name -> BODATA object key (from fetch.fetchStudios)
 menu_studios_fetched: dict = {}
-menu_tables_fetch_ui = {"busy": False}
+menu_tables_fetch_ui = {"busy": False, "started_at": None, "timer_after_id": None, "warned": False}
+
+
+def _menu_stop_fetch_timer():
+    aid = menu_tables_fetch_ui.get("timer_after_id")
+    if aid is not None:
+        try:
+            root.after_cancel(aid)
+        except Exception:
+            pass
+    menu_tables_fetch_ui["timer_after_id"] = None
+
+
+def _menu_tick_fetch_elapsed():
+    if not menu_tables_fetch_ui["busy"]:
+        menu_tables_fetch_ui["timer_after_id"] = None
+        return
+    started = menu_tables_fetch_ui.get("started_at")
+    if started is None:
+        menu_tables_fetch_ui["timer_after_id"] = root.after(1000, _menu_tick_fetch_elapsed)
+        return
+    elapsed_s = int(max(0, time.monotonic() - started))
+    mm, ss = divmod(elapsed_s, 60)
+    menu_tables_fetch_label.configure(text=f"Updating tables… ({mm:02d}:{ss:02d})")
+    if elapsed_s >= 90 and not menu_tables_fetch_ui.get("warned"):
+        menu_tables_fetch_ui["warned"] = True
+        menu_tables_warning_label.configure(
+            text="Note: if tables update takes more than 1min 30s, Jira might be experiencing issues."
+        )
+    menu_tables_fetch_ui["timer_after_id"] = root.after(1000, _menu_tick_fetch_elapsed)
 
 
 def menu_refresh_last_update_label():
@@ -626,9 +666,15 @@ def menu_refresh_last_update_label():
 
 def menu_tables_fetch_start_ui():
     menu_tables_fetch_ui["busy"] = True
+    menu_tables_fetch_ui["warned"] = False
+    menu_tables_fetch_ui["started_at"] = time.monotonic()
     menu_location_buttons_row.pack_forget()
     menu_tables_progress_container.pack(fill="x", padx=20, pady=(0, 8))
     menu_location_buttons_row.pack(**_MENU_BTN_ROW_PACK)
+    menu_tables_fetch_label.configure(text="Updating tables… (00:00)")
+    menu_tables_warning_label.configure(text="")
+    _menu_stop_fetch_timer()
+    _menu_tick_fetch_elapsed()
     try:
         menu_tables_progress_bar.start()
     except Exception:
@@ -642,6 +688,8 @@ def menu_tables_fetch_start_ui():
 
 def menu_tables_fetch_finish_ui(return_code: int):
     menu_tables_fetch_ui["busy"] = False
+    menu_tables_fetch_ui["started_at"] = None
+    _menu_stop_fetch_timer()
     try:
         menu_tables_progress_bar.stop()
     except Exception:
