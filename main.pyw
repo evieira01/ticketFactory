@@ -195,7 +195,7 @@ back_button.pack(side="left", padx=(0, 10))
 
 # ------------------ TABBED INTERFACE (DOWNTIMES SCREEN) ------------------ #
 TAB_SIZES = {
-    "Mute/Close": "400x590",
+    "Ongoing": "400x600",
     "Downtime": "400x600",
     "Daily Cleaning": "400x600",
 }
@@ -219,7 +219,7 @@ tabview = ctk.CTkTabview(
 )
 tabview.pack(expand=True, fill="both", padx=20, pady=(5, 20))
 
-tab_mute_close = tabview.add("Mute/Close")
+tab_mute_close = tabview.add("Ongoing")
 tab_downtime = tabview.add("Downtime")
 tab_cleaning = tabview.add("Daily Cleaning")
 
@@ -229,9 +229,9 @@ tabview._segmented_button.configure(
     border_width=4,
 )
 
-# ------------------ TAB 1: MUTE/CLOSE ------------------ #
+# ------------------ TAB 1: Ongoing ------------------ #
 main_frame = ctk.CTkFrame(tab_mute_close, fg_color="transparent")
-main_frame.pack(expand=True, fill="both", padx=10, pady=10)
+main_frame.pack(expand=True, fill="both", padx=10, pady=(10, 4))
 
 ctk.CTkLabel(main_frame, text="Enter Table Number", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
 table_entry = ctk.CTkEntry(main_frame, width=200, placeholder_text="")
@@ -289,7 +289,7 @@ datetime_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
 datetime_entry.pack(pady=(0, 15), anchor="center")
 
 buttons_frame = ctk.CTkFrame(main_frame, fg_color="transparent")
-buttons_frame.pack(anchor="center", pady=(0, 10))
+buttons_frame.pack(anchor="center", pady=(0, 1))
 
 
 def _resolve_tables(tables):
@@ -360,8 +360,22 @@ def close_tables():
             show_tables_not_found_popup(missing_tables, had_success=False)
 
 
-ctk.CTkButton(buttons_frame, text="Mute", width=140, height=40, command=mute_tables).pack(side="left", padx=(0, 10))
-ctk.CTkButton(buttons_frame, text="Close", width=140, height=40, command=close_tables).pack(side="left")
+ctk.CTkButton(
+    buttons_frame,
+    text="Mute",
+    width=140,
+    height=45,
+    font=ctk.CTkFont(size=15, weight="bold"),
+    command=mute_tables,
+).pack(side="left", padx=(0, 10))
+ctk.CTkButton(
+    buttons_frame,
+    text="Close",
+    width=140,
+    height=45,
+    font=ctk.CTkFont(size=15, weight="bold"),
+    command=close_tables,
+).pack(side="left")
 
 
 def lr_auto_mode():
@@ -371,10 +385,11 @@ def lr_auto_mode():
 ctk.CTkButton(
     main_frame,
     text="LR-AutoMode",
-    width=150,
-    height=40,
+    width=200,
+    height=45,
+    font=ctk.CTkFont(size=15, weight="bold"),
     command=lr_auto_mode,
-).pack(anchor="center", pady=(1, 8))
+).pack(anchor="center", pady=(6, 4))
 
 # ------------------ TAB 2: DOWNTIME ------------------ #
 DT_TYPE_OPTIONS = [
@@ -1047,20 +1062,23 @@ def open_payout_requirements():
     webbrowser.open_new_tab("https://wiki.evolution.com/spaces/SD/pages/71377332/Operator+requirements")
 
 
+payouts_mode_var = ctk.StringVar(value="Single game")
+payouts_toggle_row = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_toggle_row.pack(fill="x", pady=(0, 6))
+
+ctk.CTkSegmentedButton(
+    payouts_toggle_row,
+    values=["Single game", "Multiple games"],
+    variable=payouts_mode_var,
+).pack(side="left", anchor="w")
+
 ctk.CTkButton(
-    payouts_mode_row,
-    text="Open Open Requirements",
-    width=170,
+    payouts_toggle_row,
+    text="Operator Requirements",
+    width=100,
     height=28,
     command=open_payout_requirements,
 ).pack(side="right")
-
-payouts_mode_var = ctk.StringVar(value="Single game")
-ctk.CTkSegmentedButton(
-    payouts_scroll,
-    values=["Single game", "Multiple games"],
-    variable=payouts_mode_var,
-).pack(anchor="w", pady=(0, 6))
 
 # ---------- File selection ----------
 ctk.CTkLabel(payouts_scroll, text="Select xlsx file:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
@@ -1469,6 +1487,6 @@ payouts_mode_var.trace_add("write", payouts_on_payout_mode_change)
 # ------------------ INIT ------------------ #
 logger.info("UI initialized")
 update_pat_button()
-tabview.set("Mute/Close")
+tabview.set("Ongoing")
 
 root.mainloop()
