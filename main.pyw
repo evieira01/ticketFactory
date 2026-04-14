@@ -2,6 +2,7 @@ import customtkinter as ctk
 from tkinter import Listbox, Scrollbar, filedialog, messagebox
 from datetime import datetime
 import os
+import sys
 import threading
 import time
 import webbrowser
@@ -30,9 +31,37 @@ def play_sound():
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
 
+def _myicon_paths():
+    name = "myicon.ico"
+    paths = []
+    if getattr(sys, "frozen", False):
+        if hasattr(sys, "_MEIPASS"):
+            paths.append(os.path.join(sys._MEIPASS, name))
+        paths.append(os.path.join(os.path.dirname(sys.executable), name))
+    else:
+        paths.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), name))
+    return paths
+
+
+def _apply_window_icon(window):
+    # PyInstaller --icon only sets the .exe file icon; titlebar needs iconbitmap (Windows).
+    if sys.platform != "win32":
+        return
+    for path in _myicon_paths():
+        if not os.path.isfile(path):
+            continue
+        try:
+            window.iconbitmap(path)
+            return
+        except Exception as e:
+            logger.warning("Could not set window icon from %s: %s", path, e)
+    logger.debug("Window icon not found; tried: %s", _myicon_paths())
+
+
 # ------------------ MAIN WINDOW ------------------ #
 root = ctk.CTk()
 root.title("Ticket Factory")
+_apply_window_icon(root)
 root.geometry("400x560")
 root.resizable(False, False)
 
