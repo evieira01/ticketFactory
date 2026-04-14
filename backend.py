@@ -313,7 +313,7 @@ def auto_request(table, floor, formatted_datetime, shift):
 
                 "customfield_54540": [{"key": "BODATA-1345079"}], #BO env
                 "customfield_64241": [{"key": table}], #Affected table
-                "customfield_51948": "Madrid Studio"
+                "customfield_51948": "Madrid Studio",
                 "customfield_31580": {"id": "72890"}, #Game incident -> Roulette games
                 "customfield_64741": {"id": "92197"}, #What happened? -> LR in auto
                 "customfield_64242": {"id": "91582"}, #Current state -> ongoing
