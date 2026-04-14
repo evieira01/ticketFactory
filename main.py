@@ -186,6 +186,7 @@ def show_payouts():
     downtime_frame.pack_forget()
     payouts_frame.pack(expand=True, fill="both")
     root.geometry("420x700")
+    payouts_start_casinos_refresh()
 
 
 back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
@@ -751,36 +752,6 @@ def menu_update_locations_click():
     menu_run_fetch_tables_async()
 
 
-def menu_refresh_casinos_startup():
-    if menu_tables_fetch_ui["busy"]:
-        return
-    pat = backend.getPAT()
-    if not pat:
-        return
-    menu_tables_fetch_start_ui(
-        activity_text="Refreshing casinos",
-        warning_text="Note: if casinos refresh takes more than 1min 30s, Jira might be experiencing issues.",
-    )
-
-    def work():
-        rc = 0
-        try:
-            fetch.fetchCasinos(pat)
-        except Exception as e:
-            logger.exception("fetchCasinos failed: %s", e)
-            rc = -1
-        root.after(
-            0,
-            lambda r=rc: menu_tables_fetch_finish_ui(
-                r,
-                error_title="Casinos",
-                error_text="Failed to refresh casinos. Check PAT, network, and Jira Insight.",
-            ),
-        )
-
-    threading.Thread(target=work, daemon=True).start()
-
-
 def menu_refresh_locations_summary():
     locs = backend.load_studio_locations()
     if not locs:
@@ -926,6 +897,128 @@ payouts_top.pack(fill="x", pady=(0, 8))
 
 ctk.CTkLabel(payouts_top, text="Payouts", font=ctk.CTkFont(size=20, weight="bold")).pack(side="left")
 ctk.CTkButton(payouts_top, text="Back", width=80, command=show_menu).pack(side="right")
+payouts_casinos_progress_wrap = ctk.CTkFrame(payouts_top, fg_color="transparent")
+payouts_casinos_progress_wrap.pack(side="left", fill="x", expand=True, padx=(12, 12))
+payouts_casinos_progress_label = ctk.CTkLabel(
+    payouts_casinos_progress_wrap,
+    text="Updating casinos (00:00)",
+    font=ctk.CTkFont(size=11),
+)
+payouts_casinos_progress_label.pack(anchor="w")
+payouts_casinos_progress = ctk.CTkProgressBar(
+    payouts_casinos_progress_wrap,
+    mode="indeterminate",
+    width=170,
+)
+payouts_casinos_progress.pack(anchor="w", pady=(2, 0))
+payouts_casinos_progress_warning = ctk.CTkLabel(
+    payouts_casinos_progress_wrap,
+    text="",
+    font=ctk.CTkFont(size=10),
+    text_color=("orange", "orange"),
+    wraplength=175,
+    justify="left",
+    anchor="w",
+)
+payouts_casinos_progress_warning.pack(anchor="w", pady=(2, 0), fill="x")
+payouts_casinos_fetch_ui = {
+    "busy": False,
+    "ready": False,
+    "started_at": None,
+    "timer_after_id": None,
+    "warned": False,
+}
+
+
+def _payouts_stop_casinos_timer():
+    aid = payouts_casinos_fetch_ui.get("timer_after_id")
+    if aid is not None:
+        try:
+            root.after_cancel(aid)
+        except Exception:
+            pass
+    payouts_casinos_fetch_ui["timer_after_id"] = None
+
+
+def _payouts_tick_casinos_elapsed():
+    if not payouts_casinos_fetch_ui.get("busy"):
+        payouts_casinos_fetch_ui["timer_after_id"] = None
+        return
+    started = payouts_casinos_fetch_ui.get("started_at")
+    if started is None:
+        payouts_casinos_fetch_ui["timer_after_id"] = root.after(1000, _payouts_tick_casinos_elapsed)
+        return
+    elapsed_s = int(max(0, time.monotonic() - started))
+    mm, ss = divmod(elapsed_s, 60)
+    payouts_casinos_progress_label.configure(text=f"Updating casinos ({mm:02d}:{ss:02d})")
+    if elapsed_s >= 90 and not payouts_casinos_fetch_ui.get("warned"):
+        payouts_casinos_fetch_ui["warned"] = True
+        payouts_casinos_progress_warning.configure(
+            text="Note: if casinos update takes more than 1min 30s, Jira might be experiencing issues."
+        )
+    payouts_casinos_fetch_ui["timer_after_id"] = root.after(1000, _payouts_tick_casinos_elapsed)
+
+
+def payouts_start_casinos_refresh():
+    if payouts_casinos_fetch_ui["busy"]:
+        return
+    pat = backend.getPAT()
+    payouts_casinos_fetch_ui["busy"] = True
+    payouts_casinos_fetch_ui["ready"] = False
+    payouts_casinos_fetch_ui["started_at"] = time.monotonic()
+    payouts_casinos_fetch_ui["warned"] = False
+    payouts_casinos_progress_wrap.pack(side="left", fill="x", expand=True, padx=(12, 12))
+    payouts_casinos_progress_label.configure(text="Updating casinos (00:00)")
+    payouts_casinos_progress_warning.configure(text="")
+    _payouts_stop_casinos_timer()
+    _payouts_tick_casinos_elapsed()
+    try:
+        payouts_casinos_progress.start()
+    except Exception:
+        pass
+    payouts_update_action_buttons()
+
+    if not pat:
+        def no_pat_finish():
+            payouts_casinos_fetch_ui["busy"] = False
+            payouts_casinos_fetch_ui["ready"] = False
+            payouts_casinos_fetch_ui["started_at"] = None
+            _payouts_stop_casinos_timer()
+            try:
+                payouts_casinos_progress.stop()
+            except Exception:
+                pass
+            payouts_casinos_progress_label.configure(text="Updating casinos (PAT missing)")
+            payouts_update_action_buttons()
+        root.after(0, no_pat_finish)
+        return
+
+    def work():
+        rc = 0
+        try:
+            fetch.fetchCasinos(pat)
+        except Exception as e:
+            logger.exception("Payouts fetchCasinos failed: %s", e)
+            rc = -1
+
+        def finish():
+            payouts_casinos_fetch_ui["busy"] = False
+            payouts_casinos_fetch_ui["ready"] = rc == 0
+            payouts_casinos_fetch_ui["started_at"] = None
+            _payouts_stop_casinos_timer()
+            try:
+                payouts_casinos_progress.stop()
+            except Exception:
+                pass
+            if rc == 0:
+                payouts_casinos_progress_wrap.pack_forget()
+            else:
+                payouts_casinos_progress_label.configure(text="Updating casinos (failed)")
+            payouts_update_action_buttons()
+
+        root.after(0, finish)
+
+    threading.Thread(target=work, daemon=True).start()
 
 payouts_scroll = ctk.CTkScrollableFrame(payouts_outer, fg_color="transparent")
 payouts_scroll.pack(expand=True, fill="both")
@@ -1223,6 +1316,8 @@ def payouts_is_valid_timestamp(value):
 
 
 def payouts_fields_valid():
+    if not payouts_casinos_fetch_ui.get("ready", False):
+        return False
     if not payouts_selected_file["path"] or not payouts_selected_file.get("excel_ok"):
         return False
     if not payouts_table_entry.get().strip():
@@ -1239,19 +1334,7 @@ def payouts_fields_valid():
         return False
     return True
 
-
-def payouts_fields_valid_for_files_only():
-    if not payouts_selected_file["path"] or not payouts_selected_file.get("excel_ok"):
-        return False
-    if not payouts_name_entry.get().strip():
-        return False
-    if not payouts_reason_textbox.get("1.0", "end").strip():
-        return False
-    return True
-
-
 def payouts_update_action_buttons():
-    payouts_files_only_btn.configure(state="normal" if payouts_fields_valid_for_files_only() else "disabled")
     payouts_continue_btn.configure(state="normal" if payouts_fields_valid() else "disabled")
 
 
@@ -1322,46 +1405,6 @@ def payouts_continue():
     logger.info("Payout flow completed successfully, fields cleared")
 
 
-def payouts_files_only():
-    if not payouts_fields_valid_for_files_only():
-        logger.warning("payouts_files_only called with invalid fields, aborting")
-        return
-
-    excelFileLocation = payouts_selected_file["path"]
-    ok, err = refunds.isExcelValid(
-        excelFileLocation, require_transaction_ids=payouts_require_transaction_ids()
-    )
-    if not ok:
-        logger.warning("Payout files-only blocked: %s", err)
-        payouts_selected_file["excel_ok"] = False
-        payouts_status_label.configure(text=f"Status: {err or 'Invalid file; use Refresh.'}")
-        payouts_update_action_buttons()
-        return
-
-    fullName = payouts_name_entry.get().strip()
-    description = payouts_reason_textbox.get("1.0", "end").strip()
-    logger.info("Payout files-only — agent: %s", fullName)
-
-    try:
-        code = refunds.generateDescriptions(
-            excelFileLocation,
-            sorted(payouts_ft_selected),
-            fullName,
-            description,
-            require_transaction_ids=payouts_require_transaction_ids(),
-            transaction_ids_casinos=sorted(payouts_tx_selected),
-        )
-    except Exception as e:
-        logger.error("Failed to generate payout text files: %s", e)
-        payouts_status_label.configure(text=f"Status: Error - {e}")
-        return
-
-    play_sound()
-    payouts_status_label.configure(text=f"Status: .txt files created in /factory/{code}/ (tickets not sent).")
-    payouts_update_action_buttons()
-    logger.info("Payout files-only completed, folder: %s", code)
-
-
 for widget in [payouts_table_entry, payouts_game_timestamp_entry, payouts_game_id_entry,
                payouts_name_entry, payouts_related_entry]:
     widget.bind("<KeyRelease>", lambda e: payouts_update_action_buttons())
@@ -1371,15 +1414,6 @@ payouts_related_var.trace_add("write", lambda *a: payouts_update_action_buttons(
 
 
 payouts_buttons_row = ctk.CTkFrame(payouts_outer, fg_color="transparent")
-payouts_files_only_btn = ctk.CTkButton(
-    payouts_buttons_row,
-    text="Files only",
-    corner_radius=20,
-    width=160,
-    height=45,
-    state="disabled",
-    command=payouts_files_only,
-)
 payouts_continue_btn = ctk.CTkButton(
     payouts_buttons_row,
     text="Continue",
@@ -1389,7 +1423,6 @@ payouts_continue_btn = ctk.CTkButton(
     state="disabled",
     command=payouts_continue,
 )
-payouts_files_only_btn.pack(side="left", padx=(0, 10))
 payouts_continue_btn.pack(side="left")
 payouts_buttons_row.pack(pady=(10, 5))
 
@@ -1405,6 +1438,5 @@ payouts_mode_var.trace_add("write", payouts_on_payout_mode_change)
 logger.info("UI initialized")
 update_pat_button()
 tabview.set("Mute/Close")
-root.after(300, menu_refresh_casinos_startup)
 
 root.mainloop()
