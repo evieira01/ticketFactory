@@ -3,11 +3,36 @@ import os
 import re
 import secrets
 import logging
+import shutil
+import time
+
 factoryFolder = f"{os.path.expanduser("~/Documents")}/factory"
 
 logger = logging.getLogger(__name__)
 
 logger.debug("REFUNDS module loaded")
+
+HEX_FOLDER_PATTERN = re.compile(r"^[a-f0-9]{20}$")
+def cleanup_old_hex_folders(base_path, days=14):
+    now = time.time()
+    cutoff = now - (days * 86400)  #2 weeks
+    for name in os.listdir(base_path):
+        full_path = os.path.join(base_path, name)
+        if not os.path.isdir(full_path): #validate folder name
+            continue
+        if not HEX_FOLDER_PATTERN.match(name):
+            continue
+        try:
+            #Get creation time
+            ctime = os.path.getctime(full_path)
+            if ctime < cutoff:
+                logger.warning(f"{full_path} is more than 2 weeks old. Deleting...")
+                shutil.rmtree(full_path)
+                logger.info(f"Deleted {full_path}")
+
+        except Exception as e:
+            logger.error(f"Error processing {full_path}: {e}")
+cleanup_old_hex_folders(factoryFolder)
 
 # Single-game payout templates use this sheet name. Multiple-games mode accepts any worksheet
 # with valid headers (non–Per Game sheets are tried first).
