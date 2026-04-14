@@ -300,6 +300,43 @@ def mute_request(table, floor, formatted_datetime, shift):
             logger.error("Network error in mute_request for table %s: %s", table, e)
             return -1
 
+def auto_request(table, floor, formatted_datetime, shift):
+    logger.info("New AUTO_REQUEST for table %s", table)
+    with WORKER_SEMAPHORE:
+        date_only = formatted_datetime[:10]
+        payload = {
+            "fields": {
+                "project": {"id": "45030"},
+                "issuetype": {"id": "18202"},
+                "summary": "Table incident",
+                "priority": {"id": "3"},
+
+                "customfield_54540": [{"key": "BODATA-1345079"}], #BO env
+                "customfield_64241": [{"key": table}], #Affected table
+                "customfield_51948": "Madrid Studio"
+                "customfield_31580": {"id": "72890"}, #Game incident -> Roulette games
+                "customfield_64741": {"id": "92197"}, #What happened? -> LR in auto
+                "customfield_64242": {"id": "91582"}, #Current state -> ongoing
+                "customfield_64243": {"id": "91585"}, #Game resolution -> not affected
+                "customfield_64244": {"id": "91589"}, #Resolve immediately -> no
+                "customfield_18156": date_only, #Date of event
+                "customfield_64643": formatted_datetime, #Issue start time
+                "customfield_17258": {"id": "17707"}, #Table Availability -> not affected
+                "customfield_64647": [{"id": "92063"}], #ANNOUNCEMENT NEEDED
+                "customfield_64648": {"id": "92072"}, #OPERATIONAL ISSUE
+                "customfield_22051": {"id": shift}, #Shift type
+                "customfield_16861": date_only #Shift date
+            }
+        }
+        try:
+            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=15)
+            result = _handle_response(response, "mute_request")
+            if result is None:
+                logger.error("mute_request handler reported failure for table %s", table)
+        except requests.RequestException as e:
+            logger.error("Network error in mute_request for table %s: %s", table, e)
+            return -1
+
 def payoutRequest(
     licensee,
     table,
@@ -521,6 +558,24 @@ def mute(tables, startTime):
                 args=(currentTable, currentGF, formatted, shift)
             )
             logger.debug("Spawning thread for mute on table %s", x)  # FIX #6: log thread spawn
+            thread.start()
+
+def autoRoulette(tables, startTime):
+    dt = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
+    dt_utc = dt.replace(tzinfo=timezone.utc)
+    formatted = dt_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+    shift = get_shift(dt_utc)
+    for x in tables:
+        logger.info("Request to autoRoulette table %s at %s", x, formatted)
+        currentTable, currentGF = getTable(x)
+        if currentTable == -1:
+            logger.warning("Table %s not found, ignoring", x)
+        else:
+            thread = threading.Thread(
+                target=auto_request,
+                args=(currentTable, currentGF, formatted, shift)
+            )
+            logger.debug("Spawning thread for auto roulette on table %s", x)
             thread.start()
 
 def close(tables, startTime):

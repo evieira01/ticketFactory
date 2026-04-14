@@ -408,7 +408,32 @@ ctk.CTkButton(
 
 
 def lr_auto_mode():
-    print("I am LIGHTNING McQueen")
+    logger.info("Auto requested for tables: %s", selected_tables)
+    play_sound()
+    tables = list(selected_tables)
+    valid_tables, missing_tables = _resolve_tables(tables)
+
+    if valid_tables:
+        for t in valid_tables:
+            if t in selected_tables:
+                selected_tables.remove(t)
+        refresh_tables_display()
+
+        message = "Hello @servicedesk, please add sticky note for following LR tables operating with no game host:"
+        for x in valid_tables:
+            message = message + " " + x + ","
+        message = message[:-1] + ". Thank you!"
+        logger.debug("Copied to clipboard: %s", message)
+        pyperclip.copy(message)
+        backend.autoRoulette(valid_tables, datetime_entry.get())
+
+        if missing_tables:
+            show_tables_not_found_popup(missing_tables, had_success=True)
+        else:
+            show_tickets_created_popup()
+    else:
+        if missing_tables:
+            show_tables_not_found_popup(missing_tables, had_success=False)
 
 
 ctk.CTkButton(
