@@ -409,6 +409,7 @@ def payoutRequest(
 
 def close_request(table, floor, formatted_datetime, shift, tableName):
     logger.info("New CLOSE_REQUEST for table %s", table)
+    tableNameFormated = tableName.split("-", 1)[0]
     with WORKER_SEMAPHORE:
         date_only = formatted_datetime[:10]
         payload = {
@@ -426,7 +427,7 @@ def close_request(table, floor, formatted_datetime, shift, tableName):
                 "customfield_64652": [{"key": floor}],
                 "customfield_64653": [{"key": table}],
                 "customfield_51948": "Madrid Studio",
-                "customfield_65442": tableName,
+                "customfield_65442": tableNameFormated,
                 "customfield_64242": {"id": "91582"},
                 "customfield_64244": {"id": "91589"},
                 "customfield_64647": [{"id": "92063"}], #ANNOUNCEMENT NEEDED
@@ -450,6 +451,7 @@ def close_request(table, floor, formatted_datetime, shift, tableName):
 
 def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableName, description):
     logger.info("New DT_REQUEST for table %s", table)
+    tableNameFormated = tableName.split("-", 1)[0]
     with WORKER_SEMAPHORE:
         date_only = startTime[:10]
         match dt_type:
@@ -472,7 +474,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
                 "customfield_64801": [{"id": "92737"}],
                 "customfield_18186": [{"id": type_code}],
                 "customfield_51948": "Madrid Studio",
-                "customfield_65442": tableName,
+                "customfield_65442": tableNameFormated,
                 "customfield_54048": [gameID],
                 "customfield_54540": [{"key": "BODATA-1345079"}],
                 "customfield_64651": [{"key": "BODATA-1413300"}],
@@ -504,6 +506,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
 
 def cleaning_request(table, floor, startTime, endTime, gameID, shift, tableName):
     logger.info("New CLEANING_REQUEST for table %s", table)
+    tableNameFormated = tableName.split("-", 1)[0]
     with WORKER_SEMAPHORE:
         date_only = startTime[:10]
         payload = {
@@ -516,7 +519,7 @@ def cleaning_request(table, floor, startTime, endTime, gameID, shift, tableName)
                 "customfield_64797": {"id": "92712"},  # table closed
                 "customfield_64801": [{"id": "92737"}],
                 "customfield_51948": "Madrid Studio",
-                "customfield_65442": tableName,
+                "customfield_65442": tableNameFormated,
                 "customfield_54540": [{"key": "BODATA-1345079"}],
                 "customfield_64651": [{"key": "BODATA-1413300"}],
                 "customfield_64652": [{"key": floor}],
