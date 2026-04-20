@@ -327,7 +327,7 @@ def _resolve_tables(tables):
     missing_tables = []
     for t in tables:
         try:
-            current_table, _ = backend.getTable(t)
+            current_table, _, __ = backend.getTable(t)
         except Exception as e:
             logger.error("Unexpected error calling getTable for %s: %s", t, e)  # FIX #3
             current_table = -1
@@ -533,7 +533,7 @@ def create_downtime():
         description = ""
 
     try:
-        current_table, _ = backend.getTable(table)
+        current_table, _, __ = backend.getTable(table)
     except Exception as e:
         logger.error("Unexpected error calling getTable for %s: %s", table, e)
         current_table = -1
