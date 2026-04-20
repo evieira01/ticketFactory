@@ -301,7 +301,7 @@ def mute_request(table, floor, formatted_datetime, shift, studioCode):
             logger.error("Network error in mute_request for table %s: %s", table, e)
             return -1
 
-def auto_request(table, floor, formatted_datetime, shift, studioCode):
+def auto_request(table, floor, formatted_datetime, shift, studioCode, studioName):
     logger.info("New AUTO_REQUEST for table %s", table)
     with WORKER_SEMAPHORE:
         date_only = formatted_datetime[:10]
@@ -314,7 +314,7 @@ def auto_request(table, floor, formatted_datetime, shift, studioCode):
 
                 "customfield_54540": [{"key": "BODATA-1345079"}], #BO env
                 "customfield_64241": [{"key": table}], #Affected table
-                "customfield_51948": "Madrid Studio",
+                "customfield_51948": studioName,
                 "customfield_31580": {"id": "72890"}, #Game incident -> Roulette games
                 "customfield_64741": {"id": "92197"}, #What happened? -> LR in auto
                 "customfield_64242": {"id": "91582"}, #Current state -> ongoing
@@ -408,7 +408,7 @@ def payoutRequest(
             logger.error("payout_request exhausted all %d retries for table %s, giving up", MAX_RETRIES, table)
             return -1
 
-def close_request(table, floor, formatted_datetime, shift, tableName, studioCode):
+def close_request(table, floor, formatted_datetime, shift, tableName, studioCode, studioName):
     logger.info("New CLOSE_REQUEST for table %s", table)
     tableNameFormated = tableName.split("-", 1)[0]
     with WORKER_SEMAPHORE:
@@ -427,7 +427,7 @@ def close_request(table, floor, formatted_datetime, shift, tableName, studioCode
                 "customfield_64651": [{"key": studioCode}],
                 "customfield_64652": [{"key": floor}],
                 "customfield_64653": [{"key": table}],
-                "customfield_51948": "Madrid Studio",
+                "customfield_51948": studioName,
                 "customfield_65442": tableNameFormated,
                 "customfield_64242": {"id": "91582"},
                 "customfield_64244": {"id": "91589"},
@@ -450,7 +450,7 @@ def close_request(table, floor, formatted_datetime, shift, tableName, studioCode
             logger.error("Network error in close_request for table %s: %s", table, e)
             return -1
 
-def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableName, description, studioCode):
+def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableName, description, studioCode, studioName):
     logger.info("New DT_REQUEST for table %s", table)
     tableNameFormated = tableName.split("-", 1)[0]
     with WORKER_SEMAPHORE:
@@ -474,7 +474,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
                 "customfield_64862": {"id": "93202"},
                 "customfield_64801": [{"id": "92737"}],
                 "customfield_18186": [{"id": type_code}],
-                "customfield_51948": "Madrid Studio",
+                "customfield_51948": studioName,
                 "customfield_65442": tableNameFormated,
                 "customfield_54048": [gameID],
                 "customfield_54540": [{"key": "BODATA-1345079"}],
@@ -505,7 +505,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
             logger.error("Network error in dt_request for table %s: %s", table, e)
             return -1
 
-def cleaning_request(table, floor, startTime, endTime, gameID, shift, tableName, studioCode):
+def cleaning_request(table, floor, startTime, endTime, gameID, shift, tableName, studioCode, studioName):
     logger.info("New CLEANING_REQUEST for table %s", table)
     tableNameFormated = tableName.split("-", 1)[0]
     with WORKER_SEMAPHORE:
@@ -519,7 +519,7 @@ def cleaning_request(table, floor, startTime, endTime, gameID, shift, tableName,
                 "customfield_64796": {"id": "92707"},
                 "customfield_64797": {"id": "92712"},  # table closed
                 "customfield_64801": [{"id": "92737"}],
-                "customfield_51948": "Madrid Studio",
+                "customfield_51948": studioName,
                 "customfield_65442": tableNameFormated,
                 "customfield_54540": [{"key": "BODATA-1345079"}],
                 "customfield_64651": [{"key": studioCode}],
@@ -572,12 +572,13 @@ def autoRoulette(tables, startTime):
     for x in tables:
         logger.info("Request to autoRoulette table %s at %s", x, formatted)
         currentTable, currentGF, studioCode = getTable(x)
+        studioName = getStudioName(studioCode)
         if currentTable == -1:
             logger.warning("Table %s not found, ignoring", x)
         else:
             thread = threading.Thread(
                 target=auto_request,
-                args=(currentTable, currentGF, formatted, shift, studioCode)
+                args=(currentTable, currentGF, formatted, shift, studioCode, studioName)
             )
             logger.debug("Spawning thread for auto roulette on table %s", x)
             thread.start()
@@ -590,13 +591,14 @@ def close(tables, startTime):
     for x in tables:
         logger.info("Request to close table %s at %s", x, formatted)
         currentTable, currentGF, studioCode = getTable(x)
+        studioName = getStudioName(studioCode)
         if currentTable == -1:
             logger.warning("Table %s not found, ignoring", x)
         else:
             tableName = getTableName(x)
             thread = threading.Thread(
                 target=close_request,
-                args=(currentTable, currentGF, formatted, shift, tableName, studioCode)
+                args=(currentTable, currentGF, formatted, shift, tableName, studioCode, studioName)
             )
             logger.debug("Spawning thread for close on table %s", x)  # FIX #6: log thread spawn
             thread.start()
@@ -610,6 +612,7 @@ def dt(table, startTime, endTime, gameID, dt_type, description=""):
     formattedB = dtB_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
     logger.info("Request to downtime table %s at %s", table, formattedA)
     currentTable, currentGF, studioCode = getTable(table)
+    studioName = getStudioName(studioCode)
     if currentTable == -1:
         logger.warning("Table %s not found, ignoring", table)  # FIX #2: was referencing undefined `x`, now uses `table`
     else:
@@ -618,12 +621,12 @@ def dt(table, startTime, endTime, gameID, dt_type, description=""):
         if dt_type != 4:
             thread = threading.Thread(
                 target=dt_request,
-                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, dt_type, tableName, description, studioCode),
+                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, dt_type, tableName, description, studioCode, studioName),
             )
         else:
             thread = threading.Thread(
                 target=cleaning_request,
-                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, tableName)
+                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, tableName, studioName)
             )
         logger.debug("Spawning thread for dt (type %s) on table %s", dt_type, table)  # FIX #6: log thread spawn
         thread.start()
@@ -835,3 +838,16 @@ def getCasinoCode(name):
     except FileNotFoundError as e:
         logger.critical("casinos.csv not found at %s: %s", path, e)
         return -1
+    
+def getStudioName(target_key):
+    logger.debug("Looking for studio name, BODATA = %s", target_key)
+    path = payout_preferences_path()
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    for studio in data.get("studio_locations", []):
+        if studio.get("bodata_key") == target_key:
+            studioName = studio.get("name")
+            logger.debug("Found, %s is %s", target_key, studioName)
+            return studioName
+    logger.warning("Studio name not found for %s", target_key)
+    return None
