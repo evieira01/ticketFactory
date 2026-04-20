@@ -9,7 +9,7 @@ Ticket Factory is a small desktop tool designed to help you create and send cons
 Before using the app, you must configure your access token and select your work location. The app will remember these settings for future sessions.
 
 ### 1.1 Personal Access Token (PAT)
-The app needs a token to communicate with Jira. Check the **PAT button** in the top-left corner:
+The app needs a token to communicate with Jira. Check the **PAT button** in the top:
 * **Red**: No PAT has been entered.
 * **Orange**: A PAT is entered, but it is invalid or expired.
 * **Green**: A PAT is stored and ready for use.
@@ -23,8 +23,8 @@ The app needs a token to communicate with Jira. Check the **PAT button** in the 
 ### 1.2 Studio Selection
 1.  Locate the **Location Button** at the bottom of the page.
 2.  Click the button and **wait** until all studios are loaded.
-3.  Select your specific studio.
-4.  **Wait** again until the app finishes loading all relevant tables for that studio.
+3.  Select your specific studio and click in OK.
+4.  **Wait** again until the app finishes loading all relevant tables for that studio (Around 1 minute or less).
 
 ---
 
@@ -42,29 +42,33 @@ Use this module for processing refunds and game-related payouts.
 
 ## 3. Downtimes Module
 
-The Downtimes module contains three specialized tabs for table management.
+The Downtimes module contains three specialized tabs for downtime tickets.
 
-### 3.1 Mute/Close
-* **Mute**: Select tables and set the time to copy a ready-made message for the Service Desk to your clipboard.
-* **Close**: Select tables and set the time to automatically send "Close" ticket requests to Jira.
-* **Table Selection**: Type the number and press **Enter**. To remove a table, double-click it in the list.
+### 3.1 Ongoing
+Use this for issues that are still ongoing, tickets will be created with **Open** status.
+* **Table Selection**: Type the number and press **Enter** to add a table to the list. To remove a table, double-click it in the list.
+
+* **Mute**: Select tables and set the time to create **Table muted ticket** and copy a ready-made message for the Service Desk to your clipboard.
+* **Close**: Select tables and set the time to create **Table closed** tickets on Jira.
+* **LR-AutoMode**: Select tables and set the time to create **LR in automode** tickets on Jira.
+
 
 ### 3.2 Downtime (DT)
 Use this for single-table issues like SOS, T3 requests, wheel re-levels, or layout changes.
-* **Game ID**: If provided, the game resolution is automatically set to **RESOLVED**.
+* **Game ID**: Is optional, if provided, the game resolution will be automatically set to **RESOLVED**.
 
 ### 3.3 Daily Cleaning
 Use this to create individual cleaning tickets for multiple tables at once.
+* **Table Selection**: Type the number and press **Enter** to add a table to the list. To remove a table, double-click it in the list.
 * The app creates **one ticket per table** using the start and end times you provide.
 
 ---
 
 ## 4. Important Notes & Troubleshooting
 
-* **Console Window**: A black console window will open with the app. You can minimize it, but **do not close it**, or the application will shut down.
 * **Validation**: If a table number is not recognized, it will stay in the list after you click an action button so you can fix it.
 * **Success Confirmation**: A short sound and a "Tickets created successfully" popup appear when a request is sent.
-* **Connection**: Ensure you are connected to the company network or VPN.
+* **Connection**: Ensure you are connected to Global Protect.
 
 **Still having issues?**
 If the PAT button is green but tickets are not appearing, try generating a new PAT. For further assistance, contact **Eduardo Vieira** or **Alin Ciosici** on Slack.
