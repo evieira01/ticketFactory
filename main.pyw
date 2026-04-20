@@ -1361,7 +1361,7 @@ payouts_edit_lists_btn = ctk.CTkButton(
 payouts_edit_lists_btn.pack(anchor="w", pady=(8, 0))
 
 # ---------- Input fields ----------
-ctk.CTkLabel(payouts_scroll, text="Table", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+ctk.CTkLabel(payouts_scroll, text="Table Number", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
 payouts_table_entry = ctk.CTkEntry(payouts_scroll)
 payouts_table_entry.pack(fill="x", pady=2)
 
@@ -1373,7 +1373,7 @@ ctk.CTkLabel(payouts_scroll, text="Game ID", font=ctk.CTkFont(weight="bold")).pa
 payouts_game_id_entry = ctk.CTkEntry(payouts_scroll)
 payouts_game_id_entry.pack(fill="x", pady=2)
 
-ctk.CTkLabel(payouts_scroll, text="Name", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+ctk.CTkLabel(payouts_scroll, text="SSS Full Name", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
 payouts_name_entry = ctk.CTkEntry(payouts_scroll)
 payouts_name_entry.pack(fill="x", pady=2)
 
