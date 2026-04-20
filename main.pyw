@@ -1448,6 +1448,8 @@ def payouts_continue():
         return
 
     excelFileLocation = payouts_selected_file["path"]
+    if payouts_require_transaction_ids():
+        refunds.formatCasinoNames(excelFileLocation)
     ok, err = refunds.isExcelValid(
         excelFileLocation, require_transaction_ids=payouts_require_transaction_ids()
     )

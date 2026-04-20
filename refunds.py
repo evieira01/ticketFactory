@@ -785,3 +785,60 @@ def generateDescriptions(
         return folder_name
     finally:
         wb.close()
+
+def formatCasinoNames(excelFile):
+    """
+    Bulk / multiple-games version.
+    
+    - Ignores 'Per Game' sheets entirely
+    - Uses header mapping for casino_name
+    - Assumes Column 1 = Casino ID
+    - Appends → "Name-ID"
+    """
+
+    logger.debug("Appending casino IDs to names (bulk mode) in file: %s", excelFile)
+
+    wb = load_workbook(excelFile)
+    try:
+        # Only consider non–Per Game sheets
+        sheetnames = [s for s in wb.sheetnames if not _is_per_game_sheet_title(s)]
+
+        if not sheetnames:
+            raise ValueError("No valid bulk worksheet found (only 'Per Game' present).")
+
+        for name in sheetnames:
+            ws = wb[name]
+
+            colmap = build_column_map(ws, header_row=1)
+
+            # Require at least casino_name to proceed
+            if "casino_name" not in colmap:
+                logger.debug("Skipping sheet '%s' — no casino_name column", name)
+                continue
+
+            casino_name_col = colmap["casino_name"]
+            casino_id_col = 1  # fixed
+
+            for row in range(2, (ws.max_row or 0) + 1):
+                c = _cell(ws, row, colmap, "casino_name")
+                s = _cell(ws, row, colmap, "screen_name")
+                p = _cell(ws, row, colmap, "player_id")
+
+                if not is_player_data_row(c, s, p):
+                    continue
+
+                casino_id = ws.cell(row=row, column=casino_id_col).value
+                casino_name = ws.cell(row=row, column=casino_name_col).value
+
+                if is_empty(casino_id) or is_empty(casino_name):
+                    continue
+
+                ws.cell(row=row, column=casino_name_col).value = (
+                    f"{str(casino_name).strip()}-{str(casino_id).strip()}"
+                )
+
+        wb.save(excelFile)
+        logger.info("Bulk casino names updated with IDs: %s", excelFile)
+
+    finally:
+        wb.close()
