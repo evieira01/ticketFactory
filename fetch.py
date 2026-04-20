@@ -1,0 +1,277 @@
+import requests
+import csv
+import logging
+import os
+
+logger = logging.getLogger(__name__)
+logger.debug("FETCH_TABLES module loaded")
+
+# --- Configuration ---
+BASE_URL       = "https://jira.evolution.com"
+FACTORY_FOLDER = f"{os.path.expanduser('~/Documents')}/factory"
+
+# --- Attribute IDs ---
+STUDIO_CODE_ID = "2752"
+FLOOR_ID       = "3418"
+TABLE_NUM_ID   = "2753"
+
+
+# ---------------------------------------------------------------------------
+# Shared helpers
+# ---------------------------------------------------------------------------
+
+def _build_headers(pat: str) -> dict:
+    return {"Authorization": f"Bearer {pat}", "Accept": "application/json"}
+
+
+def _iql_objects_request_page(
+    pat: str,
+    aql: str,
+    include_attributes: bool,
+    result_per_page: int,
+    page: int,
+) -> dict | None:
+    """
+    Single GET /iql/objects page. Returns parsed JSON dict or None on failure.
+    """
+    url = f"{BASE_URL}/rest/insight/1.0/iql/objects"
+    params = {
+        "iql": aql,
+        "includeAttributes": str(include_attributes).lower(),
+        "resultPerPage": result_per_page,
+        "page": page,
+    }
+
+    logger.info("Querying Insight API  |  url=%s  |  page=%s", url, page)
+    logger.debug("AQL: %s", aql)
+    logger.debug("Params: %s", params)
+
+    response = requests.get(url, params=params, headers=_build_headers(pat), verify=True)
+    logger.info("Response received  |  status=%s", response.status_code)
+
+    if response.status_code != 200:
+        logger.error("Request failed  |  status=%s  |  body=%s", response.status_code, response.text)
+        return None
+
+    text = (response.text or "").strip()
+    if not text:
+        logger.error(
+            "Insight IQL returned HTTP 200 with an empty body — often a proxy/HTML error or wrong endpoint. "
+            "URL=%s",
+            response.url,
+        )
+        return None
+
+    try:
+        payload = response.json()
+    except requests.exceptions.JSONDecodeError as e:
+        logger.error(
+            "Insight IQL returned non-JSON (HTTP 200): %s | content-type=%s | body_start=%r",
+            e,
+            response.headers.get("Content-Type", ""),
+            text[:800],
+        )
+        return None
+
+    if not isinstance(payload, dict):
+        logger.error("Insight IQL JSON root is not an object: %r", type(payload).__name__)
+        return None
+
+    objects = payload.get("objectEntries", [])
+    if not isinstance(objects, list):
+        logger.error("objectEntries is not a list: %r", type(objects).__name__)
+        return None
+
+    logger.info("Objects returned (page %s): %d", page, len(objects))
+    return payload
+
+
+def _fetch_objects(pat: str, aql: str, include_attributes: bool = False, result_per_page: int = 500) -> list | None:
+    """
+    Executes an IQL query — first page only (backward compatible for small result sets).
+    """
+    payload = _iql_objects_request_page(pat, aql, include_attributes, result_per_page, page=1)
+    if payload is None:
+        return None
+    return payload.get("objectEntries", [])
+
+
+def _fetch_all_iql_objects(
+    pat: str,
+    aql: str,
+    include_attributes: bool,
+    result_per_page: int,
+    on_progress=None,
+) -> list | None:
+    """
+    Paginate through all IQL results (Insight uses ``page`` + ``resultPerPage``).
+    ``on_progress(loaded_count, total_filter_count_or_none)`` called after each page.
+    """
+    all_entries: list = []
+    page = 1
+    total_filter: int | None = None
+    max_pages = 5000
+
+    while page <= max_pages:
+        payload = _iql_objects_request_page(pat, aql, include_attributes, result_per_page, page)
+        if payload is None:
+            return None
+
+        if total_filter is None:
+            tf = payload.get("totalFilterCount")
+            if isinstance(tf, int) and tf >= 0:
+                total_filter = tf
+                logger.info("IQL totalFilterCount=%s", total_filter)
+
+        batch = payload.get("objectEntries", [])
+        if not batch:
+            break
+
+        all_entries.extend(batch)
+        if on_progress:
+            on_progress(len(all_entries), total_filter)
+
+        if total_filter is not None and len(all_entries) >= total_filter:
+            break
+        if len(batch) < result_per_page:
+            break
+        page += 1
+
+    return all_entries
+
+
+def _write_csv(filename: str, headers: list, rows: list[list]) -> None:
+    """Writes rows to a CSV file, creating parent directories if needed."""
+    os.makedirs(os.path.dirname(filename), exist_ok=True)
+    with open(filename, mode="w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(headers)
+        writer.writerows(rows)
+    logger.info("CSV written  |  path=%s  |  rows=%d", filename, len(rows))
+
+
+def get_attr_by_id(attributes: list, attr_id: str, use_key: bool = False) -> str:
+    """
+    Finds an attribute value by its objectTypeAttributeId.
+    - use_key=True  → returns the Jira object key (e.g. BODATA-123)
+    - use_key=False → returns the display name (e.g. Madrid Studio)
+    """
+    for attr in attributes:
+        if str(attr.get("objectTypeAttributeId")) == str(attr_id):
+            vals = attr.get("objectAttributeValues", [])
+            if vals:
+                ref_obj = vals[0].get("referencedObject")
+                if use_key and ref_obj:
+                    return ref_obj.get("objectKey", "")
+                return vals[0].get("displayValue", "")
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# Public fetch functions
+# ---------------------------------------------------------------------------
+
+def tables_csv_path() -> str:
+    """Absolute path to the exported tables CSV."""
+    return os.path.join(FACTORY_FOLDER, "tables.csv")
+
+
+def format_tables_csv_mtime() -> str | None:
+    """Local date-time string from tables.csv modification time, or None if missing."""
+    p = tables_csv_path()
+    try:
+        if not os.path.isfile(p):
+            return None
+        from datetime import datetime
+
+        m = os.path.getmtime(p)
+        return datetime.fromtimestamp(m).strftime("%Y-%m-%d %H:%M:%S")
+    except OSError:
+        return None
+
+
+def fetchTables(studioList: list, pat: str) -> int:
+    """
+    Fetches active tables for all given studio keys (Insight \"Studio Code\" IN (...))
+    and writes tables.csv. Returns 0 on success (including no rows), -1 on API/IO failure.
+    Paginates automatically for large result sets.
+    """
+    if not studioList:
+        logger.warning("fetchTables called with empty studioList; skipping.")
+        return 0
+
+    studios = ", ".join(f'"{x}"' for x in studioList)
+    logger.info("Starting fetchTables workflow. Selected studios = %s", studios)
+
+    aql = (
+        f'"Studio Code" IN ({studios}) '
+        f'AND "Status" IN ("BODATA-1450656") '
+        f'AND "Table Number" IS NOT EMPTY'
+    )
+
+    per_page = 500
+    objects = _fetch_all_iql_objects(pat, aql, True, per_page, on_progress=None)
+
+    if objects is None:
+        return -1
+    if not objects:
+        logger.warning("No active tables found for studio=%s", studios)
+        return 0
+
+    rows = [
+        [
+            obj.get("objectKey"),
+            obj.get("label"),
+            get_attr_by_id(obj.get("attributes", []), STUDIO_CODE_ID, use_key=True),
+            get_attr_by_id(obj.get("attributes", []), FLOOR_ID, use_key=True),
+            get_attr_by_id(obj.get("attributes", []), TABLE_NUM_ID, use_key=False),
+        ]
+        for obj in objects
+    ]
+
+    _write_csv(
+        filename=f"{FACTORY_FOLDER}/tables.csv",
+        headers=["Key", "Name", "Studio Code Key", "Floor Key", "Table Number"],
+        rows=rows,
+    )
+    return 0
+
+
+def fetchStudios(pat: str) -> dict | None:
+    """Fetches all non-Academy studios. Returns {name: bodata_key} or None on failure."""
+    logger.info("Starting fetchStudios workflow.")
+
+    aql = 'objectTypeId = 517 AND "Name" NOT LIKE "Academy"'
+    objects = _fetch_objects(pat, aql, include_attributes=False, result_per_page=50)
+
+    if objects is None:
+        return None
+    if not objects:
+        logger.warning("No studios found matching the criteria.")
+        return {}
+
+    studios = {obj.get("label"): obj.get("objectKey") for obj in objects}
+    logger.info("Fetched %d studios", len(studios))
+    return studios
+
+
+def fetchCasinos(pat: str) -> None:
+    """Fetches all active casinos and exports them to casinos.csv."""
+    logger.info("Starting fetchCasinos workflow.")
+
+    aql = 'objectTypeId = 514 AND "Status" IN ("BODATA-1450656")'
+    objects = _fetch_objects(pat, aql, include_attributes=False, result_per_page=10_000)
+
+    if objects is None:
+        return
+    if not objects:
+        logger.warning("No active casinos found.")
+        return
+
+    rows = [[obj.get("objectKey"), obj.get("label")] for obj in objects]
+
+    _write_csv(
+        filename=f"{FACTORY_FOLDER}/casinos.csv",
+        headers=["BODATA Key", "Name"],
+        rows=rows,
+    )

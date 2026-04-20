@@ -1,3 +1,4 @@
 __pycache__/
-EzBulk.py
-.gitignore
+/dist/
+/build/
+TicketFactory.spec
