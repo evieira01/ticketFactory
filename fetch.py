@@ -2,6 +2,7 @@ import requests
 import csv
 import logging
 import os
+import time
 
 logger = logging.getLogger(__name__)
 logger.debug("FETCH_TABLES module loaded")
@@ -14,6 +15,11 @@ FACTORY_FOLDER = f"{os.path.expanduser('~/Documents')}/factory"
 STUDIO_CODE_ID = "2752"
 FLOOR_ID       = "3418"
 TABLE_NUM_ID   = "2753"
+TABLES_FETCH_WALL_LIMIT_S = 600
+
+
+class FetchTablesTimedOut(Exception):
+    """Raised when fetchTables exceeds the wall-clock timeout."""
 
 
 # ---------------------------------------------------------------------------
@@ -30,10 +36,14 @@ def _iql_objects_request_page(
     include_attributes: bool,
     result_per_page: int,
     page: int,
+    deadline: float | None = None,
 ) -> dict | None:
     """
     Single GET /iql/objects page. Returns parsed JSON dict or None on failure.
     """
+    if deadline is not None and time.monotonic() >= deadline:
+        raise FetchTablesTimedOut
+
     url = f"{BASE_URL}/rest/insight/1.0/iql/objects"
     params = {
         "iql": aql,
@@ -46,7 +56,21 @@ def _iql_objects_request_page(
     logger.debug("AQL: %s", aql)
     logger.debug("Params: %s", params)
 
-    response = requests.get(url, params=params, headers=_build_headers(pat), verify=True)
+    if deadline is None:
+        req_timeout = (30, 180)
+    else:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise FetchTablesTimedOut
+        req_timeout = (30, max(10.0, min(180.0, remaining)))
+
+    response = requests.get(
+        url,
+        params=params,
+        headers=_build_headers(pat),
+        verify=True,
+        timeout=req_timeout,
+    )
     logger.info("Response received  |  status=%s", response.status_code)
 
     if response.status_code != 200:
@@ -102,6 +126,7 @@ def _fetch_all_iql_objects(
     include_attributes: bool,
     result_per_page: int,
     on_progress=None,
+    deadline: float | None = None,
 ) -> list | None:
     """
     Paginate through all IQL results (Insight uses ``page`` + ``resultPerPage``).
@@ -113,7 +138,11 @@ def _fetch_all_iql_objects(
     max_pages = 5000
 
     while page <= max_pages:
-        payload = _iql_objects_request_page(pat, aql, include_attributes, result_per_page, page)
+        if deadline is not None and time.monotonic() >= deadline:
+            raise FetchTablesTimedOut
+        payload = _iql_objects_request_page(
+            pat, aql, include_attributes, result_per_page, page, deadline=deadline
+        )
         if payload is None:
             return None
 
@@ -193,7 +222,8 @@ def format_tables_csv_mtime() -> str | None:
 def fetchTables(studioList: list, pat: str) -> int:
     """
     Fetches active tables for all given studio keys (Insight \"Studio Code\" IN (...))
-    and writes tables.csv. Returns 0 on success (including no rows), -1 on API/IO failure.
+    and writes tables.csv. Returns 0 on success (including no rows), -1 on API/IO failure,
+    -2 if fetching exceeds TABLES_FETCH_WALL_LIMIT_S.
     Paginates automatically for large result sets.
     """
     if not studioList:
@@ -210,7 +240,17 @@ def fetchTables(studioList: list, pat: str) -> int:
     )
 
     per_page = 500
-    objects = _fetch_all_iql_objects(pat, aql, True, per_page, on_progress=None)
+    deadline = time.monotonic() + TABLES_FETCH_WALL_LIMIT_S
+    try:
+        objects = _fetch_all_iql_objects(
+            pat, aql, True, per_page, on_progress=None, deadline=deadline
+        )
+    except FetchTablesTimedOut:
+        logger.error(
+            "fetchTables took more than %s seconds and was aborted.",
+            TABLES_FETCH_WALL_LIMIT_S,
+        )
+        return -2
 
     if objects is None:
         return -1

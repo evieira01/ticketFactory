@@ -648,12 +648,11 @@ def generateDescriptions(
         os.makedirs(f"{factoryFolder}/{folder_name}", exist_ok=True)
         logger.debug("Created output folder: Documents/factory/%s", folder_name)
 
-        current_casino = None
-        credit_rows = []
-        debit_rows = []
         casinos_processed = 0
-        file_name = None
         casino_col = colmap["casino_name"]
+        rows_by_casino = {}
+        casino_order = []
+        current_context_casino = None
 
         for row_idx in range(2, ws.max_row + 2):
             c = _cell(ws, row_idx, colmap, "casino_name")
@@ -663,118 +662,56 @@ def generateDescriptions(
             refund_kind, _refund_mag = payout_refund_kind_and_amount(refund_cell)
 
             if is_row_end(c, s, p):
-                if current_casino:
-                    logger.debug("Empty row at %d, finalizing last casino '%s'", row_idx, current_casino)
-                    if (not credit_rows) and (not debit_rows):
-                        logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
-                        os.remove(file_name)
-                    else:
-                        construct_text(
-                            file_name,
-                            credit_rows,
-                            debit_rows,
-                            ws,
-                            colmap,
-                            ft_keys,
-                            tx_keys,
-                            multiple_games,
-                            fullName,
-                        )
-                    casinos_processed += 1
-                    current_casino = None
-                    file_name = None
-                    credit_rows = []
-                    debit_rows = []
-                    break
-                # Leading blank rows before the first casino (scanCasinos skips these; loop must too)
                 continue
 
             if is_casino_header_row(c, s, p):
-                if current_casino:
-                    logger.debug("Casino boundary hit at row %d, closing '%s'", row_idx, current_casino)
-                    if (not credit_rows) and (not debit_rows):
-                        logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
-                        os.remove(file_name)
-                    else:
-                        construct_text(
-                            file_name,
-                            credit_rows,
-                            debit_rows,
-                            ws,
-                            colmap,
-                            ft_keys,
-                            tx_keys,
-                            multiple_games,
-                            fullName,
-                        )
-                    casinos_processed += 1
-                current_casino = str(c).strip()
-                credit_rows = []
-                debit_rows = []
-                logger.info("New casino detected at row %d: '%s'", row_idx, current_casino)
-                file_name = new_casino(current_casino, folder_name, description)
+                current_context_casino = str(c).strip()
                 continue
 
             if is_player_data_row(c, s, p):
                 row_casino = str(c).strip() if not is_empty(c) else None
-                if row_casino:
-                    if current_casino is None:
-                        current_casino = row_casino
-                        file_name = new_casino(current_casino, folder_name, description)
-                    elif row_casino != current_casino:
-                        if file_name:
-                            if (not credit_rows) and (not debit_rows):
-                                logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
-                                os.remove(file_name)
-                            else:
-                                construct_text(
-                                    file_name,
-                                    credit_rows,
-                                    debit_rows,
-                                    ws,
-                                    colmap,
-                                    ft_keys,
-                                    tx_keys,
-                                    multiple_games,
-                                    fullName,
-                                )
-                            casinos_processed += 1
-                        current_casino = row_casino
-                        credit_rows = []
-                        debit_rows = []
-                        file_name = new_casino(current_casino, folder_name, description)
-                elif not current_casino:
+                effective_casino = row_casino or current_context_casino
+                if not effective_casino:
                     logger.warning("Row %d — player row encountered before any casino header, skipping", row_idx)
                     continue
+                if row_casino:
+                    current_context_casino = row_casino
                 else:
-                    ws.cell(row=row_idx, column=casino_col).value = current_casino
+                    # Keep row fields consistent for downstream text building.
+                    ws.cell(row=row_idx, column=casino_col).value = effective_casino
 
+                bucket = rows_by_casino.get(effective_casino)
+                if bucket is None:
+                    bucket = {"credit": [], "debit": []}
+                    rows_by_casino[effective_casino] = bucket
+                    casino_order.append(effective_casino)
                 if refund_kind == "credit":
                     logger.debug("Row %d — credit row", row_idx)
-                    credit_rows.append(row_idx)
+                    bucket["credit"].append(row_idx)
                 elif refund_kind == "debit":
                     logger.debug("Row %d — debit row", row_idx)
-                    debit_rows.append(row_idx)
+                    bucket["debit"].append(row_idx)
                 else:
                     logger.warning("Row %d — player row with zero or unparseable refund, skipping", row_idx)
 
-        if current_casino and file_name:
-            logger.debug("End of sheet, finalizing last casino '%s'", current_casino)
+        for casino_name in casino_order:
+            credit_rows = rows_by_casino[casino_name]["credit"]
+            debit_rows = rows_by_casino[casino_name]["debit"]
             if (not credit_rows) and (not debit_rows):
-                logger.warning("No credit or debit found for %s, deleting .TXT", current_casino)
-                os.remove(file_name)
-            else:
-                construct_text(
-                    file_name,
-                    credit_rows,
-                    debit_rows,
-                    ws,
-                    colmap,
-                    ft_keys,
-                    tx_keys,
-                    multiple_games,
-                    fullName,
-                )
+                logger.warning("No credit or debit found for %s, skipping .TXT", casino_name)
+                continue
+            file_name = new_casino(casino_name, folder_name, description)
+            construct_text(
+                file_name,
+                credit_rows,
+                debit_rows,
+                ws,
+                colmap,
+                ft_keys,
+                tx_keys,
+                multiple_games,
+                fullName,
+            )
             casinos_processed += 1
 
         logger.info(

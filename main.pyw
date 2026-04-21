@@ -797,7 +797,12 @@ def menu_tables_fetch_finish_ui(return_code: int, error_title="Tables", error_te
     except Exception:
         pass
     menu_refresh_last_update_label()
-    if return_code == -1:
+    if return_code == -2:
+        messagebox.showerror(
+            error_title,
+            "Updating table list was not possible. Please check if there are currently any issues with Jira.",
+        )
+    elif return_code == -1:
         msg = error_text or "Failed to download tables. Check PAT, network, and studio keys."
         messagebox.showerror(error_title, msg)
 
