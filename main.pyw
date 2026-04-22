@@ -1380,7 +1380,7 @@ payouts_game_timestamp_entry = ctk.CTkEntry(payouts_scroll)
 payouts_game_timestamp_entry.pack(fill="x", pady=2)
 
 payouts_second_game_timestamp_label = ctk.CTkLabel(
-    payouts_scroll, text="Second Game Time Stamp", font=ctk.CTkFont(weight="bold")
+    payouts_scroll, text="Last Game Time Stamp", font=ctk.CTkFont(weight="bold")
 )
 payouts_second_game_timestamp_entry = ctk.CTkEntry(payouts_scroll)
 
@@ -1392,7 +1392,7 @@ payouts_game_id_entry = ctk.CTkEntry(payouts_scroll)
 payouts_game_id_entry.pack(fill="x", pady=2)
 
 payouts_second_game_id_label = ctk.CTkLabel(
-    payouts_scroll, text="Second Game ID", font=ctk.CTkFont(weight="bold")
+    payouts_scroll, text="Last Game ID", font=ctk.CTkFont(weight="bold")
 )
 payouts_second_game_id_entry = ctk.CTkEntry(payouts_scroll)
 
