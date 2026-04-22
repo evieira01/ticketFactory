@@ -1131,16 +1131,6 @@ ctk.CTkSegmentedButton(
     variable=payouts_mode_var,
 ).pack(side="left", anchor="w")
 
-payouts_requirements_panel = ctk.CTkFrame(payouts_toggle_row, fg_color="transparent")
-payouts_requirements_panel.pack(side="right", anchor="e")
-ctk.CTkButton(
-    payouts_requirements_panel,
-    text="Operator Requirements",
-    width=140,
-    height=28,
-    command=open_payout_requirements,
-).pack(side="left")
-
 # ---------- File selection ----------
 ctk.CTkLabel(payouts_scroll, text="Select xlsx file:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
 payouts_file_entry = ctk.CTkEntry(payouts_scroll, state="disabled")
@@ -1232,6 +1222,38 @@ ctk.CTkButton(payouts_browse_row, text="Refresh", corner_radius=20, command=payo
 
 payouts_status_label = ctk.CTkLabel(payouts_scroll, text="Status: File not selected.", fg_color="transparent")
 payouts_status_label.pack(anchor="w", pady=(2, 4))
+
+payouts_requirements_section = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_requirements_section.pack(fill="x", pady=(2, 6))
+ctk.CTkLabel(
+    payouts_requirements_section,
+    text="Please check operator requirements, as app does do by itself.",
+    font=ctk.CTkFont(size=12),
+    wraplength=380,
+    justify="left",
+    anchor="w",
+).pack(anchor="w", pady=(0, 4))
+ctk.CTkButton(
+    payouts_requirements_section,
+    text="Operator Requirements",
+    width=160,
+    height=28,
+    command=open_payout_requirements,
+).pack(anchor="w")
+payouts_single_mode_note_label = ctk.CTkLabel(
+    payouts_requirements_section,
+    text=(
+        "Note: the transaction IDs are not present in the file of single game cancelation "
+        "(as of this update). Please add them manually."
+    ),
+    font=ctk.CTkFont(size=12),
+    text_color=("#d7263d", "#ff6b6b"),
+    wraplength=380,
+    justify="left",
+    anchor="w",
+)
+# Default mode is Single game, so show the note immediately on first open.
+payouts_single_mode_note_label.pack(anchor="w", pady=(8, 0))
 
 payouts_cas_req_frame = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
 payouts_cas_req_frame.pack(fill="x", pady=(6, 8))
@@ -1594,6 +1616,7 @@ def payouts_on_payout_mode_change(*_):
         payouts_second_game_timestamp_entry.pack(fill="x", pady=2, before=payouts_game_id_label)
         payouts_second_game_id_label.pack(anchor="w", pady=(5, 2), before=payouts_name_label)
         payouts_second_game_id_entry.pack(fill="x", pady=2, before=payouts_name_label)
+        payouts_single_mode_note_label.pack_forget()
     else:
         payouts_game_timestamp_label.configure(text="Game time stamp")
         payouts_game_id_label.configure(text="Game ID")
@@ -1601,6 +1624,7 @@ def payouts_on_payout_mode_change(*_):
         payouts_second_game_timestamp_entry.pack_forget()
         payouts_second_game_id_label.pack_forget()
         payouts_second_game_id_entry.pack_forget()
+        payouts_single_mode_note_label.pack(anchor="w", pady=(8, 0))
     payouts_recheck_excel_file()
     payouts_update_action_buttons()
 
