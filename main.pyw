@@ -1131,13 +1131,15 @@ ctk.CTkSegmentedButton(
     variable=payouts_mode_var,
 ).pack(side="left", anchor="w")
 
+payouts_requirements_panel = ctk.CTkFrame(payouts_toggle_row, fg_color="transparent")
+payouts_requirements_panel.pack(side="right", anchor="e")
 ctk.CTkButton(
-    payouts_toggle_row,
+    payouts_requirements_panel,
     text="Operator Requirements",
-    width=100,
+    width=140,
     height=28,
     command=open_payout_requirements,
-).pack(side="right")
+).pack(side="left")
 
 # ---------- File selection ----------
 ctk.CTkLabel(payouts_scroll, text="Select xlsx file:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
@@ -1370,15 +1372,34 @@ ctk.CTkLabel(payouts_scroll, text="Table Number", font=ctk.CTkFont(weight="bold"
 payouts_table_entry = ctk.CTkEntry(payouts_scroll)
 payouts_table_entry.pack(fill="x", pady=2)
 
-ctk.CTkLabel(payouts_scroll, text="Game time stamp", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_game_timestamp_label = ctk.CTkLabel(
+    payouts_scroll, text="Game time stamp", font=ctk.CTkFont(weight="bold")
+)
+payouts_game_timestamp_label.pack(anchor="w", pady=(5, 2))
 payouts_game_timestamp_entry = ctk.CTkEntry(payouts_scroll)
 payouts_game_timestamp_entry.pack(fill="x", pady=2)
 
-ctk.CTkLabel(payouts_scroll, text="Game ID", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_second_game_timestamp_label = ctk.CTkLabel(
+    payouts_scroll, text="Second Game Time Stamp", font=ctk.CTkFont(weight="bold")
+)
+payouts_second_game_timestamp_entry = ctk.CTkEntry(payouts_scroll)
+
+payouts_game_id_label = ctk.CTkLabel(
+    payouts_scroll, text="Game ID", font=ctk.CTkFont(weight="bold")
+)
+payouts_game_id_label.pack(anchor="w", pady=(5, 2))
 payouts_game_id_entry = ctk.CTkEntry(payouts_scroll)
 payouts_game_id_entry.pack(fill="x", pady=2)
 
-ctk.CTkLabel(payouts_scroll, text="SSS Full Name", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+payouts_second_game_id_label = ctk.CTkLabel(
+    payouts_scroll, text="Second Game ID", font=ctk.CTkFont(weight="bold")
+)
+payouts_second_game_id_entry = ctk.CTkEntry(payouts_scroll)
+
+payouts_name_label = ctk.CTkLabel(
+    payouts_scroll, text="SSS Full Name", font=ctk.CTkFont(weight="bold")
+)
+payouts_name_label.pack(anchor="w", pady=(5, 2))
 payouts_name_entry = ctk.CTkEntry(payouts_scroll)
 payouts_name_entry.pack(fill="x", pady=2)
 
@@ -1423,6 +1444,7 @@ def payouts_is_valid_timestamp(value):
 
 
 def payouts_fields_valid():
+    multiple = payouts_require_transaction_ids()
     if not payouts_casinos_fetch_ui.get("ready", False):
         return False
     if not payouts_selected_file["path"] or not payouts_selected_file.get("excel_ok"):
@@ -1431,7 +1453,11 @@ def payouts_fields_valid():
         return False
     if not payouts_is_valid_timestamp(payouts_game_timestamp_entry.get()):
         return False
+    if multiple and not payouts_is_valid_timestamp(payouts_second_game_timestamp_entry.get()):
+        return False
     if not payouts_game_id_entry.get().strip():
+        return False
+    if multiple and not payouts_second_game_id_entry.get().strip():
         return False
     if not payouts_name_entry.get().strip():
         return False
@@ -1467,8 +1493,16 @@ def payouts_continue():
     fullName = payouts_name_entry.get().strip()
     description = payouts_reason_textbox.get("1.0", "end").strip()
     tableNumber = payouts_table_entry.get().strip()
-    gameTimeStamp = payouts_game_timestamp_entry.get().strip()
-    gameID = payouts_game_id_entry.get().strip()
+    first_game_timestamp = payouts_game_timestamp_entry.get().strip()
+    second_game_timestamp = payouts_second_game_timestamp_entry.get().strip()
+    first_game_id = payouts_game_id_entry.get().strip()
+    second_game_id = payouts_second_game_id_entry.get().strip()
+    if payouts_require_transaction_ids():
+        gameTimeStamp = f"{first_game_timestamp}, {second_game_timestamp}"
+        gameID = f"{first_game_id}, {second_game_id}"
+    else:
+        gameTimeStamp = first_game_timestamp
+        gameID = first_game_id
     relatedTo = payouts_related_var.get()
     link = payouts_related_entry.get().strip()
     logger.info("Payout continue - table: %s, gameID: %s, relatedTo: %s, agent: %s", tableNumber, gameID, relatedTo, fullName)
@@ -1507,7 +1541,9 @@ def payouts_continue():
     payouts_set_casino_list([])
     payouts_table_entry.delete(0, "end")
     payouts_game_timestamp_entry.delete(0, "end")
+    payouts_second_game_timestamp_entry.delete(0, "end")
     payouts_game_id_entry.delete(0, "end")
+    payouts_second_game_id_entry.delete(0, "end")
     payouts_name_entry.delete(0, "end")
     payouts_reason_textbox.delete("1.0", "end")
     payouts_related_entry.delete(0, "end")
@@ -1516,8 +1552,15 @@ def payouts_continue():
     logger.info("Payout flow completed successfully, fields cleared")
 
 
-for widget in [payouts_table_entry, payouts_game_timestamp_entry, payouts_game_id_entry,
-               payouts_name_entry, payouts_related_entry]:
+for widget in [
+    payouts_table_entry,
+    payouts_game_timestamp_entry,
+    payouts_second_game_timestamp_entry,
+    payouts_game_id_entry,
+    payouts_second_game_id_entry,
+    payouts_name_entry,
+    payouts_related_entry,
+]:
     widget.bind("<KeyRelease>", lambda e: payouts_update_action_buttons())
 
 payouts_reason_textbox.bind("<KeyRelease>", lambda e: payouts_update_action_buttons())
@@ -1539,7 +1582,23 @@ payouts_buttons_row.pack(pady=(10, 5))
 
 
 def payouts_on_payout_mode_change(*_):
+    multiple = payouts_require_transaction_ids()
+    if multiple:
+        payouts_game_timestamp_label.configure(text="First Game Time Stamp")
+        payouts_game_id_label.configure(text="First Game ID")
+        payouts_second_game_timestamp_label.pack(anchor="w", pady=(5, 2), before=payouts_game_id_label)
+        payouts_second_game_timestamp_entry.pack(fill="x", pady=2, before=payouts_game_id_label)
+        payouts_second_game_id_label.pack(anchor="w", pady=(5, 2), before=payouts_name_label)
+        payouts_second_game_id_entry.pack(fill="x", pady=2, before=payouts_name_label)
+    else:
+        payouts_game_timestamp_label.configure(text="Game time stamp")
+        payouts_game_id_label.configure(text="Game ID")
+        payouts_second_game_timestamp_label.pack_forget()
+        payouts_second_game_timestamp_entry.pack_forget()
+        payouts_second_game_id_label.pack_forget()
+        payouts_second_game_id_entry.pack_forget()
     payouts_recheck_excel_file()
+    payouts_update_action_buttons()
 
 
 payouts_mode_var.trace_add("write", payouts_on_payout_mode_change)
