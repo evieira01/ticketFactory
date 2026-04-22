@@ -354,6 +354,24 @@ def payoutRequest(
 ):
     logger.info("New PAYOUT_REQUEST for table %s", table)
     with WORKER_SEMAPHORE:
+        game_ids = [g.strip() for g in str(gameID).split(",") if g.strip()]
+        if not game_ids:
+            game_ids = [str(gameID).strip()]
+        if len(game_ids) >= 2:
+            game_id_field = [game_ids[0], game_ids[-1]]
+        else:
+            game_id_field = [game_ids[0]]
+        time_text = str(timeStamp).strip()
+        if " - " in time_text:
+            time_stamp_field = time_text
+        elif len(game_ids) >= 2 and "," in time_text:
+            time_parts = [x.strip() for x in time_text.split(",") if x.strip()]
+            if len(time_parts) >= 2:
+                time_stamp_field = f"{time_parts[0]} - {time_parts[-1]}"
+            else:
+                time_stamp_field = time_text
+        else:
+            time_stamp_field = time_text
         payload = {
             "fields": {
                 "project": {"id": "45330"},
@@ -365,9 +383,9 @@ def payoutRequest(
                 "customfield_64241": [{"key": table}], #Affected table
                 "customfield_64607": {"id": "92891"}, #Game ID type -> gameID
 
-                "customfield_64640": timeStamp, #Game Time Stamp
+                "customfield_64640": time_stamp_field, #Game Time Stamp
                 "customfield_18156": dateEvent.isoformat(), #Date of event
-                "customfield_54048": [gameID], #Game Id
+                "customfield_54048": game_id_field, #Game Id
                 "description": description, #description
                 "customfield_64609": {"id": "92896"}, #Calculation type -> Refund tool
                 "customfield_22051": {"id": shift}, #Shift type
@@ -737,7 +755,13 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, open_individual
     if currentTable == -1:
         logger.error("sendPayouts aborted - table '%s' not found", table)
         return
-    dateEvent = datetime.strptime(timeStamp, "%Y-%m-%d %H:%M:%S %Z").date()
+    time_text = str(timeStamp).strip()
+    first_time = time_text
+    if " - " in time_text:
+        first_time = time_text.split(" - ", 1)[0].strip()
+    elif "," in time_text:
+        first_time = time_text.split(",", 1)[0].strip()
+    dateEvent = datetime.strptime(first_time, "%Y-%m-%d %H:%M:%S %Z").date()
     shift = get_shift(timeNow)
     dateNow = timeNow.date()
     logger.info("Request to create payouts %s", code)

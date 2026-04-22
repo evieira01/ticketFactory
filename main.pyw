@@ -1500,9 +1500,15 @@ def payouts_continue():
     if payouts_require_transaction_ids():
         gameTimeStamp = f"{first_game_timestamp}, {second_game_timestamp}"
         gameID = f"{first_game_id}, {second_game_id}"
+        description_for_letter = (
+            f"{description}\n"
+            f"The affected games are from: {first_game_id} / {first_game_timestamp} "
+            f"until {second_game_id} / {second_game_timestamp}"
+        )
     else:
         gameTimeStamp = first_game_timestamp
         gameID = first_game_id
+        description_for_letter = description
     relatedTo = payouts_related_var.get()
     link = payouts_related_entry.get().strip()
     logger.info("Payout continue - table: %s, gameID: %s, relatedTo: %s, agent: %s", tableNumber, gameID, relatedTo, fullName)
@@ -1513,7 +1519,7 @@ def payouts_continue():
             excelFileLocation,
             sorted(payouts_ft_selected),
             fullName,
-            description,
+            description_for_letter,
             require_transaction_ids=payouts_require_transaction_ids(),
             transaction_ids_casinos=sorted(payouts_tx_selected),
         )
