@@ -845,6 +845,12 @@ def getTable(x):
 def getCasinoCode(name):
     logger.debug("looking for casino code: %s", name)
     path = _casinos_csv_path()
+    name_raw = str(name).strip()
+    lookup_names = [name_raw]
+    if "-" in name_raw:
+        base_name = name_raw.rsplit("-", 1)[0].strip()
+        if base_name and base_name not in lookup_names:
+            lookup_names.append(base_name)
     try:
         with open(path, newline="", encoding="utf-8") as f:
             sample = f.read(1024)
@@ -854,10 +860,10 @@ def getCasinoCode(name):
             for row in reader:
                 if len(row) < 2:
                     continue
-                if row[1] == name:
+                if row[1] in lookup_names:
                     logger.debug("%s is %s", row[1], row[0])
                     return row[0]
-            logger.warning("BODATA not found for casino: %s", name)
+            logger.warning("BODATA not found for casino: %s", name_raw)
             return -1
     except FileNotFoundError as e:
         logger.critical("casinos.csv not found at %s: %s", path, e)

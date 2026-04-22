@@ -653,6 +653,7 @@ def generateDescriptions(
 
         casinos_processed = 0
         casino_col = colmap["casino_name"]
+        casino_id_col = 1
         rows_by_casino = {}
         casino_order = []
         current_context_casino = None
@@ -682,12 +683,17 @@ def generateDescriptions(
                 else:
                     # Keep row fields consistent for downstream text building.
                     ws.cell(row=row_idx, column=casino_col).value = effective_casino
+                effective_label = effective_casino
+                if multiple_games:
+                    casino_id = ws.cell(row=row_idx, column=casino_id_col).value
+                    if not is_empty(casino_id):
+                        effective_label = f"{str(effective_casino).strip()}-{str(casino_id).strip()}"
 
-                bucket = rows_by_casino.get(effective_casino)
+                bucket = rows_by_casino.get(effective_label)
                 if bucket is None:
                     bucket = {"credit": [], "debit": []}
-                    rows_by_casino[effective_casino] = bucket
-                    casino_order.append(effective_casino)
+                    rows_by_casino[effective_label] = bucket
+                    casino_order.append(effective_label)
                 if refund_kind == "credit":
                     logger.debug("Row %d — credit row", row_idx)
                     bucket["credit"].append(row_idx)
@@ -723,62 +729,5 @@ def generateDescriptions(
             folder_name,
         )
         return folder_name
-    finally:
-        wb.close()
-
-def formatCasinoNames(excelFile):
-    """
-    Bulk / multiple-games version.
-    
-    - Ignores 'Per Game' sheets entirely
-    - Uses header mapping for casino_name
-    - Assumes Column 1 = Casino ID
-    - Appends → "Name-ID"
-    """
-
-    logger.debug("Appending casino IDs to names (bulk mode) in file: %s", excelFile)
-
-    wb = load_workbook(excelFile)
-    try:
-        # Only consider non–Per Game sheets
-        sheetnames = [s for s in wb.sheetnames if not _is_per_game_sheet_title(s)]
-
-        if not sheetnames:
-            raise ValueError("No valid bulk worksheet found (only 'Per Game' present).")
-
-        for name in sheetnames:
-            ws = wb[name]
-
-            colmap = build_column_map(ws, header_row=1)
-
-            # Require at least casino_name to proceed
-            if "casino_name" not in colmap:
-                logger.debug("Skipping sheet '%s' — no casino_name column", name)
-                continue
-
-            casino_name_col = colmap["casino_name"]
-            casino_id_col = 1  # fixed
-
-            for row in range(2, (ws.max_row or 0) + 1):
-                c = _cell(ws, row, colmap, "casino_name")
-                s = _cell(ws, row, colmap, "screen_name")
-                p = _cell(ws, row, colmap, "player_id")
-
-                if not is_player_data_row(c, s, p):
-                    continue
-
-                casino_id = ws.cell(row=row, column=casino_id_col).value
-                casino_name = ws.cell(row=row, column=casino_name_col).value
-
-                if is_empty(casino_id) or is_empty(casino_name):
-                    continue
-
-                ws.cell(row=row, column=casino_name_col).value = (
-                    f"{str(casino_name).strip()}-{str(casino_id).strip()}"
-                )
-
-        wb.save(excelFile)
-        logger.info("Bulk casino names updated with IDs: %s", excelFile)
-
     finally:
         wb.close()
