@@ -522,8 +522,11 @@ def construct_text(
 ):
     casino_name = os.path.splitext(os.path.basename(file_name))[0]
     ckey = clean_casino_key(casino_name)
-    is_ft = ckey in ft_keys
-    include_tx = bool(multiple_games) and (ckey in tx_keys)
+    # Multiple-games mode may append "-<casino_id>" to the exported casino label.
+    # Match preferences against both the full label and the base name.
+    ckey_base = ckey.rsplit("-", 1)[0] if "-" in ckey else ckey
+    is_ft = (ckey in ft_keys) or (ckey_base in ft_keys)
+    include_tx = bool(multiple_games) and ((ckey in tx_keys) or (ckey_base in tx_keys))
     logger.info(
         "Constructing text for '%s' — %d credit row(s), %d debit row(s)",
         casino_name,
