@@ -1288,6 +1288,7 @@ def payouts_update_edit_list_button_state():
 def payouts_open_edit_casinos_dialog():
     if not payouts_all_casinos or not payouts_selected_file.get("excel_ok"):
         return
+    tx_enabled = payouts_require_transaction_ids()
     win = ctk.CTkToplevel(root)
     win.title("Casino lists")
     win.geometry("560x520")
@@ -1313,9 +1314,12 @@ def payouts_open_edit_casinos_dialog():
     ctk.CTkLabel(grid, text="Casino", font=ctk.CTkFont(weight="bold")).grid(
         row=0, column=0, sticky="w", padx=(4, 8), pady=(0, 6)
     )
-    ctk.CTkLabel(grid, text="Transaction IDs", font=ctk.CTkFont(weight="bold")).grid(
+    tx_header = ctk.CTkLabel(grid, text="Transaction IDs", font=ctk.CTkFont(weight="bold"))
+    tx_header.grid(
         row=0, column=1, padx=8, pady=(0, 6)
     )
+    if not tx_enabled:
+        tx_header.configure(text_color=("gray55", "gray55"))
     ctk.CTkLabel(grid, text="Funds transfer", font=ctk.CTkFont(weight="bold")).grid(
         row=0, column=2, padx=8, pady=(0, 6)
     )
@@ -1330,9 +1334,12 @@ def payouts_open_edit_casinos_dialog():
         fv = ctk.BooleanVar(value=c in payouts_ft_selected)
         tx_vars[c] = tv
         ft_vars[c] = fv
-        ctk.CTkCheckBox(grid, text="", variable=tv, width=24).grid(
+        tx_checkbox = ctk.CTkCheckBox(grid, text="", variable=tv, width=24)
+        tx_checkbox.grid(
             row=row_idx, column=1, padx=8, pady=2
         )
+        if not tx_enabled:
+            tx_checkbox.configure(state="disabled")
         ctk.CTkCheckBox(grid, text="", variable=fv, width=24).grid(
             row=row_idx, column=2, padx=8, pady=2
         )
