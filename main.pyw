@@ -1529,7 +1529,7 @@ def payouts_continue():
         gameID = f"{first_game_id}, {second_game_id}"
         description_for_letter = (
             f"{description}\n"
-            f"The affected games are from: {first_game_id} / {first_game_timestamp} "
+            f"\nThe affected games are from: {first_game_id} / {first_game_timestamp} "
             f"until {second_game_id} / {second_game_timestamp}"
         )
     else:
