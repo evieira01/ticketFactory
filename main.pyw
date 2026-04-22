@@ -1227,7 +1227,7 @@ payouts_requirements_section = ctk.CTkFrame(payouts_scroll, fg_color="transparen
 payouts_requirements_section.pack(fill="x", pady=(2, 6))
 ctk.CTkLabel(
     payouts_requirements_section,
-    text="Please check operator requirements, as app does do by itself.",
+    text="Please check operator requirements, as app doesn't do this by itself.",
     font=ctk.CTkFont(size=12),
     wraplength=380,
     justify="left",
