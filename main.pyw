@@ -968,7 +968,7 @@ menu_subtitle = ctk.CTkLabel(menu_content, text="Choose a module:", font=ctk.CTk
 menu_subtitle.pack(pady=(0, 10))
 
 ctk.CTkButton(menu_content, text="Payouts", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_payouts).pack(pady=10)
-ctk.CTkButton(menu_content, text="Downtimes", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_downtimes).pack(pady=10)
+ctk.CTkButton(menu_content, text="Maintenance", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_downtimes).pack(pady=10)
 
 
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
