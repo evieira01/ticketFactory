@@ -644,7 +644,7 @@ def dt(table, startTime, endTime, gameID, dt_type, description=""):
         else:
             thread = threading.Thread(
                 target=cleaning_request,
-                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, tableName, studioName)
+                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, tableName, studioCode, studioName)
             )
         logger.debug("Spawning thread for dt (type %s) on table %s", dt_type, table)  # FIX #6: log thread spawn
         thread.start()
