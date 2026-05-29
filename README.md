@@ -61,13 +61,20 @@ Use this for single-table issues like SOS, T3 requests, wheel re-levels, or layo
 Use this to create individual cleaning tickets for multiple tables at once.
 * **Table Selection**: Type the number and press **Enter** to add a table to the list. To remove a table, double-click it in the list.
 * The app creates **one ticket per table** using the start and end times you provide.
+* **Batch completion**: The app waits for each Jira request to finish (up to about 35 seconds per table) before deciding success or failure.
+* **Partial success**: If you send several tables and only some succeed, only the **failed** table numbers are listed in the timeout warning (successful tables are not included).
+* **Timeout warning**: If one or more tickets could not be created because Jira did not respond in time, a warning popup appears:
+  > ⚠️ Tickets for tables *X, Y, Z* were not created due to timeout. Is jira dead?
+  The same message is written to the application log as an error. When any table times out, the green “Tickets created successfully” popup is **not** shown.
+* **Daily cleaning from Downtime (DT)**: A single cleaning ticket sent from the Downtime tab uses the same timeout rules; if that one request times out, you get the same warning for that table only.
 
 ---
 
 ## 4. Important Notes & Troubleshooting
 
 * **Validation**: If a table number is not recognized, it will stay in the list after you click an action button so you can fix it.
-* **Success Confirmation**: A short sound and a "Tickets created successfully" popup appear when a request is sent.
+* **Success Confirmation**: A short sound and a "Tickets created successfully" popup appear when all requested tickets for that action were sent without timeout (Daily Cleaning only shows this when every selected table succeeded).
+* **Jira timeouts**: Slow or unavailable Jira can cause ticket creation to time out (about 30 seconds per request). Check Global Protect, try again, or verify Jira status if you see the timeout warning.
 * **Connection**: Ensure you are connected to Global Protect.
 
 **Still having issues?**
