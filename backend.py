@@ -293,7 +293,7 @@ def mute_request(table, floor, formatted_datetime, shift, studioCode):
             }
         }
         try:
-            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=15)
+            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=30)
             result = _handle_response(response, "mute_request")
             if result is None:
                 logger.error("mute_request handler reported failure for table %s", table)
@@ -330,7 +330,7 @@ def auto_request(table, floor, formatted_datetime, shift, studioCode, studioName
             }
         }
         try:
-            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=15)
+            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=30)
             result = _handle_response(response, "mute_request")
             if result is None:
                 logger.error("mute_request handler reported failure for table %s", table)
@@ -403,7 +403,7 @@ def payoutRequest(
         BASE_DELAY = 1  # seconds
         for attempt in range(1, MAX_RETRIES + 1):
             try:
-                response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=15)
+                response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=30)
             except requests.RequestException as e:
                 logger.error("Network error in payout_request for table %s: %s", table, e)
                 return -1
@@ -460,7 +460,7 @@ def close_request(table, floor, formatted_datetime, shift, tableName, studioCode
             }
         }
         try:
-            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=15)
+            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=30)
             result = _handle_response(response, "close_request")
             if result is None:
                 logger.error("close_request handler reported failure for table %s", table)
@@ -515,7 +515,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
             payload["fields"]["customfield_64243"] = {"id": "91586"}
 
         try:
-            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=15)
+            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=30)
             result = _handle_response(response, "dt_request")
             if result is None:
                 logger.error("dt_request handler reported failure for table %s", table)
@@ -555,7 +555,7 @@ def cleaning_request(table, floor, startTime, endTime, gameID, shift, tableName,
             }
         }
         try:
-            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=15)
+            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=30)
             result = _handle_response(response, "cleaning_request")
             if result is None:
                 logger.error("cleaning_request handler reported failure for table %s", table)
