@@ -166,6 +166,53 @@ def show_tables_not_found_popup(missing_tables, had_success):
     popup.geometry(f"+{x}+{y}")
 
 
+def show_jira_timeout_popup(tables):
+    tables = [str(t) for t in tables if t]
+    if not tables:
+        return
+    logger.error("Jira ticket timeout for tables: %s", tables)
+    popup = ctk.CTkToplevel(root)
+    popup.title("Timeout")
+    popup.geometry("380x200")
+    popup.transient(root)
+
+    frame = ctk.CTkFrame(
+        popup,
+        fg_color=("gray90", "gray20"),
+        corner_radius=8,
+        border_width=1,
+        border_color=("gray70", "gray30"),
+    )
+    frame.pack(fill="both", expand=True, padx=10, pady=10)
+
+    if len(tables) == 1:
+        tables_text = f"table {tables[0]}"
+    else:
+        tables_text = "tables " + ", ".join(tables)
+
+    ctk.CTkLabel(
+        frame,
+        text=f"⚠️ Tickets for {tables_text} were not created due to timeout. Is jira dead?",
+        font=ctk.CTkFont(size=13, weight="bold"),
+        wraplength=340,
+        justify="center",
+    ).pack(pady=(10, 15), padx=10)
+
+    ctk.CTkButton(frame, text="OK", width=80, command=popup.destroy).pack(pady=(0, 10))
+
+    popup.update_idletasks()
+    x = root.winfo_x() + (root.winfo_width() - popup.winfo_reqwidth()) // 2
+    y = root.winfo_y() + (root.winfo_height() - popup.winfo_reqheight()) // 2
+    popup.geometry(f"+{x}+{y}")
+
+
+def _on_ticket_timeouts(table_numbers):
+    root.after(0, lambda t=list(table_numbers): show_jira_timeout_popup(t))
+
+
+backend.set_ticket_timeout_callback(_on_ticket_timeouts)
+
+
 def update_pat_button():
     """
     PAT colors: red = empty, green = Jira /myself returned 200, orange = stored but not verified.
@@ -633,16 +680,29 @@ def create_cleaning():
             selected_tables_cleaning.remove(t)
     refresh_cleaning_tables_display()
 
-    if valid_tables:
-        for table in valid_tables:
-            backend.dt(table, start_time, end_time, "", 4)
-        if missing_tables:
-            show_tables_not_found_popup(missing_tables, had_success=True)
-        else:
-            show_tickets_created_popup()
-    else:
+    if not valid_tables:
         if missing_tables:
             show_tables_not_found_popup(missing_tables, had_success=False)
+        return
+
+    def work():
+        failed = backend.cleaning(valid_tables, start_time, end_time)
+
+        def finish():
+            if failed:
+                if missing_tables:
+                    show_tables_not_found_popup(
+                        missing_tables,
+                        had_success=len(failed) < len(valid_tables),
+                    )
+            elif missing_tables:
+                show_tables_not_found_popup(missing_tables, had_success=True)
+            else:
+                show_tickets_created_popup()
+
+        root.after(0, finish)
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 ctk.CTkButton(cleaning_frame, text="Create Daily Cleaning", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_cleaning).pack(anchor="center")

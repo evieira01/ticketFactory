@@ -21,6 +21,23 @@ logger.debug("BACKEND module loaded")
 # ---------- GLOBALS ----------
 MAX_WORKERS = 10
 WORKER_SEMAPHORE = threading.Semaphore(MAX_WORKERS)
+_ticket_timeout_callback = None
+
+
+def set_ticket_timeout_callback(callback):
+    """UI hook: called with a list of user table numbers when ticket creation times out."""
+    global _ticket_timeout_callback
+    _ticket_timeout_callback = callback
+
+
+def _notify_ticket_timeout(table_numbers: list) -> None:
+    if not table_numbers:
+        return
+    if _ticket_timeout_callback:
+        try:
+            _ticket_timeout_callback(list(table_numbers))
+        except Exception as e:
+            logger.error("ticket timeout callback failed: %s", e)
 
 JIRA_URL = "https://jira.evolution.com/rest/api/2/issue"
 JIRA_BROWSE_URL = "https://jira.evolution.com/browse/"
@@ -523,9 +540,22 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
             logger.error("Network error in dt_request for table %s: %s", table, e)
             return -1
 
-def cleaning_request(table, floor, startTime, endTime, gameID, shift, tableName, studioCode, studioName):
+def cleaning_request(
+    table,
+    floor,
+    startTime,
+    endTime,
+    gameID,
+    shift,
+    tableName,
+    studioCode,
+    studioName,
+    table_number=None,
+    notify_timeout=True,
+):
     logger.info("New CLEANING_REQUEST for table %s", table)
     tableNameFormated = tableName.split("-", 1)[0]
+    display_table = table_number if table_number is not None else table
     with WORKER_SEMAPHORE:
         date_only = startTime[:10]
         payload = {
@@ -559,9 +589,90 @@ def cleaning_request(table, floor, startTime, endTime, gameID, shift, tableName,
             result = _handle_response(response, "cleaning_request")
             if result is None:
                 logger.error("cleaning_request handler reported failure for table %s", table)
+                return -1
+            return 0
+        except requests.Timeout as e:
+            logger.error(
+                "cleaning_request timed out for table %s (BODATA %s); ticket was not created: %s",
+                display_table,
+                table,
+                e,
+            )
+            if notify_timeout:
+                _notify_ticket_timeout([str(display_table)])
+            return -1
         except requests.RequestException as e:
             logger.error("Network error in cleaning_request for table %s: %s", table, e)
             return -1
+
+
+def cleaning(tables, startTime, endTime):
+    """Create daily cleaning tickets; returns user table numbers that failed or timed out."""
+    if not tables:
+        return []
+
+    dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
+    dtB = datetime.strptime(endTime, "%Y-%m-%d %H:%M")
+    dtA_utc = dtA.replace(tzinfo=timezone.utc)
+    dtB_utc = dtB.replace(tzinfo=timezone.utc)
+    formattedA = dtA_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+    formattedB = dtB_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+    shift = get_shift(dtA_utc)
+    failed: list[str] = []
+    threads: list[tuple[threading.Thread, str]] = []
+    results: dict[str, int] = {}
+    results_lock = threading.Lock()
+
+    for x in tables:
+        logger.info("Request to daily cleaning for table %s", x)
+        currentTable, currentGF, studioCode = getTable(x)
+        if currentTable == -1:
+            logger.warning("Table %s not found, ignoring", x)
+            continue
+        studioName = getStudioName(studioCode)
+        tableName = getTableName(x)
+
+        def run(ct, gf, fa, fb, sc, sn, tn, tnum):
+            rc = cleaning_request(
+                ct,
+                gf,
+                fa,
+                fb,
+                "",
+                shift,
+                tn,
+                sc,
+                sn,
+                table_number=tnum,
+                notify_timeout=False,
+            )
+            with results_lock:
+                results[tnum] = rc
+
+        thread = threading.Thread(
+            target=run,
+            args=(currentTable, currentGF, formattedA, formattedB, studioCode, studioName, tableName, x),
+            daemon=True,
+        )
+        threads.append((thread, x))
+        thread.start()
+
+    join_timeout_s = 35
+    for thread, table_num in threads:
+        thread.join(timeout=join_timeout_s)
+        if thread.is_alive():
+            logger.error(
+                "cleaning_request did not finish within %ss for table %s (process aborted)",
+                join_timeout_s,
+                table_num,
+            )
+            failed.append(table_num)
+        elif results.get(table_num, -1) == -1:
+            failed.append(table_num)
+
+    if failed:
+        _notify_ticket_timeout(failed)
+    return failed
 
 
 def mute(tables, startTime):
@@ -644,7 +755,8 @@ def dt(table, startTime, endTime, gameID, dt_type, description=""):
         else:
             thread = threading.Thread(
                 target=cleaning_request,
-                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, tableName, studioCode, studioName)
+                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, tableName, studioCode, studioName),
+                kwargs={"table_number": table, "notify_timeout": True},
             )
         logger.debug("Spawning thread for dt (type %s) on table %s", dt_type, table)  # FIX #6: log thread spawn
         thread.start()
