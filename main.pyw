@@ -69,6 +69,7 @@ root.resizable(False, False)
 menu_frame = ctk.CTkFrame(root, fg_color="transparent")
 downtime_frame = ctk.CTkFrame(root, fg_color="transparent")
 payouts_frame = ctk.CTkFrame(root, fg_color="transparent")
+kibana_frame = ctk.CTkFrame(root, fg_color="transparent")
 
 menu_frame.pack(expand=True, fill="both")
 
@@ -246,6 +247,7 @@ def show_menu():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
+    kibana_frame.pack_forget()
     menu_frame.pack(expand=True, fill="both")
     root.geometry("400x560")
     update_pat_button()
@@ -254,6 +256,7 @@ def show_menu():
 def show_downtimes():
     menu_frame.pack_forget()
     payouts_frame.pack_forget()
+    kibana_frame.pack_forget()
     downtime_frame.pack(expand=True, fill="both")
     on_tab_change()
 
@@ -261,9 +264,18 @@ def show_downtimes():
 def show_payouts():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
+    kibana_frame.pack_forget()
     payouts_frame.pack(expand=True, fill="both")
     root.geometry("420x700")
     payouts_start_casinos_refresh()
+
+
+def show_kibana_filters():
+    menu_frame.pack_forget()
+    downtime_frame.pack_forget()
+    payouts_frame.pack_forget()
+    kibana_frame.pack(expand=True, fill="both")
+    root.geometry("400x560")
 
 
 back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
@@ -1029,6 +1041,62 @@ menu_subtitle.pack(pady=(0, 10))
 
 ctk.CTkButton(menu_content, text="Payouts", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_payouts).pack(pady=10)
 ctk.CTkButton(menu_content, text="Maintenance", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_downtimes).pack(pady=10)
+ctk.CTkButton(menu_content, text="Kibana Filters", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_kibana_filters).pack(pady=10)
+
+
+# ------------------ KIBANA FILTERS SCREEN LAYOUT ------------------ #
+kibana_outer = ctk.CTkFrame(kibana_frame, fg_color="transparent")
+kibana_outer.pack(expand=True, fill="both", padx=20, pady=10)
+
+kibana_top = ctk.CTkFrame(kibana_outer, fg_color="transparent")
+kibana_top.pack(fill="x", pady=(0, 8))
+
+ctk.CTkLabel(kibana_top, text="Kibana Filters", font=ctk.CTkFont(size=20, weight="bold")).pack(side="left")
+ctk.CTkButton(kibana_top, text="Back", width=80, command=show_menu).pack(side="right")
+
+kibana_tabview = ctk.CTkTabview(
+    kibana_outer,
+    width=360,
+    border_width=1,
+    border_color=("gray70", "gray30"),
+)
+kibana_tabview.pack(expand=True, fill="both", pady=(5, 10))
+
+tab_kibana_card_search = kibana_tabview.add("Card Search")
+tab_kibana_table_closed = kibana_tabview.add("Table Closed")
+
+kibana_tabview._segmented_button.configure(
+    height=42,
+    font=ctk.CTkFont(size=14, weight="bold"),
+    border_width=4,
+)
+
+kibana_card_search_frame = ctk.CTkFrame(tab_kibana_card_search, fg_color="transparent")
+kibana_card_search_frame.pack(expand=True, fill="both", padx=10, pady=10)
+
+ctk.CTkLabel(
+    kibana_card_search_frame,
+    text="Game type",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="center", pady=(10, 8))
+
+kibana_game_type_var = ctk.StringVar(value="Blackjack")
+ctk.CTkSegmentedButton(
+    kibana_card_search_frame,
+    values=["Blackjack", "Baccarat"],
+    variable=kibana_game_type_var,
+    width=280,
+).pack(anchor="center")
+
+kibana_table_closed_frame = ctk.CTkFrame(tab_kibana_table_closed, fg_color="transparent")
+kibana_table_closed_frame.pack(expand=True, fill="both", padx=10, pady=10)
+
+ctk.CTkLabel(
+    kibana_table_closed_frame,
+    text="Table Closed filters will be added here.",
+    font=ctk.CTkFont(size=13),
+    text_color=("gray45", "gray58"),
+).pack(expand=True)
 
 
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
