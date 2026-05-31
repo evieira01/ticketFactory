@@ -1140,7 +1140,12 @@ _KIBANA_DISCOVER_INDEX = "c138f4e0-4b35-11ef-aec4-ef2b88a0b702"
 _KIBANA_DISCOVER_BASE = "https://kibana.evo-games.com/_dashboards/app/data-explorer/discover/"
 
 
-def _kibana_build_open_close_url(table_id: str, start_iso: str, end_is_now: bool, end_iso: str | None) -> str:
+def _kibana_build_discover_url(
+    start_iso: str,
+    end_is_now: bool,
+    end_iso: str | None,
+    kql: str,
+) -> str:
     from_part = f"'{start_iso}'"
     to_part = "now" if end_is_now else f"'{end_iso}'"
     _g = f"(filters:!(),refreshInterval:(pause:!t,value:0),time:(from:{from_part},to:{to_part}))"
@@ -1148,9 +1153,50 @@ def _kibana_build_open_close_url(table_id: str, start_iso: str, end_is_now: bool
         "(discover:(columns:!(_source),interval:auto,sort:!()),"
         f"metadata:(indexPattern:{_KIBANA_DISCOVER_INDEX},view:discover))"
     )
-    kql = f"table_id:{table_id} AND event_type: DEALER_INVALIDATED".replace(" ", "%20")
-    _q = f"(filters:!(),query:(language:kuery,query:'{kql}'))"
+    kql_encoded = kql.replace(" ", "%20").replace('"', "%22")
+    _q = f"(filters:!(),query:(language:kuery,query:'{kql_encoded}'))"
     return f"{_KIBANA_DISCOVER_BASE}#?_g={_g}&_a={_a}&_q={_q}"
+
+
+def _kibana_parse_time_range():
+    try:
+        start_iso = _kibana_ui_utc_to_iso(kibana_start_time_entry.get())
+    except ValueError:
+        return None, None, None, f"Invalid start time. Use: {_KIBANA_UTC_FMT}"
+
+    end_is_now = kibana_end_mode_var.get() == "NOW"
+    end_iso = None
+    if not end_is_now:
+        try:
+            end_iso = _kibana_ui_utc_to_iso(kibana_end_time_entry.get())
+        except ValueError:
+            return None, None, None, f"Invalid end time. Use: {_KIBANA_UTC_FMT}"
+    return start_iso, end_is_now, end_iso, None
+
+
+def _kibana_build_open_close_url(table_id: str, start_iso: str, end_is_now: bool, end_iso: str | None) -> str:
+    kql = f"table_id:{table_id} AND event_type: DEALER_INVALIDATED"
+    return _kibana_build_discover_url(start_iso, end_is_now, end_iso, kql)
+
+
+def _kibana_card_event_type(game_type: str) -> str:
+    if game_type == "Baccarat":
+        return "DEALER_BAC_CARD_SCANNED"
+    return "DEALER_BJ_CARD_SCANNED"
+
+
+def _kibana_build_card_search_url(
+    search_by: str,
+    id_value: str,
+    game_type: str,
+    start_iso: str,
+    end_is_now: bool,
+    end_iso: str | None,
+) -> str:
+    event_type = _kibana_card_event_type(game_type)
+    field = "table_id" if search_by == "Table" else "game_id"
+    kql = f'{field}: "{id_value}" AND event_type: {event_type}'
+    return _kibana_build_discover_url(start_iso, end_is_now, end_iso, kql)
 
 
 def kibana_open_close_search():
@@ -1168,23 +1214,52 @@ def kibana_open_close_search():
         )
         return
 
-    try:
-        start_iso = _kibana_ui_utc_to_iso(kibana_start_time_entry.get())
-    except ValueError:
-        messagebox.showerror("Kibana", f"Invalid start time. Use: {_KIBANA_UTC_FMT}")
+    start_iso, end_is_now, end_iso, time_err = _kibana_parse_time_range()
+    if time_err:
+        messagebox.showerror("Kibana", time_err)
         return
-
-    end_is_now = kibana_end_mode_var.get() == "NOW"
-    end_iso = None
-    if not end_is_now:
-        try:
-            end_iso = _kibana_ui_utc_to_iso(kibana_end_time_entry.get())
-        except ValueError:
-            messagebox.showerror("Kibana", f"Invalid end time. Use: {_KIBANA_UTC_FMT}")
-            return
 
     url = _kibana_build_open_close_url(table_id, start_iso, end_is_now, end_iso)
     logger.info("Opening Kibana Open/Close discover for table %s (id=%s)", table_num, table_id)
+    webbrowser.open_new_tab(url)
+
+
+def kibana_card_search():
+    if kibana_card_mode_var.get() == "Custom":
+        if not kibana_card_rank_var.get() or not kibana_card_suit_var.get() or not kibana_card_deck_var.get():
+            messagebox.showerror("Kibana", "Select rank, suit, and deck for a custom card search.")
+            return
+        messagebox.showinfo("Kibana", "Custom card Kibana filters are not configured yet.")
+        return
+
+    search_by = kibana_card_search_by_var.get()
+    if search_by == "Table":
+        table_num = kibana_card_table_entry.get().strip()
+        if not table_num:
+            messagebox.showerror("Kibana", "Enter a table number.")
+            return
+        id_value = backend.getTableInsightId(table_num)
+        if not id_value:
+            messagebox.showerror(
+                "Kibana",
+                f"Table {table_num} not found in tables.csv, or it has no ID.\n"
+                "Select locations and run Update on the main menu first.",
+            )
+            return
+    else:
+        id_value = kibana_card_game_id_entry.get().strip()
+        if not id_value:
+            messagebox.showerror("Kibana", "Enter a game ID.")
+            return
+
+    start_iso, end_is_now, end_iso, time_err = _kibana_parse_time_range()
+    if time_err:
+        messagebox.showerror("Kibana", time_err)
+        return
+
+    game_type = kibana_game_type_var.get()
+    url = _kibana_build_card_search_url(search_by, id_value, game_type, start_iso, end_is_now, end_iso)
+    logger.info("Opening Kibana Card Search (%s) id=%s game=%s", search_by, id_value, game_type)
     webbrowser.open_new_tab(url)
 
 
@@ -1364,8 +1439,62 @@ ctk.CTkSegmentedButton(
     width=280,
 ).pack(anchor="center", pady=(0, 8))
 
+ctk.CTkLabel(
+    kibana_card_search_scroll,
+    text="Search by",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="center", pady=(0, 6))
+kibana_card_search_by_var = ctk.StringVar(value="Table")
+ctk.CTkSegmentedButton(
+    kibana_card_search_scroll,
+    values=["Table", "Game ID"],
+    variable=kibana_card_search_by_var,
+    width=280,
+).pack(anchor="center", pady=(0, 8))
+
+kibana_card_table_frame = ctk.CTkFrame(kibana_card_search_scroll, fg_color="transparent")
+ctk.CTkLabel(
+    kibana_card_table_frame,
+    text="Table number",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="center", pady=(0, 4))
+kibana_card_table_entry = ctk.CTkEntry(kibana_card_table_frame, width=200, placeholder_text="")
+kibana_card_table_entry.pack(anchor="center")
+
+kibana_card_game_id_frame = ctk.CTkFrame(kibana_card_search_scroll, fg_color="transparent")
+ctk.CTkLabel(
+    kibana_card_game_id_frame,
+    text="Game ID",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="center", pady=(0, 4))
+kibana_card_game_id_entry = ctk.CTkEntry(kibana_card_game_id_frame, width=200, placeholder_text="")
+kibana_card_game_id_entry.pack(anchor="center")
+
+kibana_card_search_btn = ctk.CTkButton(
+    kibana_card_search_scroll,
+    text="Search",
+    width=200,
+    height=45,
+    font=ctk.CTkFont(size=15, weight="bold"),
+    command=kibana_card_search,
+)
+kibana_card_search_btn.pack(anchor="center", pady=(12, 8))
+
+
+def _kibana_on_card_search_by_change(*_):
+    if kibana_card_search_by_var.get() == "Table":
+        kibana_card_table_frame.pack(fill="x", pady=(0, 4), before=kibana_card_search_btn)
+        kibana_card_game_id_frame.pack_forget()
+    else:
+        kibana_card_game_id_frame.pack(fill="x", pady=(0, 4), before=kibana_card_search_btn)
+        kibana_card_table_frame.pack_forget()
+
+
+kibana_card_search_by_var.trace_add("write", _kibana_on_card_search_by_change)
+
 kibana_card_mode_var.trace_add("write", _kibana_on_card_mode_change)
 _kibana_on_card_mode_change()
+_kibana_on_card_search_by_change()
 
 kibana_open_close_frame = ctk.CTkFrame(tab_kibana_open_close, fg_color="transparent")
 kibana_open_close_frame.pack(expand=True, fill="both", padx=10, pady=10)
