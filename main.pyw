@@ -275,7 +275,7 @@ def show_kibana_filters():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     kibana_frame.pack(expand=True, fill="both")
-    root.geometry("400x640")
+    root.geometry("400x720")
 
 
 back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
@@ -1079,11 +1079,12 @@ kibana_start_time_entry.insert(
     (datetime.now(timezone.utc) - timedelta(hours=1)).strftime(_KIBANA_UTC_FMT),
 )
 
-ctk.CTkLabel(
+kibana_end_time_label = ctk.CTkLabel(
     kibana_time_frame,
     text="End time (UTC)",
     font=ctk.CTkFont(weight="bold"),
-).pack(anchor="w", pady=(0, 2))
+)
+kibana_end_time_label.pack(anchor="w", pady=(0, 2))
 kibana_end_mode_row = ctk.CTkFrame(kibana_time_frame, fg_color="transparent")
 kibana_end_mode_row.pack(fill="x", pady=(0, 4))
 kibana_end_mode_var = ctk.StringVar(value="NOW")
@@ -1100,19 +1101,33 @@ kibana_end_time_entry = ctk.CTkEntry(
 kibana_end_time_entry.pack(fill="x")
 
 
+_KIBANA_END_TIME_MUTED = ("gray50", "gray55")
+_KIBANA_END_TIME_FG_MUTED = ("gray82", "gray28")
+
+
 def _kibana_on_end_mode_change(*_):
     if kibana_end_mode_var.get() == "NOW":
-        kibana_end_time_entry.configure(state="disabled")
+        kibana_end_time_entry.configure(
+            state="disabled",
+            text_color=_KIBANA_END_TIME_MUTED,
+            fg_color=_KIBANA_END_TIME_FG_MUTED,
+        )
         kibana_end_time_entry.delete(0, "end")
+        kibana_end_time_label.configure(text_color=_KIBANA_END_TIME_MUTED)
     else:
-        kibana_end_time_entry.configure(state="normal")
+        kibana_end_time_entry.configure(
+            state="normal",
+            text_color=kibana_start_time_entry.cget("text_color"),
+            fg_color=kibana_start_time_entry.cget("fg_color"),
+        )
+        kibana_end_time_label.configure(text_color=("gray10", "gray90"))
         if not kibana_end_time_entry.get().strip():
             kibana_end_time_entry.insert(0, _kibana_utc_now_str())
 
 
 def kibana_get_end_time_utc() -> str:
     if kibana_end_mode_var.get() == "NOW":
-        return _kibana_utc_now_str()
+        return ""
     return kibana_end_time_entry.get().strip()
 
 
@@ -1184,8 +1199,9 @@ kibana_tabview = ctk.CTkTabview(
 )
 kibana_tabview.pack(expand=True, fill="both", pady=(5, 10))
 
-tab_kibana_card_search = kibana_tabview.add("Card Search")
 tab_kibana_open_close = kibana_tabview.add("Open/Close")
+tab_kibana_card_search = kibana_tabview.add("Card Search")
+kibana_tabview.set("Open/Close")
 
 kibana_tabview._segmented_button.configure(
     height=42,
@@ -1193,22 +1209,132 @@ kibana_tabview._segmented_button.configure(
     border_width=4,
 )
 
-kibana_card_search_frame = ctk.CTkFrame(tab_kibana_card_search, fg_color="transparent")
-kibana_card_search_frame.pack(expand=True, fill="both", padx=10, pady=10)
+kibana_card_search_scroll = ctk.CTkScrollableFrame(tab_kibana_card_search, fg_color="transparent")
+kibana_card_search_scroll.pack(expand=True, fill="both", padx=6, pady=6)
+
+kibana_card_mode_var = ctk.StringVar(value="All cards")
+ctk.CTkLabel(
+    kibana_card_search_scroll,
+    text="Cards",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="center", pady=(4, 6))
+ctk.CTkSegmentedButton(
+    kibana_card_search_scroll,
+    values=["All cards", "Custom"],
+    variable=kibana_card_mode_var,
+    width=280,
+).pack(anchor="center", pady=(0, 8))
+
+kibana_card_custom_frame = ctk.CTkFrame(kibana_card_search_scroll, fg_color="transparent")
+
+_KIBANA_CARD_BTN_OFF = ("gray75", "gray30")
+_KIBANA_CARD_BTN_OFF_HOVER = ("gray65", "gray40")
+_KIBANA_CARD_BTN_ON = ("#3B8ED0", "#1F6AA5")
+_KIBANA_CARD_BTN_ON_HOVER = ("#36719F", "#144870")
+_KIBANA_CARD_RANKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"]
+_KIBANA_CARD_SUITS = [("♠️", "S"), ("♥️", "H"), ("♦️", "D"), ("♣️", "C")]
+_KIBANA_CARD_DECKS = [str(n) for n in range(1, 9)]
+
+kibana_card_rank_var = ctk.StringVar(value="")
+kibana_card_suit_var = ctk.StringVar(value="")
+kibana_card_deck_var = ctk.StringVar(value="")
+_kibana_card_toggle_buttons: dict[str, list[tuple[ctk.CTkButton, str]]] = {
+    "rank": [],
+    "suit": [],
+    "deck": [],
+}
+
+
+def _kibana_card_refresh_group(group: str):
+    current = {"rank": kibana_card_rank_var, "suit": kibana_card_suit_var, "deck": kibana_card_deck_var}[group].get()
+    for btn, value in _kibana_card_toggle_buttons[group]:
+        if value == current:
+            btn.configure(fg_color=_KIBANA_CARD_BTN_ON, hover_color=_KIBANA_CARD_BTN_ON_HOVER)
+        else:
+            btn.configure(fg_color=_KIBANA_CARD_BTN_OFF, hover_color=_KIBANA_CARD_BTN_OFF_HOVER)
+
+
+def _kibana_card_select(group: str, value: str):
+    {"rank": kibana_card_rank_var, "suit": kibana_card_suit_var, "deck": kibana_card_deck_var}[group].set(value)
+    _kibana_card_refresh_group(group)
+
+
+def _kibana_card_add_button_row(parent, group: str, options: list, btn_width: int = 34, font_size: int = 13):
+    row = ctk.CTkFrame(parent, fg_color="transparent")
+    row.pack(fill="x", pady=(0, 4))
+    for opt in options:
+        label = opt[0] if isinstance(opt, tuple) else opt
+        value = opt[1] if isinstance(opt, tuple) else opt
+        btn = ctk.CTkButton(
+            row,
+            text=label,
+            width=btn_width,
+            height=32,
+            font=ctk.CTkFont(size=font_size),
+            fg_color=_KIBANA_CARD_BTN_OFF,
+            hover_color=_KIBANA_CARD_BTN_OFF_HOVER,
+            command=lambda g=group, v=value: _kibana_card_select(g, v),
+        )
+        btn.pack(side="left", padx=2, pady=2)
+        _kibana_card_toggle_buttons[group].append((btn, value))
+
 
 ctk.CTkLabel(
-    kibana_card_search_frame,
+    kibana_card_custom_frame,
+    text="Rank",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="w", pady=(0, 2))
+_kibana_card_toggle_buttons["rank"].clear()
+_kibana_card_add_button_row(kibana_card_custom_frame, "rank", _KIBANA_CARD_RANKS[:5], btn_width=36)
+_kibana_card_add_button_row(kibana_card_custom_frame, "rank", _KIBANA_CARD_RANKS[5:10], btn_width=36)
+_kibana_card_add_button_row(kibana_card_custom_frame, "rank", _KIBANA_CARD_RANKS[10:], btn_width=36)
+
+ctk.CTkLabel(
+    kibana_card_custom_frame,
+    text="Suit",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="w", pady=(6, 2))
+_kibana_card_toggle_buttons["suit"].clear()
+_kibana_card_add_button_row(kibana_card_custom_frame, "suit", _KIBANA_CARD_SUITS, btn_width=44, font_size=16)
+
+ctk.CTkLabel(
+    kibana_card_custom_frame,
+    text="Deck",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="w", pady=(6, 2))
+_kibana_card_toggle_buttons["deck"].clear()
+_kibana_card_add_button_row(kibana_card_custom_frame, "deck", _KIBANA_CARD_DECKS, btn_width=34)
+
+
+def _kibana_on_card_mode_change(*_):
+    if kibana_card_mode_var.get() == "Custom":
+        kibana_card_custom_frame.pack(fill="x", pady=(0, 8), before=kibana_card_game_type_label)
+    else:
+        kibana_card_custom_frame.pack_forget()
+        kibana_card_rank_var.set("")
+        kibana_card_suit_var.set("")
+        kibana_card_deck_var.set("")
+        for group in _kibana_card_toggle_buttons:
+            _kibana_card_refresh_group(group)
+
+
+kibana_card_game_type_label = ctk.CTkLabel(
+    kibana_card_search_scroll,
     text="Game type",
     font=ctk.CTkFont(weight="bold"),
-).pack(anchor="center", pady=(10, 8))
+)
+kibana_card_game_type_label.pack(anchor="center", pady=(10, 8))
 
 kibana_game_type_var = ctk.StringVar(value="Blackjack")
 ctk.CTkSegmentedButton(
-    kibana_card_search_frame,
+    kibana_card_search_scroll,
     values=["Blackjack", "Baccarat"],
     variable=kibana_game_type_var,
     width=280,
-).pack(anchor="center")
+).pack(anchor="center", pady=(0, 8))
+
+kibana_card_mode_var.trace_add("write", _kibana_on_card_mode_change)
+_kibana_on_card_mode_change()
 
 kibana_open_close_frame = ctk.CTkFrame(tab_kibana_open_close, fg_color="transparent")
 kibana_open_close_frame.pack(expand=True, fill="both", padx=10, pady=10)
