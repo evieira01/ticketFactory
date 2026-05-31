@@ -1264,12 +1264,17 @@ def _kibana_build_card_search_url(
     card_code: str | None = None,
 ) -> str:
     kql = _kibana_build_card_search_kql(search_by, id_value, game_type, card_code)
+    columns = (
+        "event_type,attributes.cardId"
+        if game_type == "Baccarat"
+        else "event_type,attributes.cardCode"
+    )
     return _kibana_build_discover_url(
         start_iso,
         end_is_now,
         end_iso,
         kql,
-        columns="event_type,attributes.cardId",
+        columns=columns,
     )
 
 
