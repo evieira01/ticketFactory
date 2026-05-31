@@ -1181,12 +1181,6 @@ def _kibana_build_open_close_url(table_id: str, start_iso: str, end_is_now: bool
     return _kibana_build_discover_url(start_iso, end_is_now, end_iso, kql)
 
 
-def _kibana_card_event_type(game_type: str) -> str:
-    if game_type == "Baccarat":
-        return "DEALER_BAC_CARD_SCANNED"
-    return "DEALER_BJ_CARD_SCANNED"
-
-
 def _kibana_blackjack_rank_code(rank: str) -> str:
     if rank == "A":
         return "1"
@@ -1197,6 +1191,47 @@ def _kibana_blackjack_rank_code(rank: str) -> str:
 
 def _kibana_build_blackjack_card_code(rank: str, suit: str, deck: str) -> str:
     return f"{_kibana_blackjack_rank_code(rank)}{suit}{deck}"
+
+
+_KIBANA_BACCARAT_LETTER_TABLE = {
+    "1": {"H": "A", "S": "B", "D": "C", "C": "D"},
+    "2": {"H": "E", "S": "F", "D": "G", "C": "H"},
+    "3": {"H": "J", "S": "K", "D": "M", "C": "N"},
+    "4": {"H": "O", "S": "P", "D": "Q", "C": "R"},
+    "5": {"H": "a", "S": "b", "D": "c", "C": "d"},
+    "6": {"H": "e", "S": "f", "D": "g", "C": "h"},
+    "7": {"H": "j", "S": "k", "D": "m", "C": "n"},
+    "8": {"H": "o", "S": "p", "D": "q", "C": "r"},
+}
+
+
+def _kibana_build_baccarat_card_code(rank: str, suit: str, deck: str) -> str | None:
+    if rank in ("J", "Q", "K"):
+        return None
+    letter = _KIBANA_BACCARAT_LETTER_TABLE.get(deck, {}).get(suit)
+    if not letter:
+        return None
+    return f"{_kibana_blackjack_rank_code(rank)}{letter}"
+
+
+def _kibana_build_card_search_kql(
+    search_by: str,
+    id_value: str,
+    game_type: str,
+    card_code: str | None = None,
+) -> str:
+    field = "table_id" if search_by == "Table" else "game_id"
+    kql = f'{field}: "{id_value}"'
+    if game_type == "Baccarat":
+        kql += (
+            " AND event_type:(DEALER_BACCARAT_INITIAL_CARD_SCANNED"
+            " OR DEALER_BACCARAT_ADDITIONAL_CARD_SCANNED)"
+        )
+    else:
+        kql += " AND event_type: DEALER_BJ_CARD_SCANNED"
+    if card_code:
+        kql += f' AND attributes.cardCode: "{card_code}"'
+    return kql
 
 
 def _kibana_validate_custom_card_selection() -> tuple[str, str, str] | None:
@@ -1228,11 +1263,7 @@ def _kibana_build_card_search_url(
     end_iso: str | None,
     card_code: str | None = None,
 ) -> str:
-    event_type = _kibana_card_event_type(game_type)
-    field = "table_id" if search_by == "Table" else "game_id"
-    kql = f'{field}: "{id_value}" AND event_type: {event_type}'
-    if card_code:
-        kql += f' AND attributes.cardCode: "{card_code}"'
+    kql = _kibana_build_card_search_kql(search_by, id_value, game_type, card_code)
     return _kibana_build_discover_url(
         start_iso,
         end_is_now,
@@ -1271,14 +1302,20 @@ def kibana_card_search():
     game_type = kibana_game_type_var.get()
     card_code = None
     if kibana_card_mode_var.get() == "Custom":
-        if game_type != "Blackjack":
-            messagebox.showinfo("Kibana", "Custom card search is only configured for Blackjack.")
-            return
         selection = _kibana_validate_custom_card_selection()
         if selection is None:
             return
         rank, suit, deck = selection
-        card_code = _kibana_build_blackjack_card_code(rank, suit, deck)
+        if game_type == "Blackjack":
+            card_code = _kibana_build_blackjack_card_code(rank, suit, deck)
+        else:
+            card_code = _kibana_build_baccarat_card_code(rank, suit, deck)
+            if card_code is None:
+                if rank in ("J", "Q", "K"):
+                    messagebox.showerror("Kibana", "Please select a valid Baccarat rank (A, 2–10).")
+                else:
+                    messagebox.showerror("Kibana", "Could not build Baccarat card code from selection.")
+                return
 
     search_by = kibana_card_search_by_var.get()
     if search_by == "Table":
