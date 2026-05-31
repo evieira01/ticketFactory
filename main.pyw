@@ -1,6 +1,6 @@
 import customtkinter as ctk
 from tkinter import Listbox, Scrollbar, filedialog, messagebox
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import os
 import sys
 import threading
@@ -275,7 +275,7 @@ def show_kibana_filters():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     kibana_frame.pack(expand=True, fill="both")
-    root.geometry("400x560")
+    root.geometry("400x640")
 
 
 back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
@@ -875,7 +875,7 @@ def menu_tables_fetch_finish_ui(return_code: int, error_title="Tables", error_te
             "Updating table list was not possible. Please check if there are currently any issues with Jira.",
         )
     elif return_code == -1:
-        msg = error_text or "Failed to download tables. Check PAT, network, and studio keys."
+        msg = error_text or "Failed to download tables. Check PAT, network, and studio keys. Close the tables.csv file if open"
         messagebox.showerror(error_title, msg)
 
 
@@ -1053,6 +1053,71 @@ kibana_top.pack(fill="x", pady=(0, 8))
 
 ctk.CTkLabel(kibana_top, text="Kibana Filters", font=ctk.CTkFont(size=20, weight="bold")).pack(side="left")
 ctk.CTkButton(kibana_top, text="Back", width=80, command=show_menu).pack(side="right")
+
+_KIBANA_UTC_FMT = "%Y-%m-%d %H:%M:%S UTC"
+
+
+def _kibana_utc_now_str() -> str:
+    return datetime.now(timezone.utc).strftime(_KIBANA_UTC_FMT)
+
+
+kibana_time_frame = ctk.CTkFrame(kibana_outer, fg_color="transparent")
+kibana_time_frame.pack(fill="x", pady=(0, 8))
+
+ctk.CTkLabel(
+    kibana_time_frame,
+    text="Start time (UTC)",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="w", pady=(0, 2))
+kibana_start_time_entry = ctk.CTkEntry(
+    kibana_time_frame,
+    placeholder_text="YYYY-MM-DD HH:MM:SS UTC",
+)
+kibana_start_time_entry.pack(fill="x", pady=(0, 8))
+kibana_start_time_entry.insert(
+    0,
+    (datetime.now(timezone.utc) - timedelta(hours=1)).strftime(_KIBANA_UTC_FMT),
+)
+
+ctk.CTkLabel(
+    kibana_time_frame,
+    text="End time (UTC)",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="w", pady=(0, 2))
+kibana_end_mode_row = ctk.CTkFrame(kibana_time_frame, fg_color="transparent")
+kibana_end_mode_row.pack(fill="x", pady=(0, 4))
+kibana_end_mode_var = ctk.StringVar(value="NOW")
+ctk.CTkSegmentedButton(
+    kibana_end_mode_row,
+    values=["NOW", "Custom"],
+    variable=kibana_end_mode_var,
+    width=160,
+).pack(side="left")
+kibana_end_time_entry = ctk.CTkEntry(
+    kibana_time_frame,
+    placeholder_text="YYYY-MM-DD HH:MM:SS UTC",
+)
+kibana_end_time_entry.pack(fill="x")
+
+
+def _kibana_on_end_mode_change(*_):
+    if kibana_end_mode_var.get() == "NOW":
+        kibana_end_time_entry.configure(state="disabled")
+        kibana_end_time_entry.delete(0, "end")
+    else:
+        kibana_end_time_entry.configure(state="normal")
+        if not kibana_end_time_entry.get().strip():
+            kibana_end_time_entry.insert(0, _kibana_utc_now_str())
+
+
+def kibana_get_end_time_utc() -> str:
+    if kibana_end_mode_var.get() == "NOW":
+        return _kibana_utc_now_str()
+    return kibana_end_time_entry.get().strip()
+
+
+kibana_end_mode_var.trace_add("write", _kibana_on_end_mode_change)
+_kibana_on_end_mode_change()
 
 kibana_tabview = ctk.CTkTabview(
     kibana_outer,
