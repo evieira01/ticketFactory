@@ -1415,10 +1415,8 @@ ctk.CTkSegmentedButton(
     width=280,
 ).pack(anchor="center", pady=(0, 8))
 
-kibana_card_custom_frame = ctk.CTkFrame(kibana_card_search_scroll, fg_color="transparent")
-
 kibana_card_baccarat_custom_note = ctk.CTkLabel(
-    kibana_card_custom_frame,
+    kibana_card_search_scroll,
     text=(
         "Currently you cannot search for custom card in baccarat, however "
         "the program will tell you what to look for."
@@ -1428,6 +1426,8 @@ kibana_card_baccarat_custom_note = ctk.CTkLabel(
     wraplength=320,
     justify="left",
 )
+
+kibana_card_custom_frame = ctk.CTkFrame(kibana_card_search_scroll, fg_color="transparent")
 
 _KIBANA_CARD_BTN_OFF = ("gray75", "gray30")
 _KIBANA_CARD_BTN_OFF_HOVER = ("gray65", "gray40")
@@ -1541,11 +1541,17 @@ _kibana_card_add_button_row(kibana_card_custom_frame, "deck", _KIBANA_CARD_DECKS
 
 def _kibana_refresh_card_custom_ui(*_):
     if kibana_card_mode_var.get() == "Custom":
-        kibana_card_custom_frame.pack(fill="x", pady=(0, 8), before=kibana_card_search_by_label)
         if kibana_game_type_var.get() == "Baccarat":
-            kibana_card_baccarat_custom_note.pack(anchor="w", pady=(0, 8), fill="x")
+            kibana_card_baccarat_custom_note.pack(
+                anchor="w",
+                padx=8,
+                pady=(0, 8),
+                fill="x",
+                before=kibana_card_custom_frame,
+            )
         else:
             kibana_card_baccarat_custom_note.pack_forget()
+        kibana_card_custom_frame.pack(fill="x", pady=(0, 8), before=kibana_card_search_by_label)
     else:
         kibana_card_custom_frame.pack_forget()
         kibana_card_baccarat_custom_note.pack_forget()
