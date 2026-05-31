@@ -1116,6 +1116,63 @@ def kibana_get_end_time_utc() -> str:
     return kibana_end_time_entry.get().strip()
 
 
+def _kibana_ui_utc_to_iso(utc_str: str) -> str:
+    dt = datetime.strptime(utc_str.strip(), _KIBANA_UTC_FMT)
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+_KIBANA_DISCOVER_INDEX = "c138f4e0-4b35-11ef-aec4-ef2b88a0b702"
+_KIBANA_DISCOVER_BASE = "https://kibana.evo-games.com/_dashboards/app/data-explorer/discover/"
+
+
+def _kibana_build_open_close_url(table_id: str, start_iso: str, end_is_now: bool, end_iso: str | None) -> str:
+    from_part = f"'{start_iso}'"
+    to_part = "now" if end_is_now else f"'{end_iso}'"
+    _g = f"(filters:!(),refreshInterval:(pause:!t,value:0),time:(from:{from_part},to:{to_part}))"
+    _a = (
+        "(discover:(columns:!(_source),interval:auto,sort:!()),"
+        f"metadata:(indexPattern:{_KIBANA_DISCOVER_INDEX},view:discover))"
+    )
+    kql = f"table_id:{table_id} AND event_type: DEALER_INVALIDATED".replace(" ", "%20")
+    _q = f"(filters:!(),query:(language:kuery,query:'{kql}'))"
+    return f"{_KIBANA_DISCOVER_BASE}#?_g={_g}&_a={_a}&_q={_q}"
+
+
+def kibana_open_close_search():
+    table_num = kibana_open_close_table_entry.get().strip()
+    if not table_num:
+        messagebox.showerror("Kibana", "Enter a table number.")
+        return
+
+    table_id = backend.getTableInsightId(table_num)
+    if not table_id:
+        messagebox.showerror(
+            "Kibana",
+            f"Table {table_num} not found in tables.csv, or it has no ID.\n"
+            "Select locations and run Update on the main menu first.",
+        )
+        return
+
+    try:
+        start_iso = _kibana_ui_utc_to_iso(kibana_start_time_entry.get())
+    except ValueError:
+        messagebox.showerror("Kibana", f"Invalid start time. Use: {_KIBANA_UTC_FMT}")
+        return
+
+    end_is_now = kibana_end_mode_var.get() == "NOW"
+    end_iso = None
+    if not end_is_now:
+        try:
+            end_iso = _kibana_ui_utc_to_iso(kibana_end_time_entry.get())
+        except ValueError:
+            messagebox.showerror("Kibana", f"Invalid end time. Use: {_KIBANA_UTC_FMT}")
+            return
+
+    url = _kibana_build_open_close_url(table_id, start_iso, end_is_now, end_iso)
+    logger.info("Opening Kibana Open/Close discover for table %s (id=%s)", table_num, table_id)
+    webbrowser.open_new_tab(url)
+
+
 kibana_end_mode_var.trace_add("write", _kibana_on_end_mode_change)
 _kibana_on_end_mode_change()
 
@@ -1158,10 +1215,20 @@ kibana_open_close_frame.pack(expand=True, fill="both", padx=10, pady=10)
 
 ctk.CTkLabel(
     kibana_open_close_frame,
-    text="Open/Close filters will be added here.",
-    font=ctk.CTkFont(size=13),
-    text_color=("gray45", "gray58"),
-).pack(expand=True)
+    text="Table number",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="center", pady=(10, 4))
+kibana_open_close_table_entry = ctk.CTkEntry(kibana_open_close_frame, width=200, placeholder_text="")
+kibana_open_close_table_entry.pack(pady=(0, 12), anchor="center")
+
+ctk.CTkButton(
+    kibana_open_close_frame,
+    text="Search",
+    width=200,
+    height=45,
+    font=ctk.CTkFont(size=15, weight="bold"),
+    command=kibana_open_close_search,
+).pack(anchor="center")
 
 
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
