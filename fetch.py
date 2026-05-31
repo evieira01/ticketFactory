@@ -265,13 +265,14 @@ def fetchTables(studioList: list, pat: str) -> int:
             get_attr_by_id(obj.get("attributes", []), STUDIO_CODE_ID, use_key=True),
             get_attr_by_id(obj.get("attributes", []), FLOOR_ID, use_key=True),
             get_attr_by_id(obj.get("attributes", []), TABLE_NUM_ID, use_key=False),
+            obj.get("id"),
         ]
         for obj in objects
     ]
 
     _write_csv(
         filename=f"{FACTORY_FOLDER}/tables.csv",
-        headers=["Key", "Name", "Studio Code Key", "Floor Key", "Table Number"],
+        headers=["Key", "Name", "Studio Code Key", "Floor Key", "Table Number", "ID"],
         rows=rows,
     )
     return 0
