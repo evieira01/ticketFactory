@@ -1301,6 +1301,7 @@ def kibana_open_close_search():
 def kibana_card_search():
     game_type = kibana_game_type_var.get()
     card_code = None
+    baccarat_custom_card_id = None
     if kibana_card_mode_var.get() == "Custom":
         selection = _kibana_validate_custom_card_selection()
         if selection is None:
@@ -1309,12 +1310,12 @@ def kibana_card_search():
         if game_type == "Blackjack":
             card_code = _kibana_build_blackjack_card_code(rank, suit, deck)
         else:
-            card_code = _kibana_build_baccarat_card_code(rank, suit, deck)
-            if card_code is None:
+            baccarat_custom_card_id = _kibana_build_baccarat_card_code(rank, suit, deck)
+            if baccarat_custom_card_id is None:
                 if rank in ("J", "Q", "K"):
                     messagebox.showerror("Kibana", "Please select a valid Baccarat rank (A, 2–10).")
                 else:
-                    messagebox.showerror("Kibana", "Could not build Baccarat card code from selection.")
+                    messagebox.showerror("Kibana", "Could not build Baccarat card ID from selection.")
                 return
 
     search_by = kibana_card_search_by_var.get()
@@ -1350,9 +1351,11 @@ def kibana_card_search():
         search_by,
         id_value,
         game_type,
-        card_code or "all",
+        card_code or baccarat_custom_card_id or "all",
     )
     webbrowser.open_new_tab(url)
+    if baccarat_custom_card_id is not None:
+        messagebox.showinfo("Kibana", f"Search for: attributes.cardId: {baccarat_custom_card_id}")
 
 
 kibana_end_mode_var.trace_add("write", _kibana_on_end_mode_change)
@@ -1379,12 +1382,27 @@ kibana_tabview._segmented_button.configure(
 kibana_card_search_scroll = ctk.CTkScrollableFrame(tab_kibana_card_search, fg_color="transparent")
 kibana_card_search_scroll.pack(expand=True, fill="both", padx=6, pady=6)
 
+kibana_card_game_type_label = ctk.CTkLabel(
+    kibana_card_search_scroll,
+    text="Game type",
+    font=ctk.CTkFont(weight="bold"),
+)
+kibana_card_game_type_label.pack(anchor="center", pady=(4, 6))
+
+kibana_game_type_var = ctk.StringVar(value="Blackjack")
+ctk.CTkSegmentedButton(
+    kibana_card_search_scroll,
+    values=["Blackjack", "Baccarat"],
+    variable=kibana_game_type_var,
+    width=280,
+).pack(anchor="center", pady=(0, 8))
+
 kibana_card_mode_var = ctk.StringVar(value="All cards")
 ctk.CTkLabel(
     kibana_card_search_scroll,
     text="Cards",
     font=ctk.CTkFont(weight="bold"),
-).pack(anchor="center", pady=(4, 6))
+).pack(anchor="center", pady=(0, 6))
 ctk.CTkSegmentedButton(
     kibana_card_search_scroll,
     values=["All cards", "Custom"],
@@ -1393,6 +1411,18 @@ ctk.CTkSegmentedButton(
 ).pack(anchor="center", pady=(0, 8))
 
 kibana_card_custom_frame = ctk.CTkFrame(kibana_card_search_scroll, fg_color="transparent")
+
+kibana_card_baccarat_custom_note = ctk.CTkLabel(
+    kibana_card_custom_frame,
+    text=(
+        "Currently you cannot search for custom card in baccarat, however "
+        "the program will tell you what to look for."
+    ),
+    font=ctk.CTkFont(size=12),
+    text_color=("#c0392b", "#e74c3c"),
+    wraplength=320,
+    justify="left",
+)
 
 _KIBANA_CARD_BTN_OFF = ("gray75", "gray30")
 _KIBANA_CARD_BTN_OFF_HOVER = ("gray65", "gray40")
@@ -1504,11 +1534,16 @@ _kibana_card_toggle_buttons["deck"].clear()
 _kibana_card_add_button_row(kibana_card_custom_frame, "deck", _KIBANA_CARD_DECKS, btn_width=34)
 
 
-def _kibana_on_card_mode_change(*_):
+def _kibana_refresh_card_custom_ui(*_):
     if kibana_card_mode_var.get() == "Custom":
-        kibana_card_custom_frame.pack(fill="x", pady=(0, 8), before=kibana_card_game_type_label)
+        kibana_card_custom_frame.pack(fill="x", pady=(0, 8), before=kibana_card_search_by_label)
+        if kibana_game_type_var.get() == "Baccarat":
+            kibana_card_baccarat_custom_note.pack(anchor="w", pady=(0, 8), fill="x")
+        else:
+            kibana_card_baccarat_custom_note.pack_forget()
     else:
         kibana_card_custom_frame.pack_forget()
+        kibana_card_baccarat_custom_note.pack_forget()
         kibana_card_rank_var.set("")
         kibana_card_suit_var.set("")
         kibana_card_deck_var.set("")
@@ -1516,26 +1551,12 @@ def _kibana_on_card_mode_change(*_):
             _kibana_card_refresh_group(group)
 
 
-kibana_card_game_type_label = ctk.CTkLabel(
-    kibana_card_search_scroll,
-    text="Game type",
-    font=ctk.CTkFont(weight="bold"),
-)
-kibana_card_game_type_label.pack(anchor="center", pady=(10, 8))
-
-kibana_game_type_var = ctk.StringVar(value="Blackjack")
-ctk.CTkSegmentedButton(
-    kibana_card_search_scroll,
-    values=["Blackjack", "Baccarat"],
-    variable=kibana_game_type_var,
-    width=280,
-).pack(anchor="center", pady=(0, 8))
-
-ctk.CTkLabel(
+kibana_card_search_by_label = ctk.CTkLabel(
     kibana_card_search_scroll,
     text="Search by",
     font=ctk.CTkFont(weight="bold"),
-).pack(anchor="center", pady=(0, 6))
+)
+kibana_card_search_by_label.pack(anchor="center", pady=(0, 6))
 kibana_card_search_by_var = ctk.StringVar(value="Table")
 ctk.CTkSegmentedButton(
     kibana_card_search_scroll,
@@ -1584,8 +1605,9 @@ def _kibana_on_card_search_by_change(*_):
 
 kibana_card_search_by_var.trace_add("write", _kibana_on_card_search_by_change)
 
-kibana_card_mode_var.trace_add("write", _kibana_on_card_mode_change)
-_kibana_on_card_mode_change()
+kibana_card_mode_var.trace_add("write", _kibana_refresh_card_custom_ui)
+kibana_game_type_var.trace_add("write", _kibana_refresh_card_custom_ui)
+_kibana_refresh_card_custom_ui()
 _kibana_on_card_search_by_change()
 
 kibana_open_close_frame = ctk.CTkFrame(tab_kibana_open_close, fg_color="transparent")
