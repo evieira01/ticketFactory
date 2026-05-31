@@ -1541,6 +1541,7 @@ _kibana_card_add_button_row(kibana_card_custom_frame, "deck", _KIBANA_CARD_DECKS
 
 def _kibana_refresh_card_custom_ui(*_):
     if kibana_card_mode_var.get() == "Custom":
+        kibana_card_custom_frame.pack(fill="x", pady=(0, 8), before=kibana_card_search_by_label)
         if kibana_game_type_var.get() == "Baccarat":
             kibana_card_baccarat_custom_note.pack(
                 anchor="w",
@@ -1551,7 +1552,6 @@ def _kibana_refresh_card_custom_ui(*_):
             )
         else:
             kibana_card_baccarat_custom_note.pack_forget()
-        kibana_card_custom_frame.pack(fill="x", pady=(0, 8), before=kibana_card_search_by_label)
     else:
         kibana_card_custom_frame.pack_forget()
         kibana_card_baccarat_custom_note.pack_forget()
