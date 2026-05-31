@@ -1145,12 +1145,14 @@ def _kibana_build_discover_url(
     end_is_now: bool,
     end_iso: str | None,
     kql: str,
+    *,
+    columns: str = "_source",
 ) -> str:
     from_part = f"'{start_iso}'"
     to_part = "now" if end_is_now else f"'{end_iso}'"
     _g = f"(filters:!(),refreshInterval:(pause:!t,value:0),time:(from:{from_part},to:{to_part}))"
     _a = (
-        "(discover:(columns:!(_source),interval:auto,sort:!()),"
+        f"(discover:(columns:!({columns}),interval:auto,sort:!()),"
         f"metadata:(indexPattern:{_KIBANA_DISCOVER_INDEX},view:discover))"
     )
     kql_encoded = kql.replace(" ", "%20").replace('"', "%22")
@@ -1185,6 +1187,38 @@ def _kibana_card_event_type(game_type: str) -> str:
     return "DEALER_BJ_CARD_SCANNED"
 
 
+def _kibana_blackjack_rank_code(rank: str) -> str:
+    if rank == "A":
+        return "1"
+    if rank == "10":
+        return "0"
+    return rank
+
+
+def _kibana_build_blackjack_card_code(rank: str, suit: str, deck: str) -> str:
+    return f"{_kibana_blackjack_rank_code(rank)}{suit}{deck}"
+
+
+def _kibana_validate_custom_card_selection() -> tuple[str, str, str] | None:
+    missing = []
+    rank = kibana_card_rank_var.get().strip()
+    suit = kibana_card_suit_var.get().strip()
+    deck = kibana_card_deck_var.get().strip()
+    if not rank:
+        missing.append("rank")
+    if not suit:
+        missing.append("suit")
+    if not deck:
+        missing.append("deck number")
+    if missing:
+        if len(missing) == 1:
+            messagebox.showerror("Kibana", f"Please select {missing[0]}.")
+        else:
+            messagebox.showerror("Kibana", f"Please select {' and '.join(missing)}.")
+        return None
+    return rank, suit, deck
+
+
 def _kibana_build_card_search_url(
     search_by: str,
     id_value: str,
@@ -1192,11 +1226,20 @@ def _kibana_build_card_search_url(
     start_iso: str,
     end_is_now: bool,
     end_iso: str | None,
+    card_code: str | None = None,
 ) -> str:
     event_type = _kibana_card_event_type(game_type)
     field = "table_id" if search_by == "Table" else "game_id"
     kql = f'{field}: "{id_value}" AND event_type: {event_type}'
-    return _kibana_build_discover_url(start_iso, end_is_now, end_iso, kql)
+    if card_code:
+        kql += f' AND attributes.cardCode: "{card_code}"'
+    return _kibana_build_discover_url(
+        start_iso,
+        end_is_now,
+        end_iso,
+        kql,
+        columns="event_type,attributes.cardId",
+    )
 
 
 def kibana_open_close_search():
@@ -1225,12 +1268,17 @@ def kibana_open_close_search():
 
 
 def kibana_card_search():
+    game_type = kibana_game_type_var.get()
+    card_code = None
     if kibana_card_mode_var.get() == "Custom":
-        if not kibana_card_rank_var.get() or not kibana_card_suit_var.get() or not kibana_card_deck_var.get():
-            messagebox.showerror("Kibana", "Select rank, suit, and deck for a custom card search.")
+        if game_type != "Blackjack":
+            messagebox.showinfo("Kibana", "Custom card search is only configured for Blackjack.")
             return
-        messagebox.showinfo("Kibana", "Custom card Kibana filters are not configured yet.")
-        return
+        selection = _kibana_validate_custom_card_selection()
+        if selection is None:
+            return
+        rank, suit, deck = selection
+        card_code = _kibana_build_blackjack_card_code(rank, suit, deck)
 
     search_by = kibana_card_search_by_var.get()
     if search_by == "Table":
@@ -1257,9 +1305,16 @@ def kibana_card_search():
         messagebox.showerror("Kibana", time_err)
         return
 
-    game_type = kibana_game_type_var.get()
-    url = _kibana_build_card_search_url(search_by, id_value, game_type, start_iso, end_is_now, end_iso)
-    logger.info("Opening Kibana Card Search (%s) id=%s game=%s", search_by, id_value, game_type)
+    url = _kibana_build_card_search_url(
+        search_by, id_value, game_type, start_iso, end_is_now, end_iso, card_code=card_code
+    )
+    logger.info(
+        "Opening Kibana Card Search (%s) id=%s game=%s card=%s",
+        search_by,
+        id_value,
+        game_type,
+        card_code or "all",
+    )
     webbrowser.open_new_tab(url)
 
 
