@@ -1063,7 +1063,7 @@ kibana_tabview = ctk.CTkTabview(
 kibana_tabview.pack(expand=True, fill="both", pady=(5, 10))
 
 tab_kibana_card_search = kibana_tabview.add("Card Search")
-tab_kibana_table_closed = kibana_tabview.add("Table Closed")
+tab_kibana_open_close = kibana_tabview.add("Open/Close")
 
 kibana_tabview._segmented_button.configure(
     height=42,
@@ -1088,12 +1088,12 @@ ctk.CTkSegmentedButton(
     width=280,
 ).pack(anchor="center")
 
-kibana_table_closed_frame = ctk.CTkFrame(tab_kibana_table_closed, fg_color="transparent")
-kibana_table_closed_frame.pack(expand=True, fill="both", padx=10, pady=10)
+kibana_open_close_frame = ctk.CTkFrame(tab_kibana_open_close, fg_color="transparent")
+kibana_open_close_frame.pack(expand=True, fill="both", padx=10, pady=10)
 
 ctk.CTkLabel(
-    kibana_table_closed_frame,
-    text="Table Closed filters will be added here.",
+    kibana_open_close_frame,
+    text="Open/Close filters will be added here.",
     font=ctk.CTkFont(size=13),
     text_color=("gray45", "gray58"),
 ).pack(expand=True)
