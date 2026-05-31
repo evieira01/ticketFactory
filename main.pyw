@@ -1231,8 +1231,14 @@ _KIBANA_CARD_BTN_OFF = ("gray75", "gray30")
 _KIBANA_CARD_BTN_OFF_HOVER = ("gray65", "gray40")
 _KIBANA_CARD_BTN_ON = ("#3B8ED0", "#1F6AA5")
 _KIBANA_CARD_BTN_ON_HOVER = ("#36719F", "#144870")
-_KIBANA_CARD_RANKS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"]
-_KIBANA_CARD_SUITS = [("♠️", "S"), ("♥️", "H"), ("♦️", "D"), ("♣️", "C")]
+_KIBANA_CARD_RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"]
+_KIBANA_CARD_SUITS = [
+    ("♠", "S", ("gray20", "gray90")),
+    ("♥", "H", ("#c62828", "#ef5350")),
+    ("♦", "D", ("#c62828", "#ef5350")),
+    ("♣", "C", ("gray20", "gray90")),
+]
+_KIBANA_CARD_SUIT_TEXT_COLORS = {value: color for _, value, color in _KIBANA_CARD_SUITS}
 _KIBANA_CARD_DECKS = [str(n) for n in range(1, 9)]
 
 kibana_card_rank_var = ctk.StringVar(value="")
@@ -1252,6 +1258,8 @@ def _kibana_card_refresh_group(group: str):
             btn.configure(fg_color=_KIBANA_CARD_BTN_ON, hover_color=_KIBANA_CARD_BTN_ON_HOVER)
         else:
             btn.configure(fg_color=_KIBANA_CARD_BTN_OFF, hover_color=_KIBANA_CARD_BTN_OFF_HOVER)
+        if group == "suit":
+            btn.configure(text_color=_KIBANA_CARD_SUIT_TEXT_COLORS.get(value, ("gray10", "gray90")))
 
 
 def _kibana_card_select(group: str, value: str):
@@ -1259,20 +1267,37 @@ def _kibana_card_select(group: str, value: str):
     _kibana_card_refresh_group(group)
 
 
-def _kibana_card_add_button_row(parent, group: str, options: list, btn_width: int = 34, font_size: int = 13):
+def _kibana_card_add_button_row(
+    parent,
+    group: str,
+    options: list,
+    btn_width: int = 34,
+    font_size: int = 13,
+    centered: bool = False,
+    text_color=None,
+):
     row = ctk.CTkFrame(parent, fg_color="transparent")
     row.pack(fill="x", pady=(0, 4))
+    holder = ctk.CTkFrame(row, fg_color="transparent")
+    holder.pack(anchor="center" if centered else "w")
     for opt in options:
-        label = opt[0] if isinstance(opt, tuple) else opt
-        value = opt[1] if isinstance(opt, tuple) else opt
+        if isinstance(opt, tuple) and len(opt) == 3:
+            label, value, opt_text_color = opt
+        elif isinstance(opt, tuple):
+            label, value = opt
+            opt_text_color = text_color
+        else:
+            label = value = opt
+            opt_text_color = text_color
         btn = ctk.CTkButton(
-            row,
+            holder,
             text=label,
             width=btn_width,
             height=32,
-            font=ctk.CTkFont(size=font_size),
+            font=ctk.CTkFont(size=font_size, weight="bold" if group == "suit" else "normal"),
             fg_color=_KIBANA_CARD_BTN_OFF,
             hover_color=_KIBANA_CARD_BTN_OFF_HOVER,
+            text_color=opt_text_color,
             command=lambda g=group, v=value: _kibana_card_select(g, v),
         )
         btn.pack(side="left", padx=2, pady=2)
@@ -1285,17 +1310,23 @@ ctk.CTkLabel(
     font=ctk.CTkFont(weight="bold"),
 ).pack(anchor="w", pady=(0, 2))
 _kibana_card_toggle_buttons["rank"].clear()
-_kibana_card_add_button_row(kibana_card_custom_frame, "rank", _KIBANA_CARD_RANKS[:5], btn_width=36)
-_kibana_card_add_button_row(kibana_card_custom_frame, "rank", _KIBANA_CARD_RANKS[5:10], btn_width=36)
-_kibana_card_add_button_row(kibana_card_custom_frame, "rank", _KIBANA_CARD_RANKS[10:], btn_width=36)
+_kibana_card_add_button_row(kibana_card_custom_frame, "rank", _KIBANA_CARD_RANKS[:7], btn_width=36)
+_kibana_card_add_button_row(kibana_card_custom_frame, "rank", _KIBANA_CARD_RANKS[7:], btn_width=36)
 
 ctk.CTkLabel(
     kibana_card_custom_frame,
     text="Suit",
     font=ctk.CTkFont(weight="bold"),
-).pack(anchor="w", pady=(6, 2))
+).pack(anchor="center", pady=(6, 2))
 _kibana_card_toggle_buttons["suit"].clear()
-_kibana_card_add_button_row(kibana_card_custom_frame, "suit", _KIBANA_CARD_SUITS, btn_width=44, font_size=16)
+_kibana_card_add_button_row(
+    kibana_card_custom_frame,
+    "suit",
+    _KIBANA_CARD_SUITS,
+    btn_width=48,
+    font_size=20,
+    centered=True,
+)
 
 ctk.CTkLabel(
     kibana_card_custom_frame,
