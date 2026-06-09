@@ -63,7 +63,7 @@ def _apply_window_icon(window):
 root = ctk.CTk()
 root.title("Ticket Factory")
 _apply_window_icon(root)
-root.geometry("400x560")
+root.geometry("400x460")
 root.resizable(False, False)
 
 # ------------------ SCREENS ------------------ #
@@ -252,7 +252,7 @@ def show_menu():
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     menu_frame.pack(expand=True, fill="both")
-    root.geometry("400x560")
+    root.geometry("400x460")
     update_pat_button()
 
 
@@ -271,7 +271,7 @@ def show_payouts():
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     payouts_frame.pack(expand=True, fill="both")
-    root.geometry("420x700")
+    root.geometry("420x600")
     payouts_start_casinos_refresh()
 
 
@@ -281,7 +281,7 @@ def show_kibana_filters():
     payouts_frame.pack_forget()
     description_copy_frame.pack_forget()
     kibana_frame.pack(expand=True, fill="both")
-    root.geometry("400x720")
+    root.geometry("400x620")
 
 
 def show_description_copy():
@@ -290,7 +290,7 @@ def show_description_copy():
     payouts_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack(expand=True, fill="both")
-    root.geometry("700x560")
+    root.geometry("700x460")
 
 
 back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
@@ -298,18 +298,18 @@ back_button.pack(side="left", padx=(0, 10))
 
 # ------------------ TABBED INTERFACE (DOWNTIMES SCREEN) ------------------ #
 TAB_SIZES = {
-    "Ongoing": "400x600",
-    "Downtime": "400x600",
-    "Daily Cleaning": "400x600",
+    "Ongoing": "400x500",
+    "Downtime": "400x500",
+    "Daily Cleaning": "400x500",
 }
 
 
 def on_tab_change():
     selected_tab = tabview.get()
     if selected_tab == "Downtime" and dt_type_var.get() == "T3 request":
-        root.geometry("400x700")
+        root.geometry("400x600")
     else:
-        geometry = TAB_SIZES.get(selected_tab, "400x560")
+        geometry = TAB_SIZES.get(selected_tab, "400x460")
         root.geometry(geometry)
 
 
@@ -577,11 +577,11 @@ def on_dt_type_change(value):
     if value == "T3 request":
         dt_description_label.pack(anchor="center", pady=(0, 5), before=dt_type_label_widget)
         dt_description_entry.pack(anchor="center", pady=(0, 15), before=dt_type_label_widget)
-        root.geometry("400x700")
+        root.geometry("400x600")
     else:
         dt_description_label.pack_forget()
         dt_description_entry.pack_forget()
-        root.geometry("400x600")
+        root.geometry("400x500")
 
 dt_type_dropdown.configure(command=on_dt_type_change)
 

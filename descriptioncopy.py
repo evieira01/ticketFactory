@@ -72,7 +72,7 @@ _BTN_FG = "#2e2e2e"
 _BTN_HOVER = "#04d9ff"
 _BTN_COPIED_FG = "#2d7d2d"
 _BTN_COPIED_HOVER = "#236b23"
-_COPY_FLASH_MS = 3000
+_COPY_FLASH_MS = 2000
 
 
 def _flash_button_copied(button):
