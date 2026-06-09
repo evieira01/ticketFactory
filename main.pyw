@@ -1058,8 +1058,6 @@ menu_subtitle.pack(pady=(0, 6))
 
 ctk.CTkButton(menu_content, text="Payouts", command=show_payouts, **_MENU_BTN).pack(pady=6)
 ctk.CTkButton(menu_content, text="Maintenance", command=show_downtimes, **_MENU_BTN).pack(pady=6)
-
-ctk.CTkLabel(menu_content, text="Extra tools:", font=ctk.CTkFont(size=14)).pack(pady=(10, 6))
 ctk.CTkButton(menu_content, text="Kibana", command=show_kibana_filters, **_MENU_BTN).pack(pady=6)
 ctk.CTkButton(menu_content, text="Description copy", command=show_description_copy, **_MENU_BTN).pack(pady=6)
 

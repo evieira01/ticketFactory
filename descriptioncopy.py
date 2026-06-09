@@ -70,63 +70,43 @@ CATEGORY5_MESSAGES = {
 
 _BTN_FG = "#2e2e2e"
 _BTN_HOVER = "#04d9ff"
-_START_SHIFT_URLS = [
-    "https://livecasino.evolutiongaming.com/backoffice/login/#/react-index?route=workstations",
-    "https://helpdesk.evolutiongaming.com/user/login",
-    "https://livecasino-internal.evolutiongaming.com/core-backend/react/#personal-view?dashboardId=p66fxly5xjsaoppd",
-    "https://okta.evolution.com/",
-    "https://mad1-dashboard.evolution.com/",
-    "https://wiki.evolution.com/display/SMGMT/SSS+Madrid+Daily+Checklist#f8c532dd-796e-48ee-afdd-4e49b51ca796-1756184836",
-]
+_BTN_COPIED_FG = "#2d7d2d"
+_BTN_COPIED_HOVER = "#236b23"
+_COPY_FLASH_MS = 3000
 
 
-def _show_temporary_message(root_window, title, message, duration=1000):
-    popup = ctk.CTkToplevel(root_window)
-    popup.title(title)
-    popup.geometry("300x100")
-    popup.configure(fg_color="#222")
-    popup.transient(root_window)
+def _flash_button_copied(button):
+    original_fg = button.cget("fg_color")
+    original_hover = button.cget("hover_color")
+    button.configure(fg_color=_BTN_COPIED_FG, hover_color=_BTN_COPIED_HOVER)
 
-    label = ctk.CTkLabel(
-        popup,
-        text=message,
-        padx=20,
-        pady=20,
-        fg_color="#222",
-        text_color="white",
-        font=("Arial", 10),
-    )
-    label.pack()
+    def restore():
+        try:
+            if button.winfo_exists():
+                button.configure(fg_color=original_fg, hover_color=original_hover)
+        except Exception:
+            pass
 
-    popup.update_idletasks()
-    x = root_window.winfo_x() + (root_window.winfo_width() - popup.winfo_reqwidth()) // 2
-    y = root_window.winfo_y() + (root_window.winfo_height() - popup.winfo_reqheight()) // 2
-    popup.geometry(f"+{x}+{y}")
-    popup.after(duration, popup.destroy)
+    button.after(_COPY_FLASH_MS, restore)
 
 
-def _copy_to_clipboard(root_window, message):
+def _copy_to_clipboard(message, button):
     pyperclip.copy(message)
-    _show_temporary_message(root_window, "Miauw", "Text copied to clipboard I guess")
+    _flash_button_copied(button)
 
 
-def _open_links():
-    for url in _START_SHIFT_URLS:
-        webbrowser.open_new_tab(url)
-
-
-def _populate_message_buttons(parent, root_window, messages, columns=3):
+def _populate_message_buttons(parent, messages, columns=3):
     row, col = 0, 0
     for key, message in messages.items():
         button = ctk.CTkButton(
             parent,
             text=key,
-            command=lambda m=message, r=root_window: _copy_to_clipboard(r, m),
             fg_color=_BTN_FG,
             hover_color=_BTN_HOVER,
             text_color="white",
             font=("Arial", 11, "bold"),
         )
+        button.configure(command=lambda m=message, btn=button: _copy_to_clipboard(m, btn))
         button.grid(row=row, column=col, padx=5, pady=5, sticky="nsew")
         col += 1
         if col >= columns:
@@ -159,32 +139,17 @@ def _populate_link_buttons(parent, links, columns=3):
 
 def build_description_copy_ui(parent, root_window=None):
     """Build the Description copy tabbed UI inside parent (for Ticket Factory or standalone)."""
-    if root_window is None:
-        root_window = parent.winfo_toplevel()
-
     outer = ctk.CTkFrame(parent, fg_color="transparent")
     outer.pack(expand=True, fill="both")
-
-    top_frame = ctk.CTkFrame(outer, fg_color="transparent")
-    top_frame.pack(fill="x", pady=(0, 8))
-    ctk.CTkButton(
-        top_frame,
-        text="Start Shift Links",
-        command=_open_links,
-        fg_color=_BTN_FG,
-        hover_color=_BTN_HOVER,
-        text_color="white",
-        font=("Arial", 11, "bold"),
-    ).pack(anchor="center")
 
     tabview = ctk.CTkTabview(outer)
     tabview.pack(expand=True, fill="both")
 
-    _populate_message_buttons(tabview.add("Incident"), root_window, CATEGORY1_MESSAGES)
-    _populate_message_buttons(tabview.add("Shuffle issues"), root_window, CATEGORY2_MESSAGES)
-    _populate_message_buttons(tabview.add("JIRA & CS messages"), root_window, CATEGORY3_MESSAGES)
+    _populate_message_buttons(tabview.add("Incident"), CATEGORY1_MESSAGES)
+    _populate_message_buttons(tabview.add("Shuffle issues"), CATEGORY2_MESSAGES)
+    _populate_message_buttons(tabview.add("JIRA & CS messages"), CATEGORY3_MESSAGES)
     _populate_link_buttons(tabview.add("Special Links"), SPECIAL_LINKS)
-    _populate_message_buttons(tabview.add("Critical Incident"), root_window, CATEGORY5_MESSAGES, columns=2)
+    _populate_message_buttons(tabview.add("Critical Incident"), CATEGORY5_MESSAGES, columns=2)
 
     return outer
 
