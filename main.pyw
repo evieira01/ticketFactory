@@ -2,7 +2,6 @@ import customtkinter as ctk
 from tkinter import Listbox, Scrollbar, filedialog, messagebox
 from datetime import datetime, timedelta, timezone
 import os
-import subprocess
 import sys
 import threading
 import time
@@ -12,6 +11,7 @@ import pyperclip
 import refunds
 import logging
 import backend
+import descriptioncopy
 import fetch
 
 logger = logging.getLogger(__name__)
@@ -71,6 +71,7 @@ menu_frame = ctk.CTkFrame(root, fg_color="transparent")
 downtime_frame = ctk.CTkFrame(root, fg_color="transparent")
 payouts_frame = ctk.CTkFrame(root, fg_color="transparent")
 kibana_frame = ctk.CTkFrame(root, fg_color="transparent")
+description_copy_frame = ctk.CTkFrame(root, fg_color="transparent")
 
 menu_frame.pack(expand=True, fill="both")
 
@@ -249,6 +250,7 @@ def show_menu():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     kibana_frame.pack_forget()
+    description_copy_frame.pack_forget()
     menu_frame.pack(expand=True, fill="both")
     root.geometry("400x560")
     update_pat_button()
@@ -258,6 +260,7 @@ def show_downtimes():
     menu_frame.pack_forget()
     payouts_frame.pack_forget()
     kibana_frame.pack_forget()
+    description_copy_frame.pack_forget()
     downtime_frame.pack(expand=True, fill="both")
     on_tab_change()
 
@@ -266,6 +269,7 @@ def show_payouts():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     kibana_frame.pack_forget()
+    description_copy_frame.pack_forget()
     payouts_frame.pack(expand=True, fill="both")
     root.geometry("420x700")
     payouts_start_casinos_refresh()
@@ -275,30 +279,18 @@ def show_kibana_filters():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
+    description_copy_frame.pack_forget()
     kibana_frame.pack(expand=True, fill="both")
     root.geometry("400x720")
 
 
-def _app_script_dir() -> str:
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(sys.executable)
-    return os.path.dirname(os.path.abspath(__file__))
-
-
-def open_description_copy():
-    script_path = os.path.join(_app_script_dir(), "descriptioncopy.py")
-    if not os.path.isfile(script_path):
-        messagebox.showerror("Description copy", f"Not found:\n{script_path}")
-        return
-    try:
-        subprocess.Popen(
-            [sys.executable, script_path],
-            cwd=_app_script_dir(),
-        )
-        logger.info("Launched descriptioncopy.py")
-    except Exception as e:
-        logger.exception("Failed to launch descriptioncopy.py: %s", e)
-        messagebox.showerror("Description copy", f"Could not open Description copy:\n{e}")
+def show_description_copy():
+    menu_frame.pack_forget()
+    downtime_frame.pack_forget()
+    payouts_frame.pack_forget()
+    kibana_frame.pack_forget()
+    description_copy_frame.pack(expand=True, fill="both")
+    root.geometry("700x560")
 
 
 back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
@@ -1069,7 +1061,26 @@ ctk.CTkButton(menu_content, text="Maintenance", command=show_downtimes, **_MENU_
 
 ctk.CTkLabel(menu_content, text="Extra tools:", font=ctk.CTkFont(size=14)).pack(pady=(10, 6))
 ctk.CTkButton(menu_content, text="Kibana", command=show_kibana_filters, **_MENU_BTN).pack(pady=6)
-ctk.CTkButton(menu_content, text="Description copy", command=open_description_copy, **_MENU_BTN).pack(pady=6)
+ctk.CTkButton(menu_content, text="Description copy", command=show_description_copy, **_MENU_BTN).pack(pady=6)
+
+
+# ------------------ DESCRIPTION COPY SCREEN LAYOUT ------------------ #
+description_copy_outer = ctk.CTkFrame(description_copy_frame, fg_color="transparent")
+description_copy_outer.pack(expand=True, fill="both", padx=12, pady=10)
+
+description_copy_top = ctk.CTkFrame(description_copy_outer, fg_color="transparent")
+description_copy_top.pack(fill="x", pady=(0, 8))
+
+ctk.CTkLabel(
+    description_copy_top,
+    text="Description copy",
+    font=ctk.CTkFont(size=20, weight="bold"),
+).pack(side="left")
+ctk.CTkButton(description_copy_top, text="Back", width=80, command=show_menu).pack(side="right")
+
+description_copy_content = ctk.CTkFrame(description_copy_outer, fg_color="transparent")
+description_copy_content.pack(expand=True, fill="both")
+descriptioncopy.build_description_copy_ui(description_copy_content, root)
 
 
 # ------------------ KIBANA FILTERS SCREEN LAYOUT ------------------ #
