@@ -66,23 +66,15 @@ top_frame.pack(pady=10, fill='x')
 startshift_button = ctk.CTkButton(top_frame, text="Start Shift Links", command=open_links, fg_color='#2e2e2e', text_color='white', font=('Arial', 11, 'bold'))
 startshift_button.pack(pady=5)
 
-# Create a notebook with the new style
-notebook = ctk.CTkNotebook(root)
-notebook.pack(padx=20, pady=5, expand=True, fill='both')
+# CustomTkinter has CTkTabview, not CTkNotebook (that's tkinter.ttk.Notebook-style API)
+tabview = ctk.CTkTabview(root)
+tabview.pack(padx=20, pady=5, expand=True, fill='both')
 
-# Create frames for each category
-category1_frame = ctk.CTkFrame(notebook, fg_color='#2e2e2e')
-category2_frame = ctk.CTkFrame(notebook, fg_color='#2e2e2e')
-category3_frame = ctk.CTkFrame(notebook, fg_color='#2e2e2e')
-category4_frame = ctk.CTkFrame(notebook, fg_color='#2e2e2e')
-category5_frame = ctk.CTkFrame(notebook, fg_color='#2e2e2e')
-
-# Add your frames to the notebook as before
-notebook.add(category1_frame, text='Incident')
-notebook.add(category2_frame, text='Shuffle issues')
-notebook.add(category3_frame, text='JIRA & CS messages')
-notebook.add(category4_frame, text='Special Links')
-notebook.add(category5_frame, text='Critical Incident')
+category1_frame = tabview.add('Incident')
+category2_frame = tabview.add('Shuffle issues')
+category3_frame = tabview.add('JIRA & CS messages')
+category4_frame = tabview.add('Special Links')
+category5_frame = tabview.add('Critical Incident')
 
 # Example messages for each category
 category1_messages = {
