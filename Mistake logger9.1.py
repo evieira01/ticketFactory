@@ -145,22 +145,24 @@ category5_messages = {
     "If needed SSS can communicate with SD/\n text updates of the issue in thread in live-issues\n under initial message posted by T2 or notification from INC bot.": "",
 }
 
-# Function to handle button hover
-def on_button_hover(event):
-    event.widget.configure(fg_color='#04d9ff', text_color='white')
-
-def on_button_leave(event):
-    event.widget.configure(fg_color='#2e2e2e', text_color='white')
+_BTN_FG = "#2e2e2e"
+_BTN_HOVER = "#04d9ff"
 
 # Add buttons to the first category
 columns = 3
 row, col = 0, 0
 
 for key, message in category1_messages.items():
-    button = ctk.CTkButton(category1_frame, text=key, command=lambda m=message: copy_to_clipboard(m), fg_color='#2e2e2e', text_color='white', font=('Arial', 11, 'bold'))
-    button.grid(row=row, column=col, padx=5, pady=5, sticky='nsew')
-    button.bind("<Enter>", on_button_hover)
-    button.bind("<Leave>", on_button_leave)
+    button = ctk.CTkButton(
+        category1_frame,
+        text=key,
+        command=lambda m=message: copy_to_clipboard(m),
+        fg_color=_BTN_FG,
+        hover_color=_BTN_HOVER,
+        text_color="white",
+        font=("Arial", 11, "bold"),
+    )
+    button.grid(row=row, column=col, padx=5, pady=5, sticky="nsew")
     col += 1
     if col >= columns:
         col = 0
@@ -171,10 +173,16 @@ columns = 3
 row, col = 0, 0
 
 for key, message in category2_messages.items():
-    button = ctk.CTkButton(category2_frame, text=key, command=lambda m=message: copy_to_clipboard(m), fg_color='#2e2e2e', text_color='white', font=('Arial', 11, 'bold'))
-    button.grid(row=row, column=col, padx=5, pady=5, sticky='nsew')
-    button.bind("<Enter>", on_button_hover)
-    button.bind("<Leave>", on_button_leave)
+    button = ctk.CTkButton(
+        category2_frame,
+        text=key,
+        command=lambda m=message: copy_to_clipboard(m),
+        fg_color=_BTN_FG,
+        hover_color=_BTN_HOVER,
+        text_color="white",
+        font=("Arial", 11, "bold"),
+    )
+    button.grid(row=row, column=col, padx=5, pady=5, sticky="nsew")
     col += 1
     if col >= columns:
         col = 0
@@ -185,10 +193,16 @@ columns = 3
 row, col = 0, 0
 
 for key, message in category3_messages.items():
-    button = ctk.CTkButton(category3_frame, text=key, command=lambda m=message: copy_to_clipboard(m), fg_color='#2e2e2e', text_color='white', font=('Arial', 11, 'bold'))
-    button.grid(row=row, column=col, padx=5, pady=5, sticky='nsew')
-    button.bind("<Enter>", on_button_hover)
-    button.bind("<Leave>", on_button_leave)
+    button = ctk.CTkButton(
+        category3_frame,
+        text=key,
+        command=lambda m=message: copy_to_clipboard(m),
+        fg_color=_BTN_FG,
+        hover_color=_BTN_HOVER,
+        text_color="white",
+        font=("Arial", 11, "bold"),
+    )
+    button.grid(row=row, column=col, padx=5, pady=5, sticky="nsew")
     col += 1
     if col >= columns:
         col = 0
@@ -199,10 +213,16 @@ row, col = 0, 0
 
 # Add buttons for links in category 3
 for label, url in special_links.items():
-    button = ctk.CTkButton(category4_frame, text=label, command=lambda u=url: open_specific_link(u), fg_color='#2e2e2e', text_color='white', font=('Arial', 11, 'bold'))
-    button.grid(row=row, column=col, padx=5, pady=5, sticky='nsew')
-    button.bind("<Enter>", on_button_hover)
-    button.bind("<Leave>", on_button_leave)
+    button = ctk.CTkButton(
+        category4_frame,
+        text=label,
+        command=lambda u=url: open_specific_link(u),
+        fg_color=_BTN_FG,
+        hover_color=_BTN_HOVER,
+        text_color="white",
+        font=("Arial", 11, "bold"),
+    )
+    button.grid(row=row, column=col, padx=5, pady=5, sticky="nsew")
     col += 1
     if col >= columns:
         col = 0
@@ -211,10 +231,16 @@ columns = 3
 row, col = 0, 0
 
 for key, message in category5_messages.items():
-    button = ctk.CTkButton(category5_frame, text=key, command=lambda m=message: copy_to_clipboard(m), fg_color='#2e2e2e', text_color='white', font=('Arial', 11, 'bold'))
-    button.grid(row=row, column=col, padx=5, pady=5, sticky='nsew')
-    button.bind("<Enter>", on_button_hover)
-    button.bind("<Leave>", on_button_leave)
+    button = ctk.CTkButton(
+        category5_frame,
+        text=key,
+        command=lambda m=message: copy_to_clipboard(m),
+        fg_color=_BTN_FG,
+        hover_color=_BTN_HOVER,
+        text_color="white",
+        font=("Arial", 11, "bold"),
+    )
+    button.grid(row=row, column=col, padx=5, pady=5, sticky="nsew")
     col += 1
     if col >= columns:
         col = 0
