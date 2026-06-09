@@ -2,6 +2,7 @@ import customtkinter as ctk
 from tkinter import Listbox, Scrollbar, filedialog, messagebox
 from datetime import datetime, timedelta, timezone
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -276,6 +277,28 @@ def show_kibana_filters():
     payouts_frame.pack_forget()
     kibana_frame.pack(expand=True, fill="both")
     root.geometry("400x720")
+
+
+def _app_script_dir() -> str:
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def open_description_copy():
+    script_path = os.path.join(_app_script_dir(), "descriptioncopy.py")
+    if not os.path.isfile(script_path):
+        messagebox.showerror("Description copy", f"Not found:\n{script_path}")
+        return
+    try:
+        subprocess.Popen(
+            [sys.executable, script_path],
+            cwd=_app_script_dir(),
+        )
+        logger.info("Launched descriptioncopy.py")
+    except Exception as e:
+        logger.exception("Failed to launch descriptioncopy.py: %s", e)
+        messagebox.showerror("Description copy", f"Could not open Description copy:\n{e}")
 
 
 back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
@@ -1036,12 +1059,17 @@ menu_title.pack(pady=(36, 10))
 pat_button = ctk.CTkButton(menu_content, text="PAT", width=88, command=open_pat_window)
 pat_button.pack(pady=(0, 14))
 
-menu_subtitle = ctk.CTkLabel(menu_content, text="Choose a module:", font=ctk.CTkFont(size=14))
-menu_subtitle.pack(pady=(0, 10))
+_MENU_BTN = {"width": 180, "height": 36, "font": ctk.CTkFont(size=14, weight="bold")}
 
-ctk.CTkButton(menu_content, text="Payouts", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_payouts).pack(pady=10)
-ctk.CTkButton(menu_content, text="Maintenance", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_downtimes).pack(pady=10)
-ctk.CTkButton(menu_content, text="Kibana Filters", width=220, height=48, font=ctk.CTkFont(size=16, weight="bold"), command=show_kibana_filters).pack(pady=10)
+menu_subtitle = ctk.CTkLabel(menu_content, text="Choose a module:", font=ctk.CTkFont(size=14))
+menu_subtitle.pack(pady=(0, 6))
+
+ctk.CTkButton(menu_content, text="Payouts", command=show_payouts, **_MENU_BTN).pack(pady=6)
+ctk.CTkButton(menu_content, text="Maintenance", command=show_downtimes, **_MENU_BTN).pack(pady=6)
+
+ctk.CTkLabel(menu_content, text="Extra tools:", font=ctk.CTkFont(size=14)).pack(pady=(10, 6))
+ctk.CTkButton(menu_content, text="Kibana", command=show_kibana_filters, **_MENU_BTN).pack(pady=6)
+ctk.CTkButton(menu_content, text="Description copy", command=open_description_copy, **_MENU_BTN).pack(pady=6)
 
 
 # ------------------ KIBANA FILTERS SCREEN LAYOUT ------------------ #
