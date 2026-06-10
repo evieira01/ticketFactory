@@ -72,22 +72,31 @@ _BTN_FG = "#2e2e2e"
 _BTN_HOVER = "#04d9ff"
 _BTN_COPIED_FG = "#2d7d2d"
 _BTN_COPIED_HOVER = "#236b23"
-_COPY_FLASH_MS = 2000
+_COPY_FLASH_MS = 1000
 
 
 def _flash_button_copied(button):
+    root = button.winfo_toplevel()
+    prev = getattr(button, "_copy_flash_after_id", None)
+    if prev is not None:
+        try:
+            root.after_cancel(prev)
+        except Exception:
+            pass
+
     original_fg = button.cget("fg_color")
     original_hover = button.cget("hover_color")
     button.configure(fg_color=_BTN_COPIED_FG, hover_color=_BTN_COPIED_HOVER)
 
     def restore():
+        button._copy_flash_after_id = None
         try:
             if button.winfo_exists():
                 button.configure(fg_color=original_fg, hover_color=original_hover)
         except Exception:
             pass
 
-    button.after(_COPY_FLASH_MS, restore)
+    button._copy_flash_after_id = root.after(_COPY_FLASH_MS, restore)
 
 
 def _copy_to_clipboard(message, button):
