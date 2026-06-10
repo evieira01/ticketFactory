@@ -65,6 +65,8 @@ root.title("Ticket Factory")
 _apply_window_icon(root)
 root.geometry("400x560")
 root.resizable(False, False)
+_MENU_HEIGHT = 560
+_MENU_TABLES_FETCH_EXTRA_H = 90
 
 # ------------------ SCREENS ------------------ #
 menu_frame = ctk.CTkFrame(root, fg_color="transparent")
@@ -252,7 +254,7 @@ def show_menu():
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     menu_frame.pack(expand=True, fill="both")
-    root.geometry("400x560")
+    root.geometry(f"400x{_MENU_HEIGHT}")
     update_pat_button()
 
 
@@ -739,7 +741,7 @@ menu_footer = ctk.CTkFrame(menu_frame, fg_color="transparent")
 _footer_muted = ("gray45", "gray58")
 ctk.CTkLabel(
     menu_footer,
-    text="Made by:\nEduardo Vieira (BoolachA)\nAlin Ciosici (OatCereals)\nv1.2.1",
+    text="Made by Eduardo Vieira & Alin Ciosici · v1.2.1",
     font=ctk.CTkFont(size=11),
     text_color=_footer_muted,
     justify="center",
@@ -851,9 +853,9 @@ def menu_tables_fetch_start_ui(activity_text="Updating tables…", warning_text=
         if warning_text is not None
         else "Note: if tables update takes more than 1min 30s, Jira might be experiencing issues."
     )
-    menu_location_buttons_row.pack_forget()
-    menu_tables_progress_container.pack(fill="x", padx=20, pady=(0, 8))
-    menu_location_buttons_row.pack(**_MENU_BTN_ROW_PACK)
+    menu_tables_progress_container.pack(fill="x", padx=20, pady=(4, 0))
+    if menu_frame.winfo_ismapped():
+        root.geometry(f"400x{_MENU_HEIGHT + _MENU_TABLES_FETCH_EXTRA_H}")
     menu_tables_fetch_label.configure(text=f"{menu_tables_fetch_ui['activity_text']} (00:00)")
     menu_tables_warning_label.configure(text="")
     _menu_stop_fetch_timer()
@@ -878,6 +880,8 @@ def menu_tables_fetch_finish_ui(return_code: int, error_title="Tables", error_te
     except Exception:
         pass
     menu_tables_progress_container.pack_forget()
+    if menu_frame.winfo_ismapped():
+        root.geometry(f"400x{_MENU_HEIGHT}")
     try:
         menu_select_location_btn.configure(state="normal")
         menu_update_location_btn.configure(state="normal")
