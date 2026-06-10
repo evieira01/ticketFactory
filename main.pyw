@@ -741,7 +741,7 @@ menu_footer = ctk.CTkFrame(menu_frame, fg_color="transparent")
 _footer_muted = ("gray45", "gray58")
 ctk.CTkLabel(
     menu_footer,
-    text="Made by Eduardo Vieira & Alin Ciosici · v1.2.1",
+    text="Made by Eduardo Vieira & Alin Ciosici\nv1.2.1",
     font=ctk.CTkFont(size=11),
     text_color=_footer_muted,
     justify="center",
@@ -767,7 +767,11 @@ menu_last_update_label = ctk.CTkLabel(
 )
 menu_last_update_label.pack(anchor="w", padx=20, pady=(0, 8))
 
-menu_tables_progress_container = ctk.CTkFrame(menu_location_bar, fg_color="transparent")
+menu_location_buttons_row = ctk.CTkFrame(menu_location_bar, fg_color="transparent")
+_MENU_BTN_ROW_PACK = {"anchor": "center", "pady": (0, 10)}
+menu_location_buttons_row.pack(**_MENU_BTN_ROW_PACK)
+
+menu_tables_progress_container = ctk.CTkFrame(menu_frame, fg_color="transparent")
 menu_tables_fetch_label = ctk.CTkLabel(
     menu_tables_progress_container,
     text="Updating tables… (00:00)",
@@ -790,10 +794,6 @@ menu_tables_warning_label = ctk.CTkLabel(
     anchor="w",
 )
 menu_tables_warning_label.pack(anchor="w", pady=(4, 0), fill="x")
-
-menu_location_buttons_row = ctk.CTkFrame(menu_location_bar, fg_color="transparent")
-_MENU_BTN_ROW_PACK = {"anchor": "center", "pady": (0, 10)}
-menu_location_buttons_row.pack(**_MENU_BTN_ROW_PACK)
 
 # Latest fetch: display name -> BODATA object key (from fetch.fetchStudios)
 menu_studios_fetched: dict = {}
@@ -853,9 +853,9 @@ def menu_tables_fetch_start_ui(activity_text="Updating tables…", warning_text=
         if warning_text is not None
         else "Note: if tables update takes more than 1min 30s, Jira might be experiencing issues."
     )
-    menu_tables_progress_container.pack(fill="x", padx=20, pady=(4, 0))
     if menu_frame.winfo_ismapped():
         root.geometry(f"400x{_MENU_HEIGHT + _MENU_TABLES_FETCH_EXTRA_H}")
+    menu_tables_progress_container.pack(side="bottom", fill="x", padx=20, pady=(0, 4))
     menu_tables_fetch_label.configure(text=f"{menu_tables_fetch_ui['activity_text']} (00:00)")
     menu_tables_warning_label.configure(text="")
     _menu_stop_fetch_timer()
