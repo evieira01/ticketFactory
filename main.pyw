@@ -771,19 +771,19 @@ menu_location_buttons_row = ctk.CTkFrame(menu_location_bar, fg_color="transparen
 _MENU_BTN_ROW_PACK = {"anchor": "center", "pady": (0, 10)}
 menu_location_buttons_row.pack(**_MENU_BTN_ROW_PACK)
 
-menu_tables_progress_container = ctk.CTkFrame(menu_frame, fg_color="transparent")
+menu_tables_progress_container = ctk.CTkFrame(menu_location_bar, fg_color="transparent")
 menu_tables_fetch_label = ctk.CTkLabel(
     menu_tables_progress_container,
     text="Updating tables… (00:00)",
     font=ctk.CTkFont(size=11),
 )
-menu_tables_fetch_label.pack(pady=(0, 4))
+menu_tables_fetch_label.pack(anchor="w", padx=20, pady=(0, 4))
 menu_tables_progress_bar = ctk.CTkProgressBar(
     menu_tables_progress_container,
     width=300,
     mode="indeterminate",
 )
-menu_tables_progress_bar.pack()
+menu_tables_progress_bar.pack(padx=20, anchor="w")
 menu_tables_warning_label = ctk.CTkLabel(
     menu_tables_progress_container,
     text="",
@@ -793,7 +793,7 @@ menu_tables_warning_label = ctk.CTkLabel(
     justify="left",
     anchor="w",
 )
-menu_tables_warning_label.pack(anchor="w", pady=(4, 0), fill="x")
+menu_tables_warning_label.pack(anchor="w", padx=20, pady=(4, 0), fill="x")
 
 # Latest fetch: display name -> BODATA object key (from fetch.fetchStudios)
 menu_studios_fetched: dict = {}
@@ -855,7 +855,7 @@ def menu_tables_fetch_start_ui(activity_text="Updating tables…", warning_text=
     )
     if menu_frame.winfo_ismapped():
         root.geometry(f"400x{_MENU_HEIGHT + _MENU_TABLES_FETCH_EXTRA_H}")
-    menu_tables_progress_container.pack(side="bottom", fill="x", padx=20, pady=(0, 4))
+    menu_tables_progress_container.pack(fill="x", pady=(0, 4), after=menu_location_buttons_row)
     menu_tables_fetch_label.configure(text=f"{menu_tables_fetch_ui['activity_text']} (00:00)")
     menu_tables_warning_label.configure(text="")
     _menu_stop_fetch_timer()
