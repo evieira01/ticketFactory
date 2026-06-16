@@ -1,6 +1,5 @@
 import customtkinter as ctk
 import pyperclip
-import webbrowser
 
 CATEGORY1_MESSAGES = {
     "Extra Before Time 3+": "Extra dealt more than 3s before time. Card burned.",
@@ -36,36 +35,6 @@ CATEGORY2_MESSAGES = {
     "Scattered After Shuffle": "Cards scattered after the tower was dropped, a full re-shuffle followed.",
     "Incorrect CC position": "CC placed as blackjack on baccarat table",
     "Incorrect sequence": "Shuffle was done in incorrect sequence, full re-shuffle followed.",
-}
-
-CATEGORY3_MESSAGES = {
-    "Ball Launch Fail": "First spin was not successful. Next attempt was valid.",
-    "Top Sensor Pachinko": "Top sensor did not trigger resulting in game locked. SSS entered top and landing zone manually.",
-    "1201 Automode": "Hello @servicedesk, could you please enable the sticky note 'Caros Jogadores, esta mesa está agora em Modo Automático, desejamos-vos muita diversão a jogar' on Roleta Relâmpago Ouro (1201) from now until further notice? Thank you!",
-    "1204 Automode": "Hello @servicedesk, could you please enable the sticky note containing 'Beste Spelers, deze tafel is nu op Automatische Modus, wij wensen u alvast veel speelplezier.' on BetCity NL Lightning Roulette (1204) starting from now until further notice? Thank you!",
-    "1205 Automode": "Hello @servicedesk, could you please enable the sticky note containing 'Beste Spelers, deze tafel is nu op Automatische Modus, wij wensen u alvast veel speelplezier.' on 711 Nederlandse Lightning Roulette (1205) starting from now until further notice? Thank you!",
-    "1206 Automode": "Hello @servicedesk, could you please enable the sticky note 'Caros Jogadores, esta mesa está agora em Modo Automático, desejamos-vos muita diversão a jogar' on Roleta Relâmpago (1206) from now until further notice? Thank you!",
-    "Unshuffled Refunds": "The cards were not shuffled properly prior to dealing, therefore this game cannot be considered valid. ",
-    "Game Stalled JIRA": "GP exceeds shuffle time limit of 3 minutes. Issue found due to Game Stalled signal.",
-    "CTT JIRA": "Please remind GP to not constantly speak between tables.",
-    "Layout Change": "T3 Requested to stop table for Layout change",
-    "Table Cleaning": "ES requested to stop table for cleaning.",
-}
-
-SPECIAL_LINKS = {
-    "When you're stressed": "https://youtu.be/ucLmtLELBP8?si=hQRn8yZxvZ2HkAZF&t=1027",
-    "Table priority list": "https://wiki.evolution.com/display/SMGMT/SSS+Madrid+Daily+Checklist#f8c532dd-796e-48ee-afdd-4e49b51ca796-1756184882",
-    "Refund Corrections": "https://wiki.evolution.com/pages/viewpage.action?pageId=91631535",
-    "Physical Security": "https://wiki.evolution.com/pages/viewpage.action?pageId=2023760617",
-    "When to inform RA": "https://wiki.evolution.com/pages/viewpage.action?pageId=85837365",
-    "Table availability Rules": "https://wiki.evolution.com/display/SMGMT/TINC+-+Table+unavailability",
-}
-
-CATEGORY5_MESSAGES = {
-    "Number to call all tables: 12214": "12214",
-    "SSSs use #t2e-servicesupport Slack channel for reporting \nall Studio Critical Incidents when Live tables are \naffected and tag Malta SSS to cover.\n "
-    "Information in live-issues channel will be posted by T2\n"
-    "If needed SSS can communicate with SD/\n text updates of the issue in thread in live-issues\n under initial message posted by T2 or notification from INC bot.": "",
 }
 
 _BTN_FG = "#2e2e2e"
@@ -125,25 +94,11 @@ def _populate_message_buttons(parent, messages, columns=3):
         parent.grid_columnconfigure(i, weight=1)
 
 
-def _populate_link_buttons(parent, links, columns=3):
-    row, col = 0, 0
-    for label, url in links.items():
-        button = ctk.CTkButton(
-            parent,
-            text=label,
-            command=lambda u=url: webbrowser.open_new_tab(u),
-            fg_color=_BTN_FG,
-            hover_color=_BTN_HOVER,
-            text_color="white",
-            font=("Arial", 11, "bold"),
-        )
-        button.grid(row=row, column=col, padx=5, pady=5, sticky="nsew")
-        col += 1
-        if col >= columns:
-            col = 0
-            row += 1
-    for i in range(columns):
-        parent.grid_columnconfigure(i, weight=1)
+def _add_message_tab(tabview, name, messages, columns=3):
+    tab = tabview.add(name)
+    scroll = ctk.CTkScrollableFrame(tab, fg_color="transparent")
+    scroll.pack(expand=True, fill="both")
+    _populate_message_buttons(scroll, messages, columns=columns)
 
 
 def build_description_copy_ui(parent, root_window=None):
@@ -154,11 +109,8 @@ def build_description_copy_ui(parent, root_window=None):
     tabview = ctk.CTkTabview(outer)
     tabview.pack(expand=True, fill="both")
 
-    _populate_message_buttons(tabview.add("Incident"), CATEGORY1_MESSAGES)
-    _populate_message_buttons(tabview.add("Shuffle issues"), CATEGORY2_MESSAGES)
-    _populate_message_buttons(tabview.add("JIRA & CS messages"), CATEGORY3_MESSAGES)
-    _populate_link_buttons(tabview.add("Special Links"), SPECIAL_LINKS)
-    _populate_message_buttons(tabview.add("Critical Incident"), CATEGORY5_MESSAGES, columns=2)
+    _add_message_tab(tabview, "Incident", CATEGORY1_MESSAGES)
+    _add_message_tab(tabview, "Shuffle issues", CATEGORY2_MESSAGES)
 
     return outer
 

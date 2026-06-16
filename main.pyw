@@ -67,6 +67,34 @@ root.geometry("400x560")
 root.resizable(False, False)
 _MENU_HEIGHT = 560
 _MENU_TABLES_FETCH_EXTRA_H = 90
+_DESCRIPTION_COPY_DEFAULT_GEOMETRY = "700x460"
+_description_copy_geometry = _DESCRIPTION_COPY_DEFAULT_GEOMETRY
+
+
+def _geometry_size(geometry):
+    return geometry.split("+", 1)[0]
+
+
+def _apply_fixed_geometry(geometry):
+    size = _geometry_size(geometry)
+    width, height = (int(part) for part in size.split("x"))
+    root.resizable(False, False)
+    root.minsize(width, height)
+    root.maxsize(width, height)
+    root.geometry(size)
+
+
+def _save_description_copy_geometry_if_active():
+    global _description_copy_geometry
+    if description_copy_frame.winfo_ismapped():
+        _description_copy_geometry = _geometry_size(root.geometry())
+
+
+def _apply_description_copy_geometry():
+    root.resizable(True, True)
+    root.minsize(500, 360)
+    root.maxsize(root.winfo_screenwidth(), root.winfo_screenheight())
+    root.geometry(_description_copy_geometry)
 
 # ------------------ SCREENS ------------------ #
 menu_frame = ctk.CTkFrame(root, fg_color="transparent")
@@ -248,13 +276,14 @@ def update_pat_button():
 
 
 def show_menu():
+    _save_description_copy_geometry_if_active()
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     menu_frame.pack(expand=True, fill="both")
-    root.geometry(f"400x{_MENU_HEIGHT}")
+    _apply_fixed_geometry(f"400x{_MENU_HEIGHT}")
     update_pat_button()
 
 
@@ -273,7 +302,7 @@ def show_payouts():
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     payouts_frame.pack(expand=True, fill="both")
-    root.geometry("420x700")
+    _apply_fixed_geometry("420x700")
     payouts_start_casinos_refresh()
 
 
@@ -283,7 +312,7 @@ def show_kibana_filters():
     payouts_frame.pack_forget()
     description_copy_frame.pack_forget()
     kibana_frame.pack(expand=True, fill="both")
-    root.geometry("400x720")
+    _apply_fixed_geometry("400x720")
 
 
 def show_description_copy():
@@ -292,7 +321,7 @@ def show_description_copy():
     payouts_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack(expand=True, fill="both")
-    root.geometry("700x460")
+    _apply_description_copy_geometry()
 
 
 back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
@@ -309,10 +338,10 @@ TAB_SIZES = {
 def on_tab_change():
     selected_tab = tabview.get()
     if selected_tab == "Downtime" and dt_type_var.get() == "T3 request":
-        root.geometry("400x700")
+        _apply_fixed_geometry("400x700")
     else:
         geometry = TAB_SIZES.get(selected_tab, "400x560")
-        root.geometry(geometry)
+        _apply_fixed_geometry(geometry)
 
 
 tabview = ctk.CTkTabview(
@@ -579,11 +608,11 @@ def on_dt_type_change(value):
     if value == "T3 request":
         dt_description_label.pack(anchor="center", pady=(0, 5), before=dt_type_label_widget)
         dt_description_entry.pack(anchor="center", pady=(0, 15), before=dt_type_label_widget)
-        root.geometry("400x700")
+        _apply_fixed_geometry("400x700")
     else:
         dt_description_label.pack_forget()
         dt_description_entry.pack_forget()
-        root.geometry("400x600")
+        _apply_fixed_geometry("400x600")
 
 dt_type_dropdown.configure(command=on_dt_type_change)
 
@@ -854,7 +883,7 @@ def menu_tables_fetch_start_ui(activity_text="Updating tables…", warning_text=
         else "Note: if tables update takes more than 1min 30s, Jira might be experiencing issues."
     )
     if menu_frame.winfo_ismapped():
-        root.geometry(f"400x{_MENU_HEIGHT + _MENU_TABLES_FETCH_EXTRA_H}")
+        _apply_fixed_geometry(f"400x{_MENU_HEIGHT + _MENU_TABLES_FETCH_EXTRA_H}")
     menu_tables_progress_container.pack(fill="x", pady=(0, 4), after=menu_location_buttons_row)
     menu_tables_fetch_label.configure(text=f"{menu_tables_fetch_ui['activity_text']} (00:00)")
     menu_tables_warning_label.configure(text="")
@@ -881,7 +910,7 @@ def menu_tables_fetch_finish_ui(return_code: int, error_title="Tables", error_te
         pass
     menu_tables_progress_container.pack_forget()
     if menu_frame.winfo_ismapped():
-        root.geometry(f"400x{_MENU_HEIGHT}")
+        _apply_fixed_geometry(f"400x{_MENU_HEIGHT}")
     try:
         menu_select_location_btn.configure(state="normal")
         menu_update_location_btn.configure(state="normal")
