@@ -112,7 +112,7 @@ def main():
     ctk.set_appearance_mode("dark")
     root = ctk.CTk()
     root.title("Description copy")
-    root.geometry("700x500")
+    root.geometry("700x450")
     root.resizable(True, True)
 
     title_bar = ctk.CTkFrame(root, fg_color="#333")

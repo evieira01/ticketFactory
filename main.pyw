@@ -292,7 +292,7 @@ def show_description_copy():
     payouts_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack(expand=True, fill="both")
-    root.geometry("700x460")
+    root.geometry("700x410")
 
 
 back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
