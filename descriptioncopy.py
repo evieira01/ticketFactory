@@ -94,13 +94,6 @@ def _populate_message_buttons(parent, messages, columns=3):
         parent.grid_columnconfigure(i, weight=1)
 
 
-def _add_message_tab(tabview, name, messages, columns=3):
-    tab = tabview.add(name)
-    scroll = ctk.CTkScrollableFrame(tab, fg_color="transparent")
-    scroll.pack(expand=True, fill="both")
-    _populate_message_buttons(scroll, messages, columns=columns)
-
-
 def build_description_copy_ui(parent, root_window=None):
     """Build the Description copy tabbed UI inside parent (for Ticket Factory or standalone)."""
     outer = ctk.CTkFrame(parent, fg_color="transparent")
@@ -109,8 +102,8 @@ def build_description_copy_ui(parent, root_window=None):
     tabview = ctk.CTkTabview(outer)
     tabview.pack(expand=True, fill="both")
 
-    _add_message_tab(tabview, "Incident", CATEGORY1_MESSAGES)
-    _add_message_tab(tabview, "Shuffle issues", CATEGORY2_MESSAGES)
+    _populate_message_buttons(tabview.add("Incident"), CATEGORY1_MESSAGES)
+    _populate_message_buttons(tabview.add("Shuffle issues"), CATEGORY2_MESSAGES)
 
     return outer
 
