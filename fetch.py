@@ -15,6 +15,7 @@ FACTORY_FOLDER = f"{os.path.expanduser('~/Documents')}/factory"
 STUDIO_CODE_ID = "2752"
 FLOOR_ID       = "3418"
 TABLE_NUM_ID   = "2753"
+ID             = "2747"
 TABLES_FETCH_WALL_LIMIT_S = 600
 
 
@@ -265,13 +266,14 @@ def fetchTables(studioList: list, pat: str) -> int:
             get_attr_by_id(obj.get("attributes", []), STUDIO_CODE_ID, use_key=True),
             get_attr_by_id(obj.get("attributes", []), FLOOR_ID, use_key=True),
             get_attr_by_id(obj.get("attributes", []), TABLE_NUM_ID, use_key=False),
+            get_attr_by_id(obj.get("attributes", []), ID, use_key=False),
         ]
         for obj in objects
     ]
 
     _write_csv(
         filename=f"{FACTORY_FOLDER}/tables.csv",
-        headers=["Key", "Name", "Studio Code Key", "Floor Key", "Table Number"],
+        headers=["Key", "Name", "Studio Code Key", "Floor Key", "Table Number", "ID"],
         rows=rows,
     )
     return 0

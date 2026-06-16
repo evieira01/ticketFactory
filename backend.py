@@ -138,7 +138,7 @@ def _casinos_csv_path() -> Path:
 
 def _load_table_index_from_csv(path: Path) -> dict:
     """
-    Build lookup: table_number(str) -> (table_key, floor_key, table_name).
+    Build lookup: table_number(str) -> (table_key, floor_key, table_name, studio_code, insight_id).
     """
     out = {}
     with open(path, newline="", encoding="utf-8") as f:
@@ -152,9 +152,10 @@ def _load_table_index_from_csv(path: Path) -> dict:
             floor_key = str(row.get("Floor Key", row.get("Floor", ""))).strip()
             table_name = str(row.get("Name", "")).strip()
             studio_code = str(row.get("Studio Code Key", "")).strip()
+            insight_id = str(row.get("ID", "")).strip()
             if not table_number or not table_key or not floor_key:
                 continue
-            out[table_number] = (table_key, floor_key, table_name, studio_code)
+            out[table_number] = (table_key, floor_key, table_name, studio_code, insight_id)
     return out
 
 
@@ -187,8 +188,17 @@ def getTableName(table_number: str):
     entry = _get_table_index().get(str(table_number))
     if not entry:
         return -1
-    _table_key, _floor_key, table_name, studio_code = entry
+    _table_key, _floor_key, table_name, studio_code, *_rest = entry
     return table_name if table_name else -1
+
+
+def getTableInsightId(table_number: str) -> str | None:
+    """Kibana table_id from tables.csv column ID, keyed by table number."""
+    entry = _get_table_index().get(str(table_number).strip())
+    if not entry or len(entry) < 5:
+        return None
+    insight_id = entry[4]
+    return insight_id if insight_id else None
 
 
 logger.info("PAT present at startup: %s", patDefined())  # FIX #9: log PAT status on startup
@@ -950,7 +960,7 @@ def getTable(x):
     if entry is None:
         logger.warning("Table %s not found in tables.csv index", table_key)
         return -1, None
-    table_bodata_key, gf_key, _table_name, studio_code = entry
+    table_bodata_key, gf_key, _table_name, studio_code, *_rest = entry
     logger.debug("Found table '%s' => key=%s floor=%s studio=%s", table_key, table_bodata_key, gf_key, studio_code)
     return table_bodata_key, gf_key, studio_code
 
