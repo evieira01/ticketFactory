@@ -293,7 +293,7 @@ _NEUTRAL_IANA = frozenset({"UTC", "Etc/UTC", "GMT", "Etc/GMT", "Etc/Universal", 
 
 # Presets for the timezone picker (UTC offset labels).
 def shift_utc_offset_options() -> list[str]:
-    opts = ["Auto", "UTC"]
+    opts = ["PC time", "UTC"]
     opts.extend(f"UTC+{h}" for h in range(1, 15))
     opts.extend(f"UTC-{h}" for h in range(1, 13))
     return opts

@@ -107,42 +107,6 @@ def open_pat_window():
     ctk.CTkButton(pat_window, text="Save", command=save_pat).pack(pady=10)
 
 
-def open_timezone_window():
-    win = ctk.CTkToplevel(root)
-    win.title("Shift timezone")
-    win.geometry("320x180")
-    win.transient(root)
-
-    ctk.CTkLabel(win, text="Shift timezone", font=ctk.CTkFont(size=14, weight="bold")).pack(
-        pady=(15, 4)
-    )
-    ctk.CTkLabel(
-        win,
-        text="Offset from UTC for your shift (not which studios are selected).",
-        font=ctk.CTkFont(size=11),
-        text_color=("gray45", "gray60"),
-        wraplength=280,
-    ).pack(pady=(0, 10))
-
-    tz_combo = ctk.CTkComboBox(win, values=backend.shift_utc_offset_options(), width=280)
-    tz_combo.pack(pady=(0, 12))
-    saved = backend.load_shift_timezone()
-    tz_combo.set(saved if saved else "Auto")
-
-    def save_timezone():
-        raw = tz_combo.get().strip()
-        if raw.lower() == "auto" or not raw:
-            backend.save_shift_timezone(None)
-        else:
-            if not backend.save_shift_timezone(raw):
-                messagebox.showerror("Timezone", "Pick a value like UTC, UTC+1, or UTC-5.")
-                return
-        menu_refresh_shift_label()
-        win.destroy()
-
-    ctk.CTkButton(win, text="Save", command=save_timezone).pack()
-
-
 def show_tickets_created_popup():
     logger.debug("Showing tickets created popup")
     popup = ctk.CTkToplevel(root)
@@ -787,13 +751,42 @@ ctk.CTkLabel(
 menu_location_bar = ctk.CTkFrame(menu_frame, fg_color="transparent")
 # ~400px window minus horizontal padding → wrap so long location lists stay on screen
 _MENU_LOCATIONS_WRAP = 350
+menu_shift_row = ctk.CTkFrame(menu_location_bar, fg_color="transparent")
+menu_shift_row.pack(anchor="w", padx=20, pady=(0, 4))
 menu_shift_label = ctk.CTkLabel(
-    menu_location_bar,
+    menu_shift_row,
     text="Shift date: —",
     font=ctk.CTkFont(size=12),
     anchor="w",
 )
-menu_shift_label.pack(anchor="w", padx=20, pady=(0, 4))
+menu_shift_label.pack(side="left")
+_menu_shift_tz_updating = False
+
+
+def menu_on_shift_tz_selected(choice):
+    global _menu_shift_tz_updating
+    if _menu_shift_tz_updating:
+        return
+    raw = (choice or "").strip()
+    if raw.lower() in ("auto", "pc time") or not raw:
+        backend.save_shift_timezone(None)
+    elif not backend.save_shift_timezone(raw):
+        messagebox.showerror("Timezone", "Pick a value like UTC, UTC+1, or UTC-5.")
+        menu_refresh_shift_label()
+        return
+    menu_refresh_shift_label()
+
+
+menu_shift_tz_combo = ctk.CTkComboBox(
+    menu_shift_row,
+    values=backend.shift_utc_offset_options(),
+    width=78,
+    height=24,
+    font=ctk.CTkFont(size=12),
+    dropdown_font=ctk.CTkFont(size=12),
+    command=menu_on_shift_tz_selected,
+)
+menu_shift_tz_combo.pack(side="left", padx=(4, 0))
 menu_locations_summary_label = ctk.CTkLabel(
     menu_location_bar,
     text="Location(s) selected: none",
@@ -805,7 +798,7 @@ menu_locations_summary_label = ctk.CTkLabel(
 menu_locations_summary_label.pack(anchor="w", padx=20, pady=(0, 4), fill="x")
 menu_last_update_label = ctk.CTkLabel(
     menu_location_bar,
-    text="Last update: —",
+    text="Last table update: -",
     font=ctk.CTkFont(size=12),
     anchor="w",
 )
@@ -976,18 +969,31 @@ def menu_update_locations_click():
 
 
 def menu_refresh_shift_label():
+    global _menu_shift_tz_updating
     try:
         backend.reset_local_timezone_cache()
         info = backend.get_shift_display()
-        text = f"Shift date: {info['date']} ({info['name']}) · {info['tz_abbr']}"
-        menu_shift_label.configure(text=text)
+        menu_shift_label.configure(
+            text=f"Shift date: {info['date']} ({info['name']}) ·"
+        )
+        saved = backend.load_shift_timezone()
+        combo_val = saved if saved else "PC time"
+        if menu_shift_tz_combo.get() != combo_val:
+            _menu_shift_tz_updating = True
+            try:
+                menu_shift_tz_combo.set(combo_val)
+            finally:
+                _menu_shift_tz_updating = False
         if info.get("using_utc_fallback"):
             menu_shift_label.configure(text_color=("orange", "orange"))
+            menu_shift_tz_combo.configure(text_color=("orange", "orange"))
         else:
             menu_shift_label.configure(text_color=("gray10", "gray90"))
+            menu_shift_tz_combo.configure(text_color=("gray10", "gray90"))
     except Exception:
         menu_shift_label.configure(text="Shift date: —")
         menu_shift_label.configure(text_color=("orange", "orange"))
+        menu_shift_tz_combo.configure(text_color=("orange", "orange"))
 
 
 def menu_refresh_locations_summary():
@@ -1125,7 +1131,6 @@ ctk.CTkButton(menu_content, text="Payouts", command=show_payouts, **_MENU_BTN).p
 ctk.CTkButton(menu_content, text="Maintenance", command=show_downtimes, **_MENU_BTN).pack(pady=6)
 ctk.CTkButton(menu_content, text="Kibana", command=show_kibana_filters, **_MENU_BTN).pack(pady=6)
 ctk.CTkButton(menu_content, text="Description copy", command=show_description_copy, **_MENU_BTN).pack(pady=6)
-ctk.CTkButton(menu_content, text="Timezone", width=88, command=open_timezone_window).pack(pady=6)
 
 
 # ------------------ DESCRIPTION COPY SCREEN LAYOUT ------------------ #
