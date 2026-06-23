@@ -288,52 +288,39 @@ _SHIFT_NAMES = {"92076": "Morning", "92077": "Afternoon", "92078": "Night"}
 _local_tz: Optional[ZoneInfo] = None
 _local_tz_label: str = ""
 
-# OS zones that don't identify a studio location (clock may still show UTC on purpose).
+# OS zones that don't identify a work location (clock may still show UTC on purpose).
 _NEUTRAL_IANA = frozenset({"UTC", "Etc/UTC", "GMT", "Etc/GMT", "Etc/Universal", "Factory"})
 
-# Studio name (substring) → IANA when Windows time zone is UTC or unset.
-_STUDIO_TZ_PATTERNS: list[tuple[str, str]] = [
-    (r"burnaby|vancouver", "America/Vancouver"),
-    (r"madrid", "Europe/Madrid"),
-    (r"malta", "Europe/Malta"),
-    (r"riga", "Europe/Riga"),
-    (r"tbilisi|georgia", "Asia/Tbilisi"),
-    (r"bucharest|romania", "Europe/Bucharest"),
-    (r"yerevan|armenia", "Asia/Yerevan"),
-    (r"manila|philippines", "Asia/Manila"),
-    (r"bogota|colombia", "America/Bogota"),
-    (r"new jersey", "America/New_York"),
-    (r"london", "Europe/London"),
-    (r"belgium|brussels", "Europe/Brussels"),
-    (r"netherlands|amsterdam", "Europe/Amsterdam"),
-    (r"czech|prague", "Europe/Prague"),
-    (r"poland|warsaw", "Europe/Warsaw"),
-    (r"lithuania|vilnius", "Europe/Vilnius"),
-    (r"uganda|kampala", "Africa/Kampala"),
-    (r"kenya|nairobi", "Africa/Nairobi"),
-    (r"armenia", "Asia/Yerevan"),
-]
+# Presets for the timezone picker (UTC offset labels).
+def shift_utc_offset_options() -> list[str]:
+    opts = ["Auto", "UTC"]
+    opts.extend(f"UTC+{h}" for h in range(1, 15))
+    opts.extend(f"UTC-{h}" for h in range(1, 13))
+    return opts
 
-# Windows geographic region (ISO 3166) → IANA when OS time zone is UTC.
-_COUNTRY_IANA = {
-    "ES": "Europe/Madrid",
-    "UG": "Africa/Kampala",
-    "CA": "America/Vancouver",
-    "GB": "Europe/London",
-    "MT": "Europe/Malta",
-    "LV": "Europe/Riga",
-    "GE": "Asia/Tbilisi",
-    "RO": "Europe/Bucharest",
-    "US": "America/New_York",
-    "PH": "Asia/Manila",
-    "CO": "America/Bogota",
-    "BE": "Europe/Brussels",
-    "NL": "Europe/Amsterdam",
-    "CZ": "Europe/Prague",
-    "PL": "Europe/Warsaw",
-    "LT": "Europe/Vilnius",
-    "KE": "Africa/Nairobi",
-}
+
+def parse_utc_offset_label(label: str) -> Optional[int]:
+    """Parse UTC, UTC+2, UTC-5 → integer hour offset from UTC."""
+    s = str(label).strip().upper().replace(" ", "")
+    if s in ("UTC", "UTC+0", "UTC-0"):
+        return 0
+    plus = re.match(r"^UTC\+(\d{1,2})$", s)
+    if plus:
+        hours = int(plus.group(1))
+        return hours if hours <= 14 else None
+    minus = re.match(r"^UTC-(\d{1,2})$", s)
+    if minus:
+        hours = int(minus.group(1))
+        return -hours if hours <= 12 else None
+    return None
+
+
+def format_utc_offset(hours: int) -> str:
+    if hours == 0:
+        return "UTC"
+    if hours > 0:
+        return f"UTC+{hours}"
+    return f"UTC{hours}"
 
 
 def reset_local_timezone_cache() -> None:
@@ -354,6 +341,14 @@ def _apply_local_tz(iana: str, source: str) -> bool:
     _local_tz = z
     _local_tz_label = source
     logger.info("Local timezone from %s: %s", source, z)
+    return True
+
+
+def _apply_utc_offset_hours(hours: int, source: str) -> bool:
+    global _local_tz, _local_tz_label
+    _local_tz = timezone(timedelta(hours=hours))
+    _local_tz_label = source
+    logger.info("Local timezone from %s", source)
     return True
 
 
@@ -459,7 +454,7 @@ def _shift_timezone_from_preferences() -> Optional[str]:
 
 
 def load_shift_timezone() -> Optional[str]:
-    """User override from preferences.txt (IANA name), or None for auto-detect."""
+    """User override from preferences.txt (UTC±N label), or None for auto-detect."""
     data = _read_payout_preferences_raw()
     tz = data.get("shift_timezone")
     if tz and str(tz).strip():
@@ -467,84 +462,22 @@ def load_shift_timezone() -> Optional[str]:
     return None
 
 
-def validate_shift_timezone(iana: str) -> bool:
-    try:
-        ZoneInfo(str(iana).strip())
-        return True
-    except Exception:
-        return False
+def validate_shift_timezone(value: str) -> bool:
+    return parse_utc_offset_label(value) is not None
 
 
-def save_shift_timezone(iana: Optional[str]) -> bool:
-    """Persist shift timezone; empty clears override and uses auto-detect."""
-    value = (iana or "").strip()
-    if value:
-        if not validate_shift_timezone(value):
+def save_shift_timezone(value: Optional[str]) -> bool:
+    """Persist shift UTC offset; empty clears override and uses auto-detect."""
+    raw = (value or "").strip()
+    if raw:
+        if not validate_shift_timezone(raw):
             return False
-        _write_payout_preferences_merged({"shift_timezone": value})
+        normalized = format_utc_offset(parse_utc_offset_label(raw))
+        _write_payout_preferences_merged({"shift_timezone": normalized})
     else:
         _write_payout_preferences_merged({"shift_timezone": None})
     reset_local_timezone_cache()
     return True
-
-
-def _iana_from_studio_locations() -> tuple[Optional[str], str]:
-    try:
-        path = factory_root_dir() / "preferences.txt"
-        if not path.exists():
-            return None, ""
-        data = json.loads(path.read_text(encoding="utf-8"))
-        locs = data.get("studio_locations", [])
-        if not isinstance(locs, list):
-            return None, ""
-        for item in locs:
-            if not isinstance(item, dict):
-                continue
-            name = str(item.get("name", "")).strip()
-            if not name:
-                continue
-            lower = name.lower()
-            for pattern, iana in _STUDIO_TZ_PATTERNS:
-                if re.search(pattern, lower):
-                    return iana, f"studio ({name})"
-    except Exception as e:
-        logger.debug("Could not read studio locations for timezone: %s", e)
-    return None, ""
-
-
-def _windows_geo_country() -> Optional[str]:
-    if sys.platform != "win32":
-        return None
-    try:
-        import winreg
-
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\International\Geo") as key:
-            code = str(winreg.QueryValueEx(key, "Name")[0]).strip().upper()
-            if len(code) == 2:
-                return code
-    except Exception:
-        pass
-    try:
-        import ctypes
-
-        buf = ctypes.create_unicode_buffer(16)
-        if ctypes.windll.kernel32.GetUserDefaultGeoName(buf, len(buf)):
-            code = buf.value.strip().upper()
-            if len(code) == 2:
-                return code
-    except Exception:
-        pass
-    return None
-
-
-def _iana_from_windows_geo() -> tuple[Optional[str], str]:
-    code = _windows_geo_country()
-    if not code:
-        return None, ""
-    iana = _COUNTRY_IANA.get(code)
-    if iana:
-        return iana, f"Windows region ({code})"
-    return None, ""
 
 
 def _windows_current_offset_tz() -> Optional[timezone]:
@@ -557,7 +490,7 @@ def _windows_current_offset_tz() -> Optional[timezone]:
 
 
 def get_local_timezone():
-    """Resolve studio local time: preferences → OS (if not UTC) → studio → region → fallback."""
+    """Resolve shift timezone: user preference → OS (if not UTC) → fallback."""
     global _local_tz, _local_tz_label
     if _local_tz is not None:
         return _local_tz
@@ -567,8 +500,11 @@ def get_local_timezone():
         return _local_tz
 
     pref_tz = _shift_timezone_from_preferences()
-    if pref_tz and _apply_local_tz(pref_tz, f"preferences ({pref_tz})"):
-        return _local_tz
+    if pref_tz:
+        offset_h = parse_utc_offset_label(pref_tz)
+        if offset_h is not None:
+            _apply_utc_offset_hours(offset_h, f"preferences ({format_utc_offset(offset_h)})")
+            return _local_tz
 
     win_iana, win_source = _iana_from_windows()
     if win_iana and not _is_neutral_iana(win_iana):
@@ -581,19 +517,8 @@ def get_local_timezone():
             logger.warning("Using Windows offset for %s — install tzdata for DST", win_iana)
             return _local_tz
 
-    studio_iana, studio_source = _iana_from_studio_locations()
-    if studio_iana and _apply_local_tz(studio_iana, studio_source):
-        return _local_tz
-
-    geo_iana, geo_source = _iana_from_windows_geo()
-    if geo_iana and _apply_local_tz(geo_iana, geo_source):
-        return _local_tz
-
     if win_iana and _is_neutral_iana(win_iana):
-        logger.info(
-            "Windows time zone is %s (clock shows UTC); no studio/region match — using UTC",
-            win_iana,
-        )
+        logger.info("Windows time zone is %s; set shift timezone in preferences", win_iana)
 
     try:
         local = datetime.now(timezone.utc).astimezone()
@@ -612,10 +537,9 @@ def get_local_timezone():
             return _local_tz
 
     _local_tz = ZoneInfo("UTC")
-    _local_tz_label = "UTC (no studio/region match)"
+    _local_tz_label = "UTC (timezone not set)"
     logger.warning(
-        "Using UTC for shifts. Select a studio location, set shift_timezone in preferences.txt, "
-        "or set Windows time zone to your studio city."
+        "Using UTC for shifts. Set shift timezone (Timezone button) or configure Windows time zone."
     )
     return _local_tz
 
@@ -661,17 +585,21 @@ def get_shift_name(dt_utc: datetime) -> str:
 def get_local_tz_abbr(dt_utc: Optional[datetime] = None) -> str:
     if dt_utc is None:
         dt_utc = datetime.now(timezone.utc)
+    pref = load_shift_timezone()
+    if pref:
+        offset_h = parse_utc_offset_label(pref)
+        if offset_h is not None:
+            return format_utc_offset(offset_h)
+    tz = get_local_timezone()
+    if isinstance(tz, timezone):
+        off = tz.utcoffset(_as_utc(dt_utc))
+        if off is not None:
+            return format_utc_offset(int(off.total_seconds() // 3600))
     local = _to_local(_as_utc(dt_utc))
     abbr = local.strftime("%Z")
-    if abbr and len(abbr) <= 5 and " " not in abbr:
+    if abbr and len(abbr) <= 6 and " " not in abbr:
         return abbr
-    iana = getattr(get_local_timezone(), "key", None) or ""
-    overrides = {"Europe/Riga": "RIX"}
-    if iana in overrides:
-        return overrides[iana]
-    if "/" in iana:
-        return iana.rsplit("/", 1)[-1][:3].upper()
-    return abbr or "UTC"
+    return "UTC"
 
 
 def get_shift_display(dt_utc: Optional[datetime] = None) -> dict:
@@ -683,7 +611,7 @@ def get_shift_display(dt_utc: Optional[datetime] = None) -> dict:
         "name": get_shift_name(dt_utc),
         "date": get_shift_date(dt_utc).isoformat(),
         "tz_abbr": get_local_tz_abbr(dt_utc),
-        "using_utc_fallback": label == "UTC (no studio/region match)",
+        "using_utc_fallback": label == "UTC (timezone not set)",
     }
 
 
@@ -1285,7 +1213,6 @@ def save_studio_locations(entries: list) -> None:
         if name is not None and key is not None and str(name).strip() and str(key).strip():
             clean.append({"name": str(name).strip(), "bodata_key": str(key).strip()})
     _write_payout_preferences_merged({"studio_locations": clean})
-    reset_local_timezone_cache()
 
 
 def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, open_individual_payout_tabs=False):

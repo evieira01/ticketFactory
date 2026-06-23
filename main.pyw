@@ -107,6 +107,42 @@ def open_pat_window():
     ctk.CTkButton(pat_window, text="Save", command=save_pat).pack(pady=10)
 
 
+def open_timezone_window():
+    win = ctk.CTkToplevel(root)
+    win.title("Shift timezone")
+    win.geometry("320x180")
+    win.transient(root)
+
+    ctk.CTkLabel(win, text="Shift timezone", font=ctk.CTkFont(size=14, weight="bold")).pack(
+        pady=(15, 4)
+    )
+    ctk.CTkLabel(
+        win,
+        text="Offset from UTC for your shift (not which studios are selected).",
+        font=ctk.CTkFont(size=11),
+        text_color=("gray45", "gray60"),
+        wraplength=280,
+    ).pack(pady=(0, 10))
+
+    tz_combo = ctk.CTkComboBox(win, values=backend.shift_utc_offset_options(), width=280)
+    tz_combo.pack(pady=(0, 12))
+    saved = backend.load_shift_timezone()
+    tz_combo.set(saved if saved else "Auto")
+
+    def save_timezone():
+        raw = tz_combo.get().strip()
+        if raw.lower() == "auto" or not raw:
+            backend.save_shift_timezone(None)
+        else:
+            if not backend.save_shift_timezone(raw):
+                messagebox.showerror("Timezone", "Pick a value like UTC, UTC+1, or UTC-5.")
+                return
+        menu_refresh_shift_label()
+        win.destroy()
+
+    ctk.CTkButton(win, text="Save", command=save_timezone).pack()
+
+
 def show_tickets_created_popup():
     logger.debug("Showing tickets created popup")
     popup = ctk.CTkToplevel(root)
@@ -1089,6 +1125,7 @@ ctk.CTkButton(menu_content, text="Payouts", command=show_payouts, **_MENU_BTN).p
 ctk.CTkButton(menu_content, text="Maintenance", command=show_downtimes, **_MENU_BTN).pack(pady=6)
 ctk.CTkButton(menu_content, text="Kibana", command=show_kibana_filters, **_MENU_BTN).pack(pady=6)
 ctk.CTkButton(menu_content, text="Description copy", command=show_description_copy, **_MENU_BTN).pack(pady=6)
+ctk.CTkButton(menu_content, text="Timezone", width=88, command=open_timezone_window).pack(pady=6)
 
 
 # ------------------ DESCRIPTION COPY SCREEN LAYOUT ------------------ #
