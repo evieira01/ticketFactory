@@ -942,11 +942,19 @@ def menu_update_locations_click():
 def menu_refresh_shift_label():
     try:
         info = backend.get_shift_display()
-        menu_shift_label.configure(
-            text=f"Shift date: {info['date']} ({info['name']}) · {info['timezone']}"
+        local_part = f"{info['local_time']} {info['local_tz_abbr']}".strip()
+        text = (
+            f"Shift date: {info['date']} ({info['name']}) · "
+            f"{local_part} · {info['timezone']}"
         )
+        menu_shift_label.configure(text=text)
+        if info.get("using_utc_fallback"):
+            menu_shift_label.configure(text_color=("orange", "orange"))
+        else:
+            menu_shift_label.configure(text_color=("gray10", "gray90"))
     except Exception:
-        menu_shift_label.configure(text="Shift date: —")
+        menu_shift_label.configure(text="Shift date: — (timezone detection failed)")
+        menu_shift_label.configure(text_color=("orange", "orange"))
 
 
 def menu_refresh_locations_summary():

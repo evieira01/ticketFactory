@@ -286,62 +286,183 @@ def build_payout_filter_url(related_to: str, link: str) -> Optional[str]:
 # -----------LOCAL TIME / SHIFT------------
 _SHIFT_NAMES = {"92076": "Morning", "92077": "Afternoon", "92078": "Night"}
 _local_tz: Optional[ZoneInfo] = None
+_local_tz_label: str = ""
 
 
-def _iana_from_windows_registry() -> Optional[str]:
+def _safe_zoneinfo(iana: str) -> Optional[ZoneInfo]:
+    try:
+        return ZoneInfo(iana)
+    except Exception as e:
+        logger.error("ZoneInfo(%r) failed — run: pip install tzdata (%s)", iana, e)
+        return None
+
+
+def _windows_dynamic_tz_info():
+    """Read Windows time zone via GetDynamicTimeZoneInformation (Win8+)."""
     if sys.platform != "win32":
         return None
     try:
-        import winreg
+        import ctypes
+        import ctypes.wintypes as wt
 
-        with winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE,
-            r"SYSTEM\CurrentControlSet\Control\TimeZoneInformation",
-        ) as key:
-            win_name, _ = winreg.QueryValueEx(key, "TimeZoneKeyName")
-        return WINDOWS_TZ_TO_IANA.get(str(win_name))
+        class SYSTEMTIME(ctypes.Structure):
+            _fields_ = [
+                ("wYear", wt.WORD),
+                ("wMonth", wt.WORD),
+                ("wDayOfWeek", wt.WORD),
+                ("wDay", wt.WORD),
+                ("wHour", wt.WORD),
+                ("wMinute", wt.WORD),
+                ("wSecond", wt.WORD),
+                ("wMilliseconds", wt.WORD),
+            ]
+
+        class DYNAMIC_TIME_ZONE_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("Bias", wt.LONG),
+                ("StandardName", wt.WCHAR * 32),
+                ("StandardDate", SYSTEMTIME),
+                ("StandardBias", wt.LONG),
+                ("DaylightName", wt.WCHAR * 32),
+                ("DaylightDate", SYSTEMTIME),
+                ("DaylightBias", wt.LONG),
+                ("TimeZoneKeyName", wt.WCHAR * 128),
+                ("DynamicDaylightTimeDisabled", wt.BOOL),
+                ("IanaTimeZoneId", wt.WCHAR * 128),
+            ]
+
+        info = DYNAMIC_TIME_ZONE_INFORMATION()
+        result = ctypes.windll.kernel32.GetDynamicTimeZoneInformation(ctypes.byref(info))
+        if result == 0xFFFFFFFF:
+            return None
+        return info
     except Exception as e:
-        logger.warning("Could not read Windows time zone: %s", e)
+        logger.warning("GetDynamicTimeZoneInformation failed: %s", e)
         return None
 
 
-def get_local_timezone() -> ZoneInfo:
-    """Resolve the PC's configured IANA time zone from OS settings (any region, no network)."""
-    global _local_tz
+def _iana_from_windows() -> tuple[Optional[str], str]:
+    """Return (iana_name, source_label) from Windows OS settings."""
+    info = _windows_dynamic_tz_info()
+    if info is not None:
+        iana = str(info.IanaTimeZoneId or "").strip()
+        if "/" in iana:
+            return iana, f"Windows IANA ({iana})"
+        win_key = str(info.TimeZoneKeyName or "").strip()
+        if win_key:
+            mapped = WINDOWS_TZ_TO_IANA.get(win_key)
+            if mapped:
+                return mapped, f"Windows ({win_key})"
+
+    if sys.platform == "win32":
+        try:
+            import subprocess
+
+            win_key = subprocess.check_output(["tzutil", "/g"], text=True, timeout=5).strip()
+            if win_key:
+                mapped = WINDOWS_TZ_TO_IANA.get(win_key)
+                if mapped:
+                    return mapped, f"tzutil ({win_key})"
+                logger.warning("tzutil returned unknown zone %r", win_key)
+        except Exception as e:
+            logger.debug("tzutil /g failed: %s", e)
+
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Control\TimeZoneInformation",
+            ) as key:
+                win_name, _ = winreg.QueryValueEx(key, "TimeZoneKeyName")
+            win_name = str(win_name).strip()
+            mapped = WINDOWS_TZ_TO_IANA.get(win_name)
+            if mapped:
+                return mapped, f"registry ({win_name})"
+            logger.warning("Unknown Windows time zone key %r", win_name)
+        except Exception as e:
+            logger.warning("Could not read Windows time zone registry: %s", e)
+
+    return None, ""
+
+
+def _windows_current_offset_tz() -> Optional[timezone]:
+    """Last-resort: fixed offset from Windows Bias (correct for *now*, includes DST)."""
+    info = _windows_dynamic_tz_info()
+    if info is None:
+        return None
+    # Bias: minutes to add to local time to get UTC → local = UTC - Bias
+    return timezone(timedelta(minutes=-int(info.Bias)))
+
+
+def get_local_timezone():
+    """Resolve the PC's configured time zone from OS settings (any region, no network)."""
+    global _local_tz, _local_tz_label
     if _local_tz is not None:
         return _local_tz
 
     tz_env = os.environ.get("TZ")
     if tz_env:
-        try:
-            _local_tz = ZoneInfo(tz_env)
+        z = _safe_zoneinfo(tz_env)
+        if z is not None:
+            _local_tz = z
+            _local_tz_label = f"TZ env ({tz_env})"
             logger.debug("Local timezone from TZ env: %s", _local_tz)
             return _local_tz
-        except Exception:
-            pass
+
+    # On Windows, trust OS APIs before Python's astimezone (often wrong or UTC without tzdata).
+    if sys.platform == "win32":
+        iana, source = _iana_from_windows()
+        if iana:
+            z = _safe_zoneinfo(iana)
+            if z is not None:
+                _local_tz = z
+                _local_tz_label = source
+                logger.debug("Local timezone from %s: %s", source, _local_tz)
+                return _local_tz
+            offset_tz = _windows_current_offset_tz()
+            if offset_tz is not None:
+                _local_tz = offset_tz
+                _local_tz_label = source + " (offset)"
+                logger.warning(
+                    "Using Windows UTC offset fallback for %s — install tzdata for full DST support",
+                    iana,
+                )
+                return _local_tz
 
     try:
         local = datetime.now(timezone.utc).astimezone()
         key = getattr(local.tzinfo, "key", None)
-        if key:
-            _local_tz = ZoneInfo(key)
-            logger.debug("Local timezone from astimezone key: %s", _local_tz)
-            return _local_tz
+        if key and key not in ("UTC", "Etc/UTC"):
+            z = _safe_zoneinfo(key)
+            if z is not None:
+                _local_tz = z
+                _local_tz_label = f"astimezone ({key})"
+                logger.debug("Local timezone from astimezone key: %s", _local_tz)
+                return _local_tz
     except Exception:
         pass
 
-    iana = _iana_from_windows_registry()
-    if iana:
-        _local_tz = ZoneInfo(iana)
-        logger.debug("Local timezone from Windows registry: %s", _local_tz)
-        return _local_tz
+    if sys.platform == "win32":
+        offset_tz = _windows_current_offset_tz()
+        if offset_tz is not None:
+            _local_tz = offset_tz
+            _local_tz_label = "Windows offset"
+            logger.warning("Using Windows UTC offset fallback — install tzdata for IANA zones")
+            return _local_tz
 
     _local_tz = ZoneInfo("UTC")
+    _local_tz_label = "UTC (detection failed)"
     logger.warning(
         "Could not detect local timezone from OS; using UTC. "
-        "Set Windows/macOS/Linux time zone to your studio location, or set TZ env var."
+        "Set Windows time zone to your studio location, or: pip install tzdata"
     )
     return _local_tz
+
+
+def get_local_timezone_label() -> str:
+    get_local_timezone()
+    return _local_tz_label or str(getattr(_local_tz, "key", _local_tz))
 
 
 def _as_utc(dt: datetime) -> datetime:
@@ -382,11 +503,15 @@ def get_shift_display(dt_utc: Optional[datetime] = None) -> dict:
         dt_utc = datetime.now(timezone.utc)
     dt_utc = _as_utc(dt_utc)
     tz = get_local_timezone()
-    tz_key = getattr(tz, "key", str(tz))
+    tz_key = getattr(tz, "key", None) or get_local_timezone_label()
+    local_now = _to_local(dt_utc)
     return {
         "name": get_shift_name(dt_utc),
         "date": get_shift_date(dt_utc).isoformat(),
         "timezone": tz_key,
+        "local_time": local_now.strftime("%H:%M"),
+        "local_tz_abbr": local_now.strftime("%Z"),
+        "using_utc_fallback": tz_key in ("UTC", "Etc/UTC") or "detection failed" in get_local_timezone_label(),
     }
 
 
