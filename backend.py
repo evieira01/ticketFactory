@@ -576,7 +576,6 @@ def cleaning_request(
                 "priority": {"id": "3"},
                 "customfield_64796": {"id": "92707"},
                 "customfield_64797": {"id": "92712"},  # table closed
-                "customfield_64801": [{"id": "92737"}],
                 "customfield_51948": studioName,
                 "customfield_65442": tableNameFormated,
                 "customfield_54540": [{"key": "BODATA-1345079"}],
