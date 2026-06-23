@@ -13,7 +13,7 @@ from urllib.parse import quote
 import csv
 import logging
 import time
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from windows_tz import WINDOWS_TZ_TO_IANA
 
@@ -579,7 +579,7 @@ def get_shift_date(dt_utc: datetime) -> date:
 
 
 def get_shift_name(dt_utc: datetime) -> str:
-    return _SHIFT_NAMES[get_shift(dt_utc)]
+    return _SHIFT_NAMES[_compute_shift(dt_utc)]
 
 
 def get_local_tz_abbr(dt_utc: Optional[datetime] = None) -> str:
@@ -615,7 +615,25 @@ def get_shift_display(dt_utc: Optional[datetime] = None) -> dict:
     }
 
 
-def get_shift(dt_utc):
+_shift_ui_refresh_hook: Optional[Callable[[], None]] = None
+
+
+def register_shift_ui_refresh(hook: Callable[[], None]) -> None:
+    """Register a callback to refresh the shift label before ticket shift lookup."""
+    global _shift_ui_refresh_hook
+    _shift_ui_refresh_hook = hook
+
+
+def _run_shift_ui_refresh() -> None:
+    if _shift_ui_refresh_hook is None:
+        return
+    try:
+        _shift_ui_refresh_hook()
+    except Exception as e:
+        logger.debug("Shift UI refresh failed: %s", e)
+
+
+def _compute_shift(dt_utc):
     hour = _to_local(dt_utc).hour
     if 15 <= hour < 23:
         logger.debug("Requested shift type, returning AFTERNOON - 92077")
@@ -625,6 +643,11 @@ def get_shift(dt_utc):
         return "92078"
     logger.debug("Requested shift type, returning MORNING - 92076")
     return "92076"
+
+
+def get_shift(dt_utc):
+    _run_shift_ui_refresh()
+    return _compute_shift(dt_utc)
 
 
 # -----------HELPERS------------

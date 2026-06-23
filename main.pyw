@@ -996,6 +996,17 @@ def menu_refresh_shift_label():
         menu_shift_tz_combo.configure(text_color=("orange", "orange"))
 
 
+def menu_refresh_shift_label_safe():
+    """Refresh shift label on the UI thread (safe from worker threads)."""
+    if threading.current_thread() is threading.main_thread():
+        menu_refresh_shift_label()
+    else:
+        root.after(0, menu_refresh_shift_label)
+
+
+backend.register_shift_ui_refresh(menu_refresh_shift_label_safe)
+
+
 def menu_refresh_locations_summary():
     locs = backend.load_studio_locations()
     if not locs:
