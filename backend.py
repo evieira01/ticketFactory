@@ -458,27 +458,6 @@ def _shift_timezone_from_preferences() -> Optional[str]:
     return load_shift_timezone()
 
 
-COMMON_SHIFT_TIMEZONES = [
-    "Europe/Madrid",
-    "Europe/Malta",
-    "Europe/Riga",
-    "Europe/London",
-    "Europe/Berlin",
-    "Europe/Brussels",
-    "Europe/Bucharest",
-    "Europe/Warsaw",
-    "Europe/Vilnius",
-    "Asia/Tbilisi",
-    "Asia/Yerevan",
-    "Asia/Manila",
-    "America/Vancouver",
-    "America/New_York",
-    "America/Bogota",
-    "Africa/Kampala",
-    "Africa/Nairobi",
-]
-
-
 def load_shift_timezone() -> Optional[str]:
     """User override from preferences.txt (IANA name), or None for auto-detect."""
     data = _read_payout_preferences_raw()
@@ -679,21 +658,31 @@ def get_shift_name(dt_utc: datetime) -> str:
     return _SHIFT_NAMES[get_shift(dt_utc)]
 
 
+def get_local_tz_abbr(dt_utc: Optional[datetime] = None) -> str:
+    if dt_utc is None:
+        dt_utc = datetime.now(timezone.utc)
+    local = _to_local(_as_utc(dt_utc))
+    abbr = local.strftime("%Z")
+    if abbr and len(abbr) <= 5 and " " not in abbr:
+        return abbr
+    iana = getattr(get_local_timezone(), "key", None) or ""
+    overrides = {"Europe/Riga": "RIX"}
+    if iana in overrides:
+        return overrides[iana]
+    if "/" in iana:
+        return iana.rsplit("/", 1)[-1][:3].upper()
+    return abbr or "UTC"
+
+
 def get_shift_display(dt_utc: Optional[datetime] = None) -> dict:
     if dt_utc is None:
         dt_utc = datetime.now(timezone.utc)
     dt_utc = _as_utc(dt_utc)
-    tz = get_local_timezone()
-    tz_key = getattr(tz, "key", None) or str(tz)
-    local_now = _to_local(dt_utc)
     label = get_local_timezone_label()
     return {
         "name": get_shift_name(dt_utc),
         "date": get_shift_date(dt_utc).isoformat(),
-        "timezone": tz_key,
-        "source": label,
-        "local_time": local_now.strftime("%H:%M"),
-        "local_tz_abbr": local_now.strftime("%Z"),
+        "tz_abbr": get_local_tz_abbr(dt_utc),
         "using_utc_fallback": label == "UTC (no studio/region match)",
     }
 
