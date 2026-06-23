@@ -255,6 +255,7 @@ def show_menu():
     description_copy_frame.pack_forget()
     menu_frame.pack(expand=True, fill="both")
     root.geometry(f"400x{_MENU_HEIGHT}")
+    menu_refresh_shift_label()
     update_pat_button()
 
 
@@ -750,6 +751,13 @@ ctk.CTkLabel(
 menu_location_bar = ctk.CTkFrame(menu_frame, fg_color="transparent")
 # ~400px window minus horizontal padding → wrap so long location lists stay on screen
 _MENU_LOCATIONS_WRAP = 350
+menu_shift_label = ctk.CTkLabel(
+    menu_location_bar,
+    text="Shift date: —",
+    font=ctk.CTkFont(size=12),
+    anchor="w",
+)
+menu_shift_label.pack(anchor="w", padx=20, pady=(0, 4))
 menu_locations_summary_label = ctk.CTkLabel(
     menu_location_bar,
     text="Location(s) selected: none",
@@ -931,6 +939,16 @@ def menu_update_locations_click():
     menu_run_fetch_tables_async()
 
 
+def menu_refresh_shift_label():
+    try:
+        info = backend.get_shift_display()
+        menu_shift_label.configure(
+            text=f"Shift date: {info['date']} ({info['name']}) · {info['timezone']}"
+        )
+    except Exception:
+        menu_shift_label.configure(text="Shift date: —")
+
+
 def menu_refresh_locations_summary():
     locs = backend.load_studio_locations()
     if not locs:
@@ -1040,6 +1058,7 @@ menu_update_location_btn = ctk.CTkButton(
 menu_update_location_btn.pack(side="left")
 
 menu_refresh_locations_summary()
+menu_refresh_shift_label()
 menu_refresh_last_update_label()
 
 # Bottom stack: credits at the very bottom, location bar above it, main content fills the rest.

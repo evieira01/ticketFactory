@@ -2,8 +2,9 @@ import requests
 import keyring
 import json
 import re
-from datetime import datetime, timezone
-import pytz
+import sys
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import os
 import webbrowser
 import threading
@@ -13,6 +14,8 @@ import csv
 import logging
 import time
 from typing import List, Optional
+
+from windows_tz import WINDOWS_TZ_TO_IANA
 
 # ---------- Logging setup ----------
 logger = logging.getLogger(__name__)
@@ -280,9 +283,115 @@ def build_payout_filter_url(related_to: str, link: str) -> Optional[str]:
         jql = _PAYOUT_JQL_JIRA_TMPL.format(ref=ref.replace("\\", "\\\\").replace('"', '\\"'))
     return f"{JIRA_ISSUES_SEARCH}{quote(jql, safe='')}"
 
+# -----------LOCAL TIME / SHIFT------------
+_SHIFT_NAMES = {"92076": "Morning", "92077": "Afternoon", "92078": "Night"}
+_local_tz: Optional[ZoneInfo] = None
+
+
+def _iana_from_windows_registry() -> Optional[str]:
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\TimeZoneInformation",
+        ) as key:
+            win_name, _ = winreg.QueryValueEx(key, "TimeZoneKeyName")
+        return WINDOWS_TZ_TO_IANA.get(str(win_name))
+    except Exception as e:
+        logger.warning("Could not read Windows time zone: %s", e)
+        return None
+
+
+def get_local_timezone() -> ZoneInfo:
+    """Resolve the PC's configured IANA time zone from OS settings (any region, no network)."""
+    global _local_tz
+    if _local_tz is not None:
+        return _local_tz
+
+    tz_env = os.environ.get("TZ")
+    if tz_env:
+        try:
+            _local_tz = ZoneInfo(tz_env)
+            logger.debug("Local timezone from TZ env: %s", _local_tz)
+            return _local_tz
+        except Exception:
+            pass
+
+    try:
+        local = datetime.now(timezone.utc).astimezone()
+        key = getattr(local.tzinfo, "key", None)
+        if key:
+            _local_tz = ZoneInfo(key)
+            logger.debug("Local timezone from astimezone key: %s", _local_tz)
+            return _local_tz
+    except Exception:
+        pass
+
+    iana = _iana_from_windows_registry()
+    if iana:
+        _local_tz = ZoneInfo(iana)
+        logger.debug("Local timezone from Windows registry: %s", _local_tz)
+        return _local_tz
+
+    _local_tz = ZoneInfo("UTC")
+    logger.warning(
+        "Could not detect local timezone from OS; using UTC. "
+        "Set Windows/macOS/Linux time zone to your studio location, or set TZ env var."
+    )
+    return _local_tz
+
+
+def _as_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _utc_dt_from_jira_string(ts: str) -> datetime:
+    base = ts[:19].replace("T", " ")
+    return datetime.strptime(base, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+
+
+def _to_local(dt_utc: datetime) -> datetime:
+    return _as_utc(dt_utc).astimezone(get_local_timezone())
+
+
+def _night_shift_uses_previous_date(local_dt: datetime) -> bool:
+    """00:00–06:50 local still belongs to the night shift that started ~22:50 yesterday."""
+    hour, minute = local_dt.hour, local_dt.minute
+    return hour < 6 or (hour == 6 and minute <= 50)
+
+
+def get_shift_date(dt_utc: datetime) -> date:
+    local = _to_local(dt_utc)
+    shift_day = local.date()
+    if _night_shift_uses_previous_date(local):
+        shift_day -= timedelta(days=1)
+    return shift_day
+
+
+def get_shift_name(dt_utc: datetime) -> str:
+    return _SHIFT_NAMES[get_shift(dt_utc)]
+
+
+def get_shift_display(dt_utc: Optional[datetime] = None) -> dict:
+    if dt_utc is None:
+        dt_utc = datetime.now(timezone.utc)
+    dt_utc = _as_utc(dt_utc)
+    tz = get_local_timezone()
+    tz_key = getattr(tz, "key", str(tz))
+    return {
+        "name": get_shift_name(dt_utc),
+        "date": get_shift_date(dt_utc).isoformat(),
+        "timezone": tz_key,
+    }
+
+
 def get_shift(dt_utc):
-    spanish_tz = pytz.timezone("Europe/Madrid")
-    hour = dt_utc.astimezone(spanish_tz).hour
+    hour = _to_local(dt_utc).hour
     if 15 <= hour < 23:
         logger.debug("Requested shift type, returning AFTERNOON - 92077")
         return "92077"
@@ -291,6 +400,8 @@ def get_shift(dt_utc):
         return "92078"
     logger.debug("Requested shift type, returning MORNING - 92076")
     return "92076"
+
+
 # -----------HELPERS------------
 
 
@@ -298,6 +409,7 @@ def mute_request(table, floor, formatted_datetime, shift, studioCode):
     logger.info("New MUTE_REQUEST for table %s", table)
     with WORKER_SEMAPHORE:
         date_only = formatted_datetime[:10]
+        shift_date = get_shift_date(_utc_dt_from_jira_string(formatted_datetime)).isoformat()
         payload = {
             "fields": {
                 "project": {"id": "45030"},
@@ -316,7 +428,7 @@ def mute_request(table, floor, formatted_datetime, shift, studioCode):
                 "customfield_64643": formatted_datetime,
                 "customfield_17258": {"id": "17707"},
                 "customfield_22051": {"id": shift},
-                "customfield_16861": date_only
+                "customfield_16861": shift_date
             }
         }
         try:
@@ -332,6 +444,7 @@ def auto_request(table, floor, formatted_datetime, shift, studioCode, studioName
     logger.info("New AUTO_REQUEST for table %s", table)
     with WORKER_SEMAPHORE:
         date_only = formatted_datetime[:10]
+        shift_date = get_shift_date(_utc_dt_from_jira_string(formatted_datetime)).isoformat()
         payload = {
             "fields": {
                 "project": {"id": "45030"},
@@ -353,7 +466,7 @@ def auto_request(table, floor, formatted_datetime, shift, studioCode, studioName
                 "customfield_64647": [{"id": "92063"}], #ANNOUNCEMENT NEEDED
                 "customfield_64648": {"id": "92072"}, #OPERATIONAL ISSUE
                 "customfield_22051": {"id": shift}, #Shift type
-                "customfield_16861": date_only #Shift date
+                "customfield_16861": shift_date #Shift date
             }
         }
         try:
@@ -458,6 +571,7 @@ def close_request(table, floor, formatted_datetime, shift, tableName, studioCode
     tableNameFormated = tableName.split("-", 1)[0]
     with WORKER_SEMAPHORE:
         date_only = formatted_datetime[:10]
+        shift_date = get_shift_date(_utc_dt_from_jira_string(formatted_datetime)).isoformat()
         payload = {
             "fields": {
                 "project": {"id": "45030"},
@@ -483,7 +597,7 @@ def close_request(table, floor, formatted_datetime, shift, tableName, studioCode
                 "customfield_12763": [{"id": "30602"}],
                 "customfield_64644": formatted_datetime,
                 "customfield_22051": {"id": shift},
-                "customfield_16861": date_only
+                "customfield_16861": shift_date
             }
         }
         try:
@@ -500,6 +614,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
     tableNameFormated = tableName.split("-", 1)[0]
     with WORKER_SEMAPHORE:
         date_only = startTime[:10]
+        shift_date = get_shift_date(_utc_dt_from_jira_string(startTime)).isoformat()
         match dt_type:
             case 0: type_code = "92759"  # SOS
             case 1: type_code = "93285"  # T3
@@ -534,7 +649,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
                 "customfield_64644": startTime,
                 "customfield_64645": endTime,
                 "customfield_22051": {"id": shift},
-                "customfield_16861": date_only,
+                "customfield_16861": shift_date,
                 "description": description
             }
         }
@@ -568,6 +683,7 @@ def cleaning_request(
     display_table = table_number if table_number is not None else table
     with WORKER_SEMAPHORE:
         date_only = startTime[:10]
+        shift_date = get_shift_date(_utc_dt_from_jira_string(startTime)).isoformat()
         payload = {
             "fields": {
                 "project": {"id": "45030"},
@@ -590,7 +706,7 @@ def cleaning_request(
                 "customfield_64644": startTime,
                 "customfield_64645": endTime,
                 "customfield_22051": {"id": shift},
-                "customfield_16861": date_only
+                "customfield_16861": shift_date
             }
         }
         try:
@@ -884,7 +1000,7 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, open_individual
         first_time = time_text.split(",", 1)[0].strip()
     dateEvent = datetime.strptime(first_time, "%Y-%m-%d %H:%M:%S %Z").date()
     shift = get_shift(timeNow)
-    dateNow = timeNow.date()
+    dateNow = get_shift_date(timeNow)
     logger.info("Request to create payouts %s", code)
     factoryFolder = f"{os.path.expanduser("~/Documents")}/factory"
     folder = Path(f'{factoryFolder}/{code}/')
