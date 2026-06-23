@@ -288,6 +288,74 @@ _SHIFT_NAMES = {"92076": "Morning", "92077": "Afternoon", "92078": "Night"}
 _local_tz: Optional[ZoneInfo] = None
 _local_tz_label: str = ""
 
+# OS zones that don't identify a studio location (clock may still show UTC on purpose).
+_NEUTRAL_IANA = frozenset({"UTC", "Etc/UTC", "GMT", "Etc/GMT", "Etc/Universal", "Factory"})
+
+# Studio name (substring) → IANA when Windows time zone is UTC or unset.
+_STUDIO_TZ_PATTERNS: list[tuple[str, str]] = [
+    (r"burnaby|vancouver", "America/Vancouver"),
+    (r"madrid", "Europe/Madrid"),
+    (r"malta", "Europe/Malta"),
+    (r"riga", "Europe/Riga"),
+    (r"tbilisi|georgia", "Asia/Tbilisi"),
+    (r"bucharest|romania", "Europe/Bucharest"),
+    (r"yerevan|armenia", "Asia/Yerevan"),
+    (r"manila|philippines", "Asia/Manila"),
+    (r"bogota|colombia", "America/Bogota"),
+    (r"new jersey", "America/New_York"),
+    (r"london", "Europe/London"),
+    (r"belgium|brussels", "Europe/Brussels"),
+    (r"netherlands|amsterdam", "Europe/Amsterdam"),
+    (r"czech|prague", "Europe/Prague"),
+    (r"poland|warsaw", "Europe/Warsaw"),
+    (r"lithuania|vilnius", "Europe/Vilnius"),
+    (r"uganda|kampala", "Africa/Kampala"),
+    (r"kenya|nairobi", "Africa/Nairobi"),
+    (r"armenia", "Asia/Yerevan"),
+]
+
+# Windows geographic region (ISO 3166) → IANA when OS time zone is UTC.
+_COUNTRY_IANA = {
+    "ES": "Europe/Madrid",
+    "UG": "Africa/Kampala",
+    "CA": "America/Vancouver",
+    "GB": "Europe/London",
+    "MT": "Europe/Malta",
+    "LV": "Europe/Riga",
+    "GE": "Asia/Tbilisi",
+    "RO": "Europe/Bucharest",
+    "US": "America/New_York",
+    "PH": "Asia/Manila",
+    "CO": "America/Bogota",
+    "BE": "Europe/Brussels",
+    "NL": "Europe/Amsterdam",
+    "CZ": "Europe/Prague",
+    "PL": "Europe/Warsaw",
+    "LT": "Europe/Vilnius",
+    "KE": "Africa/Nairobi",
+}
+
+
+def reset_local_timezone_cache() -> None:
+    global _local_tz, _local_tz_label
+    _local_tz = None
+    _local_tz_label = ""
+
+
+def _is_neutral_iana(iana: Optional[str]) -> bool:
+    return not iana or iana in _NEUTRAL_IANA
+
+
+def _apply_local_tz(iana: str, source: str) -> bool:
+    global _local_tz, _local_tz_label
+    z = _safe_zoneinfo(iana)
+    if z is None:
+        return False
+    _local_tz = z
+    _local_tz_label = source
+    logger.info("Local timezone from %s: %s", source, z)
+    return True
+
 
 def _safe_zoneinfo(iana: str) -> Optional[ZoneInfo]:
     try:
@@ -386,6 +454,120 @@ def _iana_from_windows() -> tuple[Optional[str], str]:
     return None, ""
 
 
+def _shift_timezone_from_preferences() -> Optional[str]:
+    return load_shift_timezone()
+
+
+COMMON_SHIFT_TIMEZONES = [
+    "Europe/Madrid",
+    "Europe/Malta",
+    "Europe/Riga",
+    "Europe/London",
+    "Europe/Berlin",
+    "Europe/Brussels",
+    "Europe/Bucharest",
+    "Europe/Warsaw",
+    "Europe/Vilnius",
+    "Asia/Tbilisi",
+    "Asia/Yerevan",
+    "Asia/Manila",
+    "America/Vancouver",
+    "America/New_York",
+    "America/Bogota",
+    "Africa/Kampala",
+    "Africa/Nairobi",
+]
+
+
+def load_shift_timezone() -> Optional[str]:
+    """User override from preferences.txt (IANA name), or None for auto-detect."""
+    data = _read_payout_preferences_raw()
+    tz = data.get("shift_timezone")
+    if tz and str(tz).strip():
+        return str(tz).strip()
+    return None
+
+
+def validate_shift_timezone(iana: str) -> bool:
+    try:
+        ZoneInfo(str(iana).strip())
+        return True
+    except Exception:
+        return False
+
+
+def save_shift_timezone(iana: Optional[str]) -> bool:
+    """Persist shift timezone; empty clears override and uses auto-detect."""
+    value = (iana or "").strip()
+    if value:
+        if not validate_shift_timezone(value):
+            return False
+        _write_payout_preferences_merged({"shift_timezone": value})
+    else:
+        _write_payout_preferences_merged({"shift_timezone": None})
+    reset_local_timezone_cache()
+    return True
+
+
+def _iana_from_studio_locations() -> tuple[Optional[str], str]:
+    try:
+        path = factory_root_dir() / "preferences.txt"
+        if not path.exists():
+            return None, ""
+        data = json.loads(path.read_text(encoding="utf-8"))
+        locs = data.get("studio_locations", [])
+        if not isinstance(locs, list):
+            return None, ""
+        for item in locs:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name", "")).strip()
+            if not name:
+                continue
+            lower = name.lower()
+            for pattern, iana in _STUDIO_TZ_PATTERNS:
+                if re.search(pattern, lower):
+                    return iana, f"studio ({name})"
+    except Exception as e:
+        logger.debug("Could not read studio locations for timezone: %s", e)
+    return None, ""
+
+
+def _windows_geo_country() -> Optional[str]:
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\International\Geo") as key:
+            code = str(winreg.QueryValueEx(key, "Name")[0]).strip().upper()
+            if len(code) == 2:
+                return code
+    except Exception:
+        pass
+    try:
+        import ctypes
+
+        buf = ctypes.create_unicode_buffer(16)
+        if ctypes.windll.kernel32.GetUserDefaultGeoName(buf, len(buf)):
+            code = buf.value.strip().upper()
+            if len(code) == 2:
+                return code
+    except Exception:
+        pass
+    return None
+
+
+def _iana_from_windows_geo() -> tuple[Optional[str], str]:
+    code = _windows_geo_country()
+    if not code:
+        return None, ""
+    iana = _COUNTRY_IANA.get(code)
+    if iana:
+        return iana, f"Windows region ({code})"
+    return None, ""
+
+
 def _windows_current_offset_tz() -> Optional[timezone]:
     """Last-resort: fixed offset from Windows Bias (correct for *now*, includes DST)."""
     info = _windows_dynamic_tz_info()
@@ -396,66 +578,65 @@ def _windows_current_offset_tz() -> Optional[timezone]:
 
 
 def get_local_timezone():
-    """Resolve the PC's configured time zone from OS settings (any region, no network)."""
+    """Resolve studio local time: preferences → OS (if not UTC) → studio → region → fallback."""
     global _local_tz, _local_tz_label
     if _local_tz is not None:
         return _local_tz
 
     tz_env = os.environ.get("TZ")
-    if tz_env:
-        z = _safe_zoneinfo(tz_env)
-        if z is not None:
-            _local_tz = z
-            _local_tz_label = f"TZ env ({tz_env})"
-            logger.debug("Local timezone from TZ env: %s", _local_tz)
+    if tz_env and _apply_local_tz(tz_env, f"TZ env ({tz_env})"):
+        return _local_tz
+
+    pref_tz = _shift_timezone_from_preferences()
+    if pref_tz and _apply_local_tz(pref_tz, f"preferences ({pref_tz})"):
+        return _local_tz
+
+    win_iana, win_source = _iana_from_windows()
+    if win_iana and not _is_neutral_iana(win_iana):
+        if _apply_local_tz(win_iana, win_source):
+            return _local_tz
+        offset_tz = _windows_current_offset_tz()
+        if offset_tz is not None:
+            _local_tz = offset_tz
+            _local_tz_label = win_source + " (offset)"
+            logger.warning("Using Windows offset for %s — install tzdata for DST", win_iana)
             return _local_tz
 
-    # On Windows, trust OS APIs before Python's astimezone (often wrong or UTC without tzdata).
-    if sys.platform == "win32":
-        iana, source = _iana_from_windows()
-        if iana:
-            z = _safe_zoneinfo(iana)
-            if z is not None:
-                _local_tz = z
-                _local_tz_label = source
-                logger.debug("Local timezone from %s: %s", source, _local_tz)
-                return _local_tz
-            offset_tz = _windows_current_offset_tz()
-            if offset_tz is not None:
-                _local_tz = offset_tz
-                _local_tz_label = source + " (offset)"
-                logger.warning(
-                    "Using Windows UTC offset fallback for %s — install tzdata for full DST support",
-                    iana,
-                )
-                return _local_tz
+    studio_iana, studio_source = _iana_from_studio_locations()
+    if studio_iana and _apply_local_tz(studio_iana, studio_source):
+        return _local_tz
+
+    geo_iana, geo_source = _iana_from_windows_geo()
+    if geo_iana and _apply_local_tz(geo_iana, geo_source):
+        return _local_tz
+
+    if win_iana and _is_neutral_iana(win_iana):
+        logger.info(
+            "Windows time zone is %s (clock shows UTC); no studio/region match — using UTC",
+            win_iana,
+        )
 
     try:
         local = datetime.now(timezone.utc).astimezone()
         key = getattr(local.tzinfo, "key", None)
-        if key and key not in ("UTC", "Etc/UTC"):
-            z = _safe_zoneinfo(key)
-            if z is not None:
-                _local_tz = z
-                _local_tz_label = f"astimezone ({key})"
-                logger.debug("Local timezone from astimezone key: %s", _local_tz)
-                return _local_tz
+        if key and not _is_neutral_iana(key) and _apply_local_tz(key, f"astimezone ({key})"):
+            return _local_tz
     except Exception:
         pass
 
     if sys.platform == "win32":
+        info = _windows_dynamic_tz_info()
         offset_tz = _windows_current_offset_tz()
-        if offset_tz is not None:
+        if offset_tz is not None and info is not None and int(info.Bias) != 0:
             _local_tz = offset_tz
             _local_tz_label = "Windows offset"
-            logger.warning("Using Windows UTC offset fallback — install tzdata for IANA zones")
             return _local_tz
 
     _local_tz = ZoneInfo("UTC")
-    _local_tz_label = "UTC (detection failed)"
+    _local_tz_label = "UTC (no studio/region match)"
     logger.warning(
-        "Could not detect local timezone from OS; using UTC. "
-        "Set Windows time zone to your studio location, or: pip install tzdata"
+        "Using UTC for shifts. Select a studio location, set shift_timezone in preferences.txt, "
+        "or set Windows time zone to your studio city."
     )
     return _local_tz
 
@@ -503,15 +684,17 @@ def get_shift_display(dt_utc: Optional[datetime] = None) -> dict:
         dt_utc = datetime.now(timezone.utc)
     dt_utc = _as_utc(dt_utc)
     tz = get_local_timezone()
-    tz_key = getattr(tz, "key", None) or get_local_timezone_label()
+    tz_key = getattr(tz, "key", None) or str(tz)
     local_now = _to_local(dt_utc)
+    label = get_local_timezone_label()
     return {
         "name": get_shift_name(dt_utc),
         "date": get_shift_date(dt_utc).isoformat(),
         "timezone": tz_key,
+        "source": label,
         "local_time": local_now.strftime("%H:%M"),
         "local_tz_abbr": local_now.strftime("%Z"),
-        "using_utc_fallback": tz_key in ("UTC", "Etc/UTC") or "detection failed" in get_local_timezone_label(),
+        "using_utc_fallback": label == "UTC (no studio/region match)",
     }
 
 
@@ -1053,7 +1236,11 @@ def _write_payout_preferences_merged(updates: dict) -> None:
         return
     path = payout_preferences_path()
     base = _read_payout_preferences_raw()
-    base.update(updates)
+    for key, value in updates.items():
+        if value is None:
+            base.pop(key, None)
+        else:
+            base[key] = value
     if "funds_transfer_casinos" in base:
         base["funds_transfer_casinos"] = sorted(base["funds_transfer_casinos"])
     if "transaction_ids_casinos" in base:
@@ -1109,6 +1296,7 @@ def save_studio_locations(entries: list) -> None:
         if name is not None and key is not None and str(name).strip() and str(key).strip():
             clean.append({"name": str(name).strip(), "bodata_key": str(key).strip()})
     _write_payout_preferences_merged({"studio_locations": clean})
+    reset_local_timezone_cache()
 
 
 def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, open_individual_payout_tabs=False):

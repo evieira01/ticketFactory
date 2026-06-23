@@ -74,6 +74,7 @@ downtime_frame = ctk.CTkFrame(root, fg_color="transparent")
 payouts_frame = ctk.CTkFrame(root, fg_color="transparent")
 kibana_frame = ctk.CTkFrame(root, fg_color="transparent")
 description_copy_frame = ctk.CTkFrame(root, fg_color="transparent")
+settings_frame = ctk.CTkFrame(root, fg_color="transparent")
 
 menu_frame.pack(expand=True, fill="both")
 
@@ -253,10 +254,23 @@ def show_menu():
     payouts_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
+    settings_frame.pack_forget()
     menu_frame.pack(expand=True, fill="both")
     root.geometry(f"400x{_MENU_HEIGHT}")
     menu_refresh_shift_label()
     update_pat_button()
+
+
+def show_settings():
+    menu_frame.pack_forget()
+    downtime_frame.pack_forget()
+    payouts_frame.pack_forget()
+    kibana_frame.pack_forget()
+    description_copy_frame.pack_forget()
+    settings_frame.pack(expand=True, fill="both")
+    root.geometry("400x420")
+    settings_refresh_timezone_field()
+    settings_refresh_preview()
 
 
 def show_downtimes():
@@ -264,6 +278,7 @@ def show_downtimes():
     payouts_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
+    settings_frame.pack_forget()
     downtime_frame.pack(expand=True, fill="both")
     on_tab_change()
 
@@ -273,6 +288,7 @@ def show_payouts():
     downtime_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
+    settings_frame.pack_forget()
     payouts_frame.pack(expand=True, fill="both")
     root.geometry("420x700")
     payouts_start_casinos_refresh()
@@ -283,6 +299,7 @@ def show_kibana_filters():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     description_copy_frame.pack_forget()
+    settings_frame.pack_forget()
     kibana_frame.pack(expand=True, fill="both")
     root.geometry("400x720")
 
@@ -292,6 +309,7 @@ def show_description_copy():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     kibana_frame.pack_forget()
+    settings_frame.pack_forget()
     description_copy_frame.pack(expand=True, fill="both")
     root.geometry("700x460")
 
@@ -941,12 +959,16 @@ def menu_update_locations_click():
 
 def menu_refresh_shift_label():
     try:
+        backend.reset_local_timezone_cache()
         info = backend.get_shift_display()
         local_part = f"{info['local_time']} {info['local_tz_abbr']}".strip()
         text = (
             f"Shift date: {info['date']} ({info['name']}) · "
             f"{local_part} · {info['timezone']}"
         )
+        source = info.get("source", "")
+        if source and source not in str(info["timezone"]):
+            text += f" [{source}]"
         menu_shift_label.configure(text=text)
         if info.get("using_utc_fallback"):
             menu_shift_label.configure(text_color=("orange", "orange"))
@@ -1002,6 +1024,7 @@ def menu_show_studio_pick_dialog():
         ]
         backend.save_studio_locations(picked)
         menu_refresh_locations_summary()
+        menu_refresh_shift_label()
         win.destroy()
         if picked:
             menu_run_fetch_tables_async()
@@ -1079,8 +1102,12 @@ menu_content.pack(expand=True, fill="both")
 menu_title = ctk.CTkLabel(menu_content, text="Ticket Factory", font=ctk.CTkFont(size=22, weight="bold"))
 menu_title.pack(pady=(36, 10))
 
-pat_button = ctk.CTkButton(menu_content, text="PAT", width=88, command=open_pat_window)
-pat_button.pack(pady=(0, 14))
+menu_top_row = ctk.CTkFrame(menu_content, fg_color="transparent")
+menu_top_row.pack(pady=(0, 14))
+
+pat_button = ctk.CTkButton(menu_top_row, text="PAT", width=88, command=open_pat_window)
+pat_button.pack(side="left", padx=8)
+ctk.CTkButton(menu_top_row, text="Settings", width=88, command=show_settings).pack(side="left", padx=8)
 
 _MENU_BTN = {"width": 180, "height": 36, "font": ctk.CTkFont(size=14, weight="bold")}
 
@@ -1091,6 +1118,104 @@ ctk.CTkButton(menu_content, text="Payouts", command=show_payouts, **_MENU_BTN).p
 ctk.CTkButton(menu_content, text="Maintenance", command=show_downtimes, **_MENU_BTN).pack(pady=6)
 ctk.CTkButton(menu_content, text="Kibana", command=show_kibana_filters, **_MENU_BTN).pack(pady=6)
 ctk.CTkButton(menu_content, text="Description copy", command=show_description_copy, **_MENU_BTN).pack(pady=6)
+
+
+# ------------------ SETTINGS SCREEN ------------------ #
+settings_outer = ctk.CTkFrame(settings_frame, fg_color="transparent")
+settings_outer.pack(expand=True, fill="both", padx=20, pady=10)
+
+settings_top = ctk.CTkFrame(settings_outer, fg_color="transparent")
+settings_top.pack(fill="x", pady=(0, 12))
+ctk.CTkLabel(settings_top, text="Settings", font=ctk.CTkFont(size=20, weight="bold")).pack(side="left")
+ctk.CTkButton(settings_top, text="Back", width=80, command=show_menu).pack(side="right")
+
+settings_tz_frame = ctk.CTkFrame(settings_outer, fg_color="transparent")
+settings_tz_frame.pack(fill="x", pady=(0, 8))
+
+ctk.CTkLabel(
+    settings_tz_frame,
+    text="Shift timezone",
+    font=ctk.CTkFont(size=14, weight="bold"),
+).pack(anchor="w", pady=(0, 4))
+ctk.CTkLabel(
+    settings_tz_frame,
+    text="Used for shift type and shift date on tickets.\n"
+    "Set this if your PC clock is UTC but you work in another timezone.",
+    font=ctk.CTkFont(size=12),
+    text_color=("gray40", "gray65"),
+    justify="left",
+    wraplength=340,
+).pack(anchor="w", pady=(0, 10))
+
+_SETTINGS_TZ_VALUES = ["Auto"] + backend.COMMON_SHIFT_TIMEZONES
+settings_tz_combo = ctk.CTkComboBox(
+    settings_tz_frame,
+    values=_SETTINGS_TZ_VALUES,
+    width=320,
+)
+settings_tz_combo.pack(anchor="w", pady=(0, 6))
+settings_tz_combo.set("Auto")
+
+ctk.CTkLabel(
+    settings_tz_frame,
+    text="Pick a preset or type any IANA timezone (e.g. Europe/Madrid).",
+    font=ctk.CTkFont(size=11),
+    text_color=("gray45", "gray60"),
+).pack(anchor="w", pady=(0, 8))
+
+settings_preview_label = ctk.CTkLabel(
+    settings_tz_frame,
+    text="",
+    font=ctk.CTkFont(size=12),
+    wraplength=340,
+    justify="left",
+    anchor="w",
+)
+settings_preview_label.pack(anchor="w", pady=(0, 12))
+
+
+def settings_refresh_timezone_field():
+    saved = backend.load_shift_timezone()
+    settings_tz_combo.set(saved if saved else "Auto")
+
+
+def settings_refresh_preview():
+    backend.reset_local_timezone_cache()
+    try:
+        info = backend.get_shift_display()
+        settings_preview_label.configure(
+            text=(
+                f"Effective now: {info['local_time']} {info['local_tz_abbr']} · "
+                f"{info['timezone']} · {info['name']} shift · date {info['date']}"
+            )
+        )
+    except Exception:
+        settings_preview_label.configure(text="Could not resolve timezone.")
+
+
+def settings_save_timezone():
+    raw = settings_tz_combo.get().strip()
+    if raw.lower() == "auto" or not raw:
+        ok = backend.save_shift_timezone(None)
+    else:
+        ok = backend.save_shift_timezone(raw)
+    if not ok:
+        messagebox.showerror(
+            "Timezone",
+            "Invalid timezone. Use an IANA name, e.g. Europe/Madrid",
+        )
+        return
+    settings_refresh_preview()
+    menu_refresh_shift_label()
+    messagebox.showinfo("Settings", "Timezone saved.")
+
+
+ctk.CTkButton(
+    settings_tz_frame,
+    text="Save timezone",
+    width=140,
+    command=settings_save_timezone,
+).pack(anchor="w")
 
 
 # ------------------ DESCRIPTION COPY SCREEN LAYOUT ------------------ #
