@@ -1,1 +1,1 @@
-python -m PyInstaller --noconfirm --onefile --windowed --name "TicketFactory" --icon="myicon.ico" --add-data "myicon.ico;." main.pyws
+python -m PyInstaller --noconfirm --onefile --windowed --name "TicketFactory" --icon="myicon.ico" --add-data "myicon.ico;." main.pyw
