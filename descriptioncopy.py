@@ -33,7 +33,7 @@ CATEGORY2_MESSAGES = {
     "No Strips": "Strips were not performed in the 3rd tower. Full re-shuffle followed.",
     "Scattered During Shuffle": "Cards scattered during shuffle. Full re-shuffle followed.",
     "Scattered After Shuffle": "Cards scattered after the tower was dropped, a full re-shuffle followed.",
-    "Incorrect CC position": "CC placed as blackjack on baccarat table",
+    "Incorrect CC position": "CC placed as blackjack on baccarat table.",
     "Incorrect sequence": "Shuffle was done in incorrect sequence, full re-shuffle followed.",
 }
 
