@@ -1353,7 +1353,7 @@ def _kibana_build_card_search_kql(
         )
     elif game_type == "TC/DT":
         kql += (
-            " AND event_type:(DEALER_TC_CARDINC"
+            " AND event_type:(DEALER_TC_CARD_SCANNED"
             " OR DEALER_DT_CARD_SCANNED)"
         )
     else:
