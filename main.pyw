@@ -1333,6 +1333,11 @@ def _kibana_build_baccarat_card_code(rank: str, suit: str, deck: str) -> str | N
     return f"{_kibana_blackjack_rank_code(rank)}{letter}"
 
 
+def _kibana_is_baccarat_style(game_type: str) -> bool:
+    """Baccarat and TC/DT share cardId-based search (vs Blackjack cardCode)."""
+    return game_type in ("Baccarat", "TC/DT")
+
+
 def _kibana_build_card_search_kql(
     search_by: str,
     id_value: str,
@@ -1345,6 +1350,11 @@ def _kibana_build_card_search_kql(
         kql += (
             " AND event_type:(DEALER_BACCARAT_INITIAL_CARD_SCANNED"
             " OR DEALER_BACCARAT_ADDITIONAL_CARD_SCANNED)"
+        )
+    elif game_type == "TC/DT":
+        kql += (
+            " AND event_type:(DEALER_TC_CARDINC"
+            " OR DEALER_DT_CARD_SCANNED)"
         )
     else:
         kql += " AND event_type: DEALER_BJ_CARD_SCANNED"
@@ -1385,7 +1395,7 @@ def _kibana_build_card_search_url(
     kql = _kibana_build_card_search_kql(search_by, id_value, game_type, card_code)
     columns = (
         "event_type,attributes.cardId"
-        if game_type == "Baccarat"
+        if _kibana_is_baccarat_style(game_type)
         else "event_type,attributes.cardCode"
     )
     return _kibana_build_discover_url(
@@ -1437,9 +1447,15 @@ def kibana_card_search():
             baccarat_custom_card_id = _kibana_build_baccarat_card_code(rank, suit, deck)
             if baccarat_custom_card_id is None:
                 if rank in ("J", "Q", "K"):
-                    messagebox.showerror("Kibana", "Please select a valid Baccarat rank (A, 2–10).")
+                    messagebox.showerror(
+                        "Kibana",
+                        "Please select a valid Baccarat/TC/DT rank (A, 2–10).",
+                    )
                 else:
-                    messagebox.showerror("Kibana", "Could not build Baccarat card ID from selection.")
+                    messagebox.showerror(
+                        "Kibana",
+                        "Could not build Baccarat/TC/DT card ID from selection.",
+                    )
                 return
 
     search_by = kibana_card_search_by_var.get()
@@ -1516,9 +1532,9 @@ kibana_card_game_type_label.pack(anchor="center", pady=(4, 6))
 kibana_game_type_var = ctk.StringVar(value="Blackjack")
 ctk.CTkSegmentedButton(
     kibana_card_search_scroll,
-    values=["Blackjack", "Baccarat"],
+    values=["Blackjack", "Baccarat", "TC/DT"],
     variable=kibana_game_type_var,
-    width=280,
+    width=320,
 ).pack(anchor="center", pady=(0, 8))
 
 kibana_card_mode_var = ctk.StringVar(value="All cards")
@@ -1538,7 +1554,7 @@ kibana_card_baccarat_note_frame = ctk.CTkFrame(kibana_card_search_scroll, fg_col
 kibana_card_baccarat_custom_note = ctk.CTkLabel(
     kibana_card_baccarat_note_frame,
     text=(
-        "Currently you cannot search for custom card in baccarat, however "
+        "Currently you cannot search for a custom card in Baccarat/TC/DT, however "
         "the program will tell you what to look for."
     ),
     font=ctk.CTkFont(size=12),
@@ -1664,7 +1680,7 @@ _kibana_card_add_button_row(kibana_card_custom_frame, "deck", _KIBANA_CARD_DECKS
 def _kibana_refresh_card_custom_ui(*_):
     if kibana_card_mode_var.get() == "Custom":
         kibana_card_custom_frame.pack(fill="x", pady=(0, 8), before=kibana_card_search_by_label)
-        if kibana_game_type_var.get() == "Baccarat":
+        if _kibana_is_baccarat_style(kibana_game_type_var.get()):
             kibana_card_baccarat_note_frame.pack(
                 fill="x",
                 pady=(0, 8),
