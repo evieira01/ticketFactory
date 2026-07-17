@@ -787,7 +787,7 @@ def payoutRequest(
         else:
             payload["fields"]["customfield_69477"] = {"id": "99236"}
             payload["fields"]["customfield_69240"] = normalize_jira_related_reference(link)
-        MAX_RETRIES = 5
+        MAX_RETRIES = 6
         BASE_DELAY = 1  # seconds
         for attempt in range(1, MAX_RETRIES + 1):
             try:
@@ -799,7 +799,7 @@ def payoutRequest(
                 logger.error("Unexpected error in payoutRequest for table %s: %s", table, e)
                 return -1
             if response.status_code == 429:
-                wait = BASE_DELAY * (2 ** (attempt - 1))  # 2, 4, 8, 16 seconds
+                wait = BASE_DELAY * (3 ** (attempt - 1))  # 3, 9, 27, 81 seconds
                 logger.warning("[payout_request] Rate limited (attempt %d/%d), retrying in %ds", attempt, MAX_RETRIES, wait)
                 time.sleep(wait)
                 continue
