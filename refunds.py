@@ -1,10 +1,12 @@
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 import os
 import re
 import secrets
 import logging
 import shutil
 import time
+from collections import OrderedDict
+from pathlib import Path
 
 factoryFolder = f"{os.path.expanduser("~/Documents")}/factory"
 
@@ -731,3 +733,193 @@ def generateDescriptions(
         return folder_name
     finally:
         wb.close()
+
+
+def detect_payout_mode(excel_file):
+    """
+    Auto-detect Single vs Multiple games.
+    Prefers multiple-games when that validation succeeds.
+    Returns (multiple_games: bool, error_message: str | None).
+    """
+    ok_multi, err_multi = isExcelValid(excel_file, require_transaction_ids=True)
+    if ok_multi:
+        return True, None
+    ok_single, err_single = isExcelValid(excel_file, require_transaction_ids=False)
+    if ok_single:
+        return False, None
+    return False, err_multi or err_single or "Could not detect payout mode."
+
+
+def _split_evenly(items, n):
+    """Split items into n chunks as evenly as possible (earlier chunks get remainders)."""
+    if n < 1:
+        raise ValueError("Number of people must be at least 1.")
+    if not items:
+        return [[] for _ in range(n)]
+    base, rem = divmod(len(items), n)
+    chunks = []
+    idx = 0
+    for i in range(n):
+        size = base + (1 if i < rem else 0)
+        chunks.append(items[idx : idx + size])
+        idx += size
+    return chunks
+
+
+def _collect_divide_player_rows(ws, colmap):
+    """Return (player_rows, max_col). Each row is {casino, values} with 1-based column values."""
+    max_col = max(ws.max_column or 1, max(colmap.values()) if colmap else 1)
+    rows = []
+    current_casino = None
+    for row_idx in range(2, (ws.max_row or 0) + 1):
+        c = _cell(ws, row_idx, colmap, "casino_name")
+        s = _cell(ws, row_idx, colmap, "screen_name")
+        p = _cell(ws, row_idx, colmap, "player_id")
+        if is_row_end(c, s, p):
+            continue
+        if is_casino_header_row(c, s, p):
+            current_casino = str(c).strip()
+            continue
+        if is_player_data_row(c, s, p):
+            row_casino = str(c).strip() if not is_empty(c) else None
+            effective = row_casino or current_casino
+            if not effective:
+                logger.warning(
+                    "Divide: row %d player row before any casino header, skipping",
+                    row_idx,
+                )
+                continue
+            if row_casino:
+                current_casino = row_casino
+            values = [ws.cell(row=row_idx, column=col).value for col in range(1, max_col + 1)]
+            rows.append({"casino": effective, "values": values})
+    return rows, max_col
+
+
+def _write_divided_workbook(path, header_values, player_rows, sheet_name, casino_col, max_col):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = sheet_name[:31] if sheet_name else SHEET_NAME_SINGLE
+
+    for col, val in enumerate(header_values, start=1):
+        ws.cell(row=1, column=col).value = val
+
+    by_casino = OrderedDict()
+    for pr in player_rows:
+        by_casino.setdefault(pr["casino"], []).append(pr)
+
+    row_out = 2
+    for casino, rows in by_casino.items():
+        for col in range(1, max_col + 1):
+            ws.cell(row=row_out, column=col).value = None
+        ws.cell(row=row_out, column=casino_col).value = casino
+        row_out += 1
+        for pr in rows:
+            for col in range(1, max_col + 1):
+                val = pr["values"][col - 1] if col - 1 < len(pr["values"]) else None
+                if col == casino_col:
+                    ws.cell(row=row_out, column=col).value = None
+                else:
+                    ws.cell(row=row_out, column=col).value = val
+            row_out += 1
+
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+    wb.close()
+
+
+def divide_refunds(excel_file, num_people, funds_transfer_casinos, output_dir=None):
+    """
+    Split a payout xlsx into num_people workbooks, balancing normal vs funds-transfer rows.
+
+    Returns dict:
+      paths, multiple_games, normal_total, ft_total, counts_per_file
+    Raises ValueError on validation / empty input.
+    """
+    try:
+        n = int(num_people)
+    except (TypeError, ValueError) as e:
+        raise ValueError("Enter a valid number of people.") from e
+    if n < 1:
+        raise ValueError("Number of people must be at least 1.")
+
+    multiple_games, detect_err = detect_payout_mode(excel_file)
+    if detect_err:
+        raise ValueError(detect_err)
+
+    wb = load_workbook(excel_file, data_only=True)
+    try:
+        ws, colmap, err = select_payout_worksheet(wb, multiple_games=multiple_games)
+        if err:
+            raise ValueError(err)
+
+        casino_col = colmap["casino_name"]
+        max_col = max(ws.max_column or 1, max(colmap.values()))
+        header_values = [ws.cell(row=1, column=col).value for col in range(1, max_col + 1)]
+        source_sheet_name = ws.title
+        player_rows, max_col = _collect_divide_player_rows(ws, colmap)
+    finally:
+        wb.close()
+
+    if not player_rows:
+        raise ValueError("No player refund rows found in the workbook.")
+
+    ft_keys = frozenset(clean_casino_key(c) for c in (funds_transfer_casinos or []) if c)
+    normal_rows = []
+    ft_rows = []
+    for pr in player_rows:
+        if clean_casino_key(pr["casino"]) in ft_keys:
+            ft_rows.append(pr)
+        else:
+            normal_rows.append(pr)
+
+    normal_chunks = _split_evenly(normal_rows, n)
+    ft_chunks = _split_evenly(ft_rows, n)
+
+    src = Path(excel_file)
+    out_dir = Path(output_dir) if output_dir else src.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = src.stem
+
+    # Single-game payouts require the sheet to be named exactly "Per Game".
+    sheet_name = SHEET_NAME_SINGLE if not multiple_games else (source_sheet_name or "Payouts")
+
+    paths = []
+    counts_per_file = []
+    for i in range(n):
+        combined = list(normal_chunks[i]) + list(ft_chunks[i])
+        out_path = out_dir / f"{stem}_divided_{i + 1}.xlsx"
+        _write_divided_workbook(
+            str(out_path),
+            header_values,
+            combined,
+            sheet_name,
+            casino_col,
+            max_col,
+        )
+        paths.append(str(out_path))
+        counts_per_file.append(
+            {
+                "path": str(out_path),
+                "normal": len(normal_chunks[i]),
+                "ft": len(ft_chunks[i]),
+                "total": len(combined),
+            }
+        )
+        logger.info(
+            "Divide refunds part %d/%d → %s (normal=%d ft=%d)",
+            i + 1,
+            n,
+            out_path,
+            len(normal_chunks[i]),
+            len(ft_chunks[i]),
+        )
+
+    return {
+        "paths": paths,
+        "multiple_games": multiple_games,
+        "normal_total": len(normal_rows),
+        "ft_total": len(ft_rows),
+        "counts_per_file": counts_per_file,
+        "output_dir": str(out_dir),
+    }

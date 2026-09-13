@@ -72,6 +72,7 @@ _MENU_TABLES_FETCH_EXTRA_H = 90
 menu_frame = ctk.CTkFrame(root, fg_color="transparent")
 downtime_frame = ctk.CTkFrame(root, fg_color="transparent")
 payouts_frame = ctk.CTkFrame(root, fg_color="transparent")
+divide_refunds_frame = ctk.CTkFrame(root, fg_color="transparent")
 kibana_frame = ctk.CTkFrame(root, fg_color="transparent")
 description_copy_frame = ctk.CTkFrame(root, fg_color="transparent")
 
@@ -251,6 +252,7 @@ def show_menu():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
+    divide_refunds_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     menu_frame.pack(expand=True, fill="both")
@@ -262,6 +264,7 @@ def show_menu():
 def show_downtimes():
     menu_frame.pack_forget()
     payouts_frame.pack_forget()
+    divide_refunds_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     downtime_frame.pack(expand=True, fill="both")
@@ -271,6 +274,7 @@ def show_downtimes():
 def show_payouts():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
+    divide_refunds_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     payouts_frame.pack(expand=True, fill="both")
@@ -278,10 +282,21 @@ def show_payouts():
     payouts_start_casinos_refresh()
 
 
+def show_divide_refunds():
+    menu_frame.pack_forget()
+    downtime_frame.pack_forget()
+    payouts_frame.pack_forget()
+    kibana_frame.pack_forget()
+    description_copy_frame.pack_forget()
+    divide_refunds_frame.pack(expand=True, fill="both")
+    root.geometry("420x560")
+
+
 def show_kibana_filters():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
+    divide_refunds_frame.pack_forget()
     description_copy_frame.pack_forget()
     kibana_frame.pack(expand=True, fill="both")
     root.geometry("400x720")
@@ -291,6 +306,7 @@ def show_description_copy():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
+    divide_refunds_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack(expand=True, fill="both")
     root.geometry("700x460")
@@ -1792,6 +1808,12 @@ payouts_top.pack(fill="x", pady=(0, 8))
 
 ctk.CTkLabel(payouts_top, text="Payouts", font=ctk.CTkFont(size=20, weight="bold")).pack(side="left")
 ctk.CTkButton(payouts_top, text="Back", width=80, command=show_menu).pack(side="right")
+ctk.CTkButton(
+    payouts_top,
+    text="Divide Refunds",
+    width=120,
+    command=show_divide_refunds,
+).pack(side="right", padx=(0, 8))
 payouts_casinos_progress_wrap = ctk.CTkFrame(payouts_top, fg_color="transparent")
 payouts_casinos_progress_wrap.pack(side="left", fill="x", expand=True, padx=(12, 12))
 payouts_casinos_progress_label = ctk.CTkLabel(
@@ -2444,6 +2466,317 @@ def payouts_on_payout_mode_change(*_):
 
 
 payouts_mode_var.trace_add("write", payouts_on_payout_mode_change)
+
+
+# ------------------ DIVIDE REFUNDS SCREEN ------------------ #
+divide_selected_file = {"path": None, "excel_ok": False, "multiple_games": None}
+divide_all_casinos = []
+divide_ft_selected = set()
+
+divide_outer = ctk.CTkFrame(divide_refunds_frame, fg_color="transparent")
+divide_outer.pack(expand=True, fill="both", padx=20, pady=10)
+
+divide_top = ctk.CTkFrame(divide_outer, fg_color="transparent")
+divide_top.pack(fill="x", pady=(0, 8))
+ctk.CTkLabel(divide_top, text="Divide Refunds", font=ctk.CTkFont(size=20, weight="bold")).pack(
+    side="left"
+)
+ctk.CTkButton(divide_top, text="Back", width=80, command=show_payouts).pack(side="right")
+
+divide_scroll = ctk.CTkScrollableFrame(divide_outer, fg_color="transparent")
+divide_scroll.pack(expand=True, fill="both")
+
+ctk.CTkLabel(divide_scroll, text="Select xlsx file:", font=ctk.CTkFont(weight="bold")).pack(
+    anchor="w", pady=(5, 2)
+)
+divide_file_entry = ctk.CTkEntry(divide_scroll, state="disabled")
+divide_file_entry.pack(fill="x", pady=2)
+
+divide_browse_row = ctk.CTkFrame(divide_scroll, fg_color="transparent")
+divide_browse_row.pack(fill="x", pady=(2, 0))
+
+
+def divide_set_file_entry_text(filepath):
+    divide_file_entry.configure(state="normal")
+    divide_file_entry.delete(0, "end")
+    if filepath:
+        divide_file_entry.insert(0, filepath)
+    divide_file_entry.configure(state="disabled")
+
+
+def divide_update_status():
+    path = divide_selected_file.get("path")
+    if not path:
+        divide_status_label.configure(text="No file selected.", text_color=("gray45", "gray60"))
+        divide_mode_label.configure(text="Detected mode: —")
+        return
+    if divide_selected_file.get("excel_ok"):
+        mode = (
+            "Multiple games"
+            if divide_selected_file.get("multiple_games")
+            else "Single game"
+        )
+        divide_status_label.configure(
+            text=f"Valid file ({len(divide_all_casinos)} casino(s)).",
+            text_color=("#1e7a36", "#3dd068"),
+        )
+        divide_mode_label.configure(text=f"Detected mode: {mode}")
+    else:
+        divide_status_label.configure(
+            text=divide_selected_file.get("error") or "Invalid file.",
+            text_color=("#d7263d", "#ff6b6b"),
+        )
+        divide_mode_label.configure(text="Detected mode: —")
+
+
+def divide_update_ft_summary():
+    divide_ft_summary.configure(text=f"• Funds Transfer: {len(divide_ft_selected)}")
+
+
+def divide_update_action_buttons():
+    ok = bool(divide_selected_file.get("excel_ok")) and len(divide_all_casinos) > 0
+    divide_edit_ft_btn.configure(state="normal" if ok else "disabled")
+    can_run = ok and divide_people_entry.get().strip().isdigit()
+    divide_run_btn.configure(state="normal" if can_run else "disabled")
+
+
+def divide_set_casino_list(casinos):
+    divide_all_casinos.clear()
+    divide_all_casinos.extend(casinos)
+    divide_ft_selected.clear()
+    if casinos:
+        prefs = backend.load_payout_preferences()
+        fk = {refunds.clean_casino_key(x) for x in prefs.get("funds_transfer_casinos", [])}
+        for c in casinos:
+            if refunds.clean_casino_key(c) in fk:
+                divide_ft_selected.add(c)
+    divide_update_ft_summary()
+    divide_update_action_buttons()
+
+
+def divide_recheck_excel_file():
+    path = divide_selected_file.get("path")
+    if not path:
+        divide_selected_file["excel_ok"] = False
+        divide_selected_file["multiple_games"] = None
+        divide_selected_file["error"] = None
+        divide_set_casino_list([])
+        divide_update_status()
+        return
+    multiple, err = refunds.detect_payout_mode(path)
+    if err:
+        divide_selected_file["excel_ok"] = False
+        divide_selected_file["multiple_games"] = None
+        divide_selected_file["error"] = err
+        divide_set_casino_list([])
+    else:
+        divide_selected_file["excel_ok"] = True
+        divide_selected_file["multiple_games"] = multiple
+        divide_selected_file["error"] = None
+        casinos = refunds.scanCasinos(path, require_transaction_ids=multiple)
+        divide_set_casino_list(casinos)
+    divide_update_status()
+    divide_update_action_buttons()
+
+
+def divide_browse():
+    path = filedialog.askopenfilename(
+        title="Select refunds xlsx",
+        filetypes=[("Excel files", "*.xlsx"), ("All files", "*.*")],
+    )
+    if not path:
+        return
+    divide_selected_file["path"] = path
+    divide_set_file_entry_text(path)
+    divide_recheck_excel_file()
+
+
+def divide_open_ft_edit_dialog():
+    if not divide_all_casinos or not divide_selected_file.get("excel_ok"):
+        return
+    win = ctk.CTkToplevel(root)
+    win.title("Funds transfer list")
+    win.geometry("480x480")
+    win.transient(root)
+    win.grab_set()
+
+    scroll = ctk.CTkScrollableFrame(win, height=360)
+    scroll.pack(fill="both", expand=True, padx=12, pady=(12, 8))
+    ctk.CTkLabel(
+        scroll,
+        text="Mark casinos that are funds transfer (split evenly with normal refunds).",
+        wraplength=440,
+        justify="left",
+        anchor="w",
+        font=ctk.CTkFont(size=12),
+    ).pack(anchor="w", pady=(0, 8))
+
+    grid = ctk.CTkFrame(scroll, fg_color="transparent")
+    grid.pack(fill="both", expand=True)
+    grid.grid_columnconfigure(0, weight=1)
+    ctk.CTkLabel(grid, text="Casino", font=ctk.CTkFont(weight="bold")).grid(
+        row=0, column=0, sticky="w", padx=(4, 8), pady=(0, 6)
+    )
+    ctk.CTkLabel(grid, text="Funds transfer", font=ctk.CTkFont(weight="bold")).grid(
+        row=0, column=1, padx=8, pady=(0, 6)
+    )
+
+    ft_vars = {}
+    for row_idx, c in enumerate(divide_all_casinos, start=1):
+        ctk.CTkLabel(grid, text=c, anchor="w").grid(
+            row=row_idx, column=0, sticky="ew", padx=(4, 8), pady=2
+        )
+        fv = ctk.BooleanVar(value=c in divide_ft_selected)
+        ft_vars[c] = fv
+        ctk.CTkCheckBox(grid, text="", variable=fv, width=24).grid(
+            row=row_idx, column=1, padx=8, pady=2
+        )
+
+    btns = ctk.CTkFrame(win, fg_color="transparent")
+    btns.pack(fill="x", padx=12, pady=(0, 12))
+
+    def save_ft():
+        divide_ft_selected.clear()
+        for c, var in ft_vars.items():
+            if var.get():
+                divide_ft_selected.add(c)
+        prefs = backend.load_payout_preferences()
+        backend.save_payout_preferences(
+            sorted(divide_ft_selected),
+            prefs.get("transaction_ids_casinos", []),
+        )
+        divide_update_ft_summary()
+        win.destroy()
+
+    ctk.CTkButton(btns, text="Save", width=100, command=save_ft).pack(side="left", padx=(0, 8))
+    ctk.CTkButton(btns, text="Cancel", width=100, command=win.destroy).pack(side="left")
+
+
+def divide_run():
+    path = divide_selected_file.get("path")
+    if not path or not divide_selected_file.get("excel_ok"):
+        messagebox.showerror("Divide Refunds", "Select a valid xlsx file first.")
+        return
+    raw = divide_people_entry.get().strip()
+    if not raw.isdigit() or int(raw) < 1:
+        messagebox.showerror("Divide Refunds", "Enter how many people to divide for (1 or more).")
+        return
+    try:
+        result = refunds.divide_refunds(
+            path,
+            int(raw),
+            sorted(divide_ft_selected),
+        )
+    except ValueError as e:
+        messagebox.showerror("Divide Refunds", str(e))
+        return
+    except Exception as e:
+        logger.exception("divide_refunds failed: %s", e)
+        messagebox.showerror("Divide Refunds", f"Failed to divide: {e}")
+        return
+
+    mode = "Multiple games" if result["multiple_games"] else "Single game"
+    lines = [
+        f"Mode: {mode}",
+        f"Normal refunds: {result['normal_total']}",
+        f"Funds transfer: {result['ft_total']}",
+        f"Saved {len(result['paths'])} file(s) to:",
+        result["output_dir"],
+        "",
+    ]
+    for i, info in enumerate(result["counts_per_file"], start=1):
+        lines.append(
+            f"Part {i}: {info['total']} total "
+            f"({info['normal']} normal, {info['ft']} FT)"
+        )
+    messagebox.showinfo("Divide Refunds", "\n".join(lines))
+
+
+ctk.CTkButton(divide_browse_row, text="Browse", width=100, command=divide_browse).pack(
+    side="left"
+)
+
+divide_status_label = ctk.CTkLabel(
+    divide_scroll,
+    text="No file selected.",
+    font=ctk.CTkFont(size=12),
+    text_color=("gray45", "gray60"),
+    wraplength=360,
+    justify="left",
+    anchor="w",
+)
+divide_status_label.pack(anchor="w", pady=(8, 2), fill="x")
+
+divide_mode_label = ctk.CTkLabel(
+    divide_scroll,
+    text="Detected mode: —",
+    font=ctk.CTkFont(size=12),
+    anchor="w",
+)
+divide_mode_label.pack(anchor="w", pady=(0, 8))
+
+ctk.CTkLabel(
+    divide_scroll,
+    text="Divide for how many people?",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="w", pady=(5, 2))
+divide_people_entry = ctk.CTkEntry(divide_scroll, width=80)
+divide_people_entry.pack(anchor="w", pady=2)
+divide_people_entry.insert(0, "2")
+
+
+def _divide_on_people_change(*_):
+    divide_update_action_buttons()
+
+
+divide_people_entry.bind("<KeyRelease>", _divide_on_people_change)
+
+divide_ft_frame = ctk.CTkFrame(divide_scroll, fg_color="transparent")
+divide_ft_frame.pack(fill="x", pady=(10, 8))
+ctk.CTkLabel(
+    divide_ft_frame,
+    text="Funds transfer casinos:",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="w")
+divide_ft_summary = ctk.CTkLabel(
+    divide_ft_frame,
+    text="• Funds Transfer: 0",
+    justify="left",
+    anchor="w",
+)
+divide_ft_summary.pack(anchor="w", padx=(10, 0))
+divide_edit_ft_btn = ctk.CTkButton(
+    divide_ft_frame,
+    text="Edit list",
+    corner_radius=20,
+    width=120,
+    state="disabled",
+    command=divide_open_ft_edit_dialog,
+)
+divide_edit_ft_btn.pack(anchor="w", pady=(8, 0))
+
+ctk.CTkLabel(
+    divide_scroll,
+    text=(
+        "Creates separate xlsx files next to the original. "
+        "Normal and funds-transfer rows are split evenly across people, grouped by casino. "
+        "Single-game sheets are named \"Per Game\"."
+    ),
+    font=ctk.CTkFont(size=11),
+    text_color=("gray45", "gray60"),
+    wraplength=360,
+    justify="left",
+    anchor="w",
+).pack(anchor="w", pady=(12, 8), fill="x")
+
+divide_run_btn = ctk.CTkButton(
+    divide_outer,
+    text="Divide",
+    height=36,
+    state="disabled",
+    command=divide_run,
+)
+divide_run_btn.pack(fill="x", pady=(8, 0))
 
 
 # ------------------ INIT ------------------ #
