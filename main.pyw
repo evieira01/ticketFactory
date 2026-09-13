@@ -1807,15 +1807,19 @@ payouts_top = ctk.CTkFrame(payouts_outer, fg_color="transparent")
 payouts_top.pack(fill="x", pady=(0, 8))
 
 ctk.CTkLabel(payouts_top, text="Payouts", font=ctk.CTkFont(size=20, weight="bold")).pack(side="left")
-ctk.CTkButton(payouts_top, text="Back", width=80, command=show_menu).pack(side="right")
+
+payouts_top_btns = ctk.CTkFrame(payouts_top, fg_color="transparent")
+payouts_top_btns.pack(side="right")
+ctk.CTkButton(payouts_top_btns, text="Back", width=80, command=show_menu).pack(side="right")
 ctk.CTkButton(
-    payouts_top,
+    payouts_top_btns,
     text="Divide Refunds",
     width=120,
     command=show_divide_refunds,
 ).pack(side="right", padx=(0, 8))
-payouts_casinos_progress_wrap = ctk.CTkFrame(payouts_top, fg_color="transparent")
-payouts_casinos_progress_wrap.pack(side="left", fill="x", expand=True, padx=(12, 12))
+
+payouts_casinos_progress_wrap = ctk.CTkFrame(payouts_outer, fg_color="transparent")
+# Packed below the title row only while casinos are updating (see payouts_start_casinos_refresh).
 payouts_casinos_progress_label = ctk.CTkLabel(
     payouts_casinos_progress_wrap,
     text="Updating casinos (00:00)",
@@ -1833,7 +1837,7 @@ payouts_casinos_progress_warning = ctk.CTkLabel(
     text="",
     font=ctk.CTkFont(size=10),
     text_color=("orange", "orange"),
-    wraplength=175,
+    wraplength=360,
     justify="left",
     anchor="w",
 )
@@ -1884,7 +1888,7 @@ def payouts_start_casinos_refresh():
     payouts_casinos_fetch_ui["ready"] = False
     payouts_casinos_fetch_ui["started_at"] = time.monotonic()
     payouts_casinos_fetch_ui["warned"] = False
-    payouts_casinos_progress_wrap.pack(side="left", fill="x", expand=True, padx=(12, 12))
+    payouts_casinos_progress_wrap.pack(fill="x", pady=(0, 6), before=payouts_scroll)
     payouts_casinos_progress_label.configure(text="Updating casinos (00:00)")
     payouts_casinos_progress_warning.configure(text="")
     _payouts_stop_casinos_timer()
