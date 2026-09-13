@@ -830,7 +830,10 @@ def _write_divided_workbook(path, header_values, player_rows, sheet_name, casino
 
 def divide_refunds(excel_file, num_people, funds_transfer_casinos, output_dir=None):
     """
-    Split a payout xlsx into num_people workbooks, balancing normal vs funds-transfer rows.
+    Split a payout xlsx into num_people workbooks by casino/wallet.
+
+    One unit = one casino (all of its player rows stay together).
+    Normal casinos and funds-transfer casinos are split evenly across people.
 
     Returns dict:
       paths, multiple_games, normal_total, ft_total, counts_per_file
@@ -864,17 +867,23 @@ def divide_refunds(excel_file, num_people, funds_transfer_casinos, output_dir=No
     if not player_rows:
         raise ValueError("No player refund rows found in the workbook.")
 
-    ft_keys = frozenset(clean_casino_key(c) for c in (funds_transfer_casinos or []) if c)
-    normal_rows = []
-    ft_rows = []
+    # One refund unit = one casino/wallet (keep all player rows for that casino together).
+    by_casino = OrderedDict()
     for pr in player_rows:
-        if clean_casino_key(pr["casino"]) in ft_keys:
-            ft_rows.append(pr)
-        else:
-            normal_rows.append(pr)
+        by_casino.setdefault(pr["casino"], []).append(pr)
 
-    normal_chunks = _split_evenly(normal_rows, n)
-    ft_chunks = _split_evenly(ft_rows, n)
+    ft_keys = frozenset(clean_casino_key(c) for c in (funds_transfer_casinos or []) if c)
+    normal_casinos = []
+    ft_casinos = []
+    for casino, rows in by_casino.items():
+        bucket = {"casino": casino, "rows": rows}
+        if clean_casino_key(casino) in ft_keys:
+            ft_casinos.append(bucket)
+        else:
+            normal_casinos.append(bucket)
+
+    normal_chunks = _split_evenly(normal_casinos, n)
+    ft_chunks = _split_evenly(ft_casinos, n)
 
     src = Path(excel_file)
     out_dir = Path(output_dir) if output_dir else src.parent
@@ -887,12 +896,15 @@ def divide_refunds(excel_file, num_people, funds_transfer_casinos, output_dir=No
     paths = []
     counts_per_file = []
     for i in range(n):
-        combined = list(normal_chunks[i]) + list(ft_chunks[i])
+        assigned = list(normal_chunks[i]) + list(ft_chunks[i])
+        combined_rows = []
+        for bucket in assigned:
+            combined_rows.extend(bucket["rows"])
         out_path = out_dir / f"{stem}_divided_{i + 1}.xlsx"
         _write_divided_workbook(
             str(out_path),
             header_values,
-            combined,
+            combined_rows,
             sheet_name,
             casino_col,
             max_col,
@@ -903,11 +915,11 @@ def divide_refunds(excel_file, num_people, funds_transfer_casinos, output_dir=No
                 "path": str(out_path),
                 "normal": len(normal_chunks[i]),
                 "ft": len(ft_chunks[i]),
-                "total": len(combined),
+                "total": len(assigned),
             }
         )
         logger.info(
-            "Divide refunds part %d/%d → %s (normal=%d ft=%d)",
+            "Divide refunds part %d/%d → %s (normal casinos=%d ft casinos=%d)",
             i + 1,
             n,
             out_path,
@@ -918,8 +930,8 @@ def divide_refunds(excel_file, num_people, funds_transfer_casinos, output_dir=No
     return {
         "paths": paths,
         "multiple_games": multiple_games,
-        "normal_total": len(normal_rows),
-        "ft_total": len(ft_rows),
+        "normal_total": len(normal_casinos),
+        "ft_total": len(ft_casinos),
         "counts_per_file": counts_per_file,
         "output_dir": str(out_dir),
     }
