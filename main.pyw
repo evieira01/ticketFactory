@@ -1807,15 +1807,19 @@ payouts_top = ctk.CTkFrame(payouts_outer, fg_color="transparent")
 payouts_top.pack(fill="x", pady=(0, 8))
 
 ctk.CTkLabel(payouts_top, text="Payouts", font=ctk.CTkFont(size=20, weight="bold")).pack(side="left")
-ctk.CTkButton(payouts_top, text="Back", width=80, command=show_menu).pack(side="right")
+
+payouts_top_btns = ctk.CTkFrame(payouts_top, fg_color="transparent")
+payouts_top_btns.pack(side="right")
+ctk.CTkButton(payouts_top_btns, text="Back", width=80, command=show_menu).pack(side="right")
 ctk.CTkButton(
-    payouts_top,
+    payouts_top_btns,
     text="Divide Refunds",
     width=120,
     command=show_divide_refunds,
 ).pack(side="right", padx=(0, 8))
-payouts_casinos_progress_wrap = ctk.CTkFrame(payouts_top, fg_color="transparent")
-payouts_casinos_progress_wrap.pack(side="left", fill="x", expand=True, padx=(12, 12))
+
+# Below the title row while casinos update (packed with after=payouts_top — not before=scroll).
+payouts_casinos_progress_wrap = ctk.CTkFrame(payouts_outer, fg_color="transparent")
 payouts_casinos_progress_label = ctk.CTkLabel(
     payouts_casinos_progress_wrap,
     text="Updating casinos (00:00)",
@@ -1833,7 +1837,7 @@ payouts_casinos_progress_warning = ctk.CTkLabel(
     text="",
     font=ctk.CTkFont(size=10),
     text_color=("orange", "orange"),
-    wraplength=175,
+    wraplength=360,
     justify="left",
     anchor="w",
 )
@@ -1884,7 +1888,7 @@ def payouts_start_casinos_refresh():
     payouts_casinos_fetch_ui["ready"] = False
     payouts_casinos_fetch_ui["started_at"] = time.monotonic()
     payouts_casinos_fetch_ui["warned"] = False
-    payouts_casinos_progress_wrap.pack(side="left", fill="x", expand=True, padx=(12, 12))
+    payouts_casinos_progress_wrap.pack(fill="x", pady=(0, 6), after=payouts_top)
     payouts_casinos_progress_label.configure(text="Updating casinos (00:00)")
     payouts_casinos_progress_warning.configure(text="")
     _payouts_stop_casinos_timer()
@@ -2604,7 +2608,7 @@ def divide_open_ft_edit_dialog():
     scroll.pack(fill="both", expand=True, padx=12, pady=(12, 8))
     ctk.CTkLabel(
         scroll,
-        text="Mark casinos that are funds transfer (split evenly with normal refunds).",
+        text="Mark casinos that are funds transfer (split evenly with normal casinos).",
         wraplength=440,
         justify="left",
         anchor="w",
@@ -2678,15 +2682,15 @@ def divide_run():
     mode = "Multiple games" if result["multiple_games"] else "Single game"
     lines = [
         f"Mode: {mode}",
-        f"Normal refunds: {result['normal_total']}",
-        f"Funds transfer: {result['ft_total']}",
+        f"Normal casinos: {result['normal_total']}",
+        f"Funds transfer casinos: {result['ft_total']}",
         f"Saved {len(result['paths'])} file(s) to:",
         result["output_dir"],
         "",
     ]
     for i, info in enumerate(result["counts_per_file"], start=1):
         lines.append(
-            f"Part {i}: {info['total']} total "
+            f"Part {i}: {info['total']} casino(s) "
             f"({info['normal']} normal, {info['ft']} FT)"
         )
     messagebox.showinfo("Divide Refunds", "\n".join(lines))
@@ -2759,7 +2763,8 @@ ctk.CTkLabel(
     divide_scroll,
     text=(
         "Creates separate xlsx files next to the original. "
-        "Normal and funds-transfer rows are split evenly across people, grouped by casino. "
+        "Each casino/wallet stays together. Normal and funds-transfer casinos "
+        "are split evenly across people. "
         "Single-game sheets are named \"Per Game\"."
     ),
     font=ctk.CTkFont(size=11),
