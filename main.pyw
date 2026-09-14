@@ -1332,8 +1332,10 @@ def _cc_limits_build_url(
         ("pbResolution", "NOT_AFFECTED"),
         ("issue", _cc_limits_issue_for_shuffle(shuffle_type)),
         ("cardColor", card_color),
-        ("description", description),
     ]
+    if shuffle_type == "SHUFFLE_BY_SH":
+        params.append(("reportedBy", "OTHER"))
+    params.append(("description", description))
     return f"{_CC_HELPDESK_BASE}?{urlencode(params)}"
 
 
