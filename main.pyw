@@ -1,6 +1,7 @@
 import customtkinter as ctk
 from tkinter import Listbox, Scrollbar, filedialog, messagebox
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
 import os
 import sys
 import threading
@@ -73,6 +74,7 @@ menu_frame = ctk.CTkFrame(root, fg_color="transparent")
 downtime_frame = ctk.CTkFrame(root, fg_color="transparent")
 payouts_frame = ctk.CTkFrame(root, fg_color="transparent")
 divide_refunds_frame = ctk.CTkFrame(root, fg_color="transparent")
+cc_limits_frame = ctk.CTkFrame(root, fg_color="transparent")
 kibana_frame = ctk.CTkFrame(root, fg_color="transparent")
 description_copy_frame = ctk.CTkFrame(root, fg_color="transparent")
 
@@ -253,6 +255,7 @@ def show_menu():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
+    cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     menu_frame.pack(expand=True, fill="both")
@@ -265,6 +268,7 @@ def show_downtimes():
     menu_frame.pack_forget()
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
+    cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     downtime_frame.pack(expand=True, fill="both")
@@ -275,6 +279,7 @@ def show_payouts():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     divide_refunds_frame.pack_forget()
+    cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     payouts_frame.pack(expand=True, fill="both")
@@ -286,10 +291,24 @@ def show_divide_refunds():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
+    cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     divide_refunds_frame.pack(expand=True, fill="both")
-    root.geometry("420x560")
+    root.geometry("420x400")
+
+
+def show_cc_limits():
+    menu_frame.pack_forget()
+    downtime_frame.pack_forget()
+    payouts_frame.pack_forget()
+    divide_refunds_frame.pack_forget()
+    kibana_frame.pack_forget()
+    description_copy_frame.pack_forget()
+    cc_limits_frame.pack(expand=True, fill="both")
+    root.geometry("400x480")
+    cc_limits_time_entry.delete(0, "end")
+    cc_limits_time_entry.insert(0, datetime.now(timezone.utc).strftime(_CC_UTC_FMT))
 
 
 def show_kibana_filters():
@@ -297,6 +316,7 @@ def show_kibana_filters():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
+    cc_limits_frame.pack_forget()
     description_copy_frame.pack_forget()
     kibana_frame.pack(expand=True, fill="both")
     root.geometry("400x720")
@@ -307,6 +327,7 @@ def show_description_copy():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
+    cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack(expand=True, fill="both")
     root.geometry("700x460")
@@ -1150,14 +1171,214 @@ pat_button = ctk.CTkButton(menu_content, text="PAT", width=88, command=open_pat_
 pat_button.pack(pady=(0, 14))
 
 _MENU_BTN = {"width": 180, "height": 36, "font": ctk.CTkFont(size=14, weight="bold")}
+_MENU_BTN_HALF = {"width": 86, "height": 36, "font": ctk.CTkFont(size=13, weight="bold")}
 
 menu_subtitle = ctk.CTkLabel(menu_content, text="Choose a module:", font=ctk.CTkFont(size=14))
 menu_subtitle.pack(pady=(0, 6))
 
-ctk.CTkButton(menu_content, text="Payouts", command=show_payouts, **_MENU_BTN).pack(pady=6)
-ctk.CTkButton(menu_content, text="Maintenance", command=show_downtimes, **_MENU_BTN).pack(pady=6)
+menu_payouts_maint_row = ctk.CTkFrame(menu_content, fg_color="transparent")
+menu_payouts_maint_row.pack(pady=6)
+ctk.CTkButton(
+    menu_payouts_maint_row, text="Payouts", command=show_payouts, **_MENU_BTN_HALF
+).pack(side="left", padx=(0, 4))
+ctk.CTkButton(
+    menu_payouts_maint_row, text="Maintenance", command=show_downtimes, **_MENU_BTN_HALF
+).pack(side="left", padx=(4, 0))
+ctk.CTkButton(menu_content, text="CC Limits", command=show_cc_limits, **_MENU_BTN).pack(pady=6)
 ctk.CTkButton(menu_content, text="Kibana", command=show_kibana_filters, **_MENU_BTN).pack(pady=6)
 ctk.CTkButton(menu_content, text="Description copy", command=show_description_copy, **_MENU_BTN).pack(pady=6)
+
+
+# ------------------ CC LIMITS SCREEN ------------------ #
+_CC_HELPDESK_BASE = "https://helpdesk.evolution.com/ticket/add"
+_CC_COLOR_OFF = ("gray75", "gray30")
+_CC_COLOR_OFF_HOVER = ("gray65", "gray40")
+_CC_BLUE_ON = ("#1F6AA5", "#1F6AA5")
+_CC_BLUE_ON_HOVER = ("#144870", "#144870")
+_CC_RED_ON = ("#c62828", "#c62828")
+_CC_RED_ON_HOVER = ("#8e1b1b", "#8e1b1b")
+
+cc_limits_outer = ctk.CTkFrame(cc_limits_frame, fg_color="transparent")
+cc_limits_outer.pack(expand=True, fill="both", padx=20, pady=10)
+
+cc_limits_top = ctk.CTkFrame(cc_limits_outer, fg_color="transparent")
+cc_limits_top.pack(fill="x", pady=(0, 12))
+ctk.CTkLabel(cc_limits_top, text="CC Limits", font=ctk.CTkFont(size=20, weight="bold")).pack(
+    side="left"
+)
+ctk.CTkButton(cc_limits_top, text="Back", width=80, command=show_menu).pack(side="right")
+
+ctk.CTkLabel(cc_limits_outer, text="Shuffle by", font=ctk.CTkFont(weight="bold")).pack(
+    anchor="w", pady=(4, 2)
+)
+cc_limits_shuffle_var = ctk.StringVar(value="GP")
+ctk.CTkSegmentedButton(
+    cc_limits_outer,
+    values=["GP", "Shuffler"],
+    variable=cc_limits_shuffle_var,
+    width=220,
+).pack(anchor="w", pady=(0, 10))
+
+_CC_UTC_FMT = "%Y-%m-%d %H:%M:%S UTC"
+
+ctk.CTkLabel(cc_limits_outer, text="Date / time (UTC)", font=ctk.CTkFont(weight="bold")).pack(
+    anchor="w", pady=(4, 2)
+)
+cc_limits_time_entry = ctk.CTkEntry(
+    cc_limits_outer,
+    placeholder_text="YYYY-MM-DD HH:MM:SS UTC",
+)
+cc_limits_time_entry.pack(fill="x", pady=(0, 10))
+cc_limits_time_entry.insert(0, datetime.now(timezone.utc).strftime(_CC_UTC_FMT))
+
+ctk.CTkLabel(cc_limits_outer, text="Table number", font=ctk.CTkFont(weight="bold")).pack(
+    anchor="w", pady=(4, 2)
+)
+cc_limits_table_entry = ctk.CTkEntry(cc_limits_outer, placeholder_text="e.g. 1201")
+cc_limits_table_entry.pack(fill="x", pady=(0, 10))
+
+ctk.CTkLabel(cc_limits_outer, text="Cards played", font=ctk.CTkFont(weight="bold")).pack(
+    anchor="w", pady=(4, 2)
+)
+cc_limits_amount_entry = ctk.CTkEntry(cc_limits_outer, placeholder_text="e.g. 252")
+cc_limits_amount_entry.pack(fill="x", pady=(0, 10))
+
+ctk.CTkLabel(cc_limits_outer, text="Card color", font=ctk.CTkFont(weight="bold")).pack(
+    anchor="w", pady=(4, 2)
+)
+cc_limits_color_var = ctk.StringVar(value="BLUE")
+cc_limits_color_row = ctk.CTkFrame(cc_limits_outer, fg_color="transparent")
+cc_limits_color_row.pack(fill="x", pady=(0, 14))
+
+
+def _cc_limits_refresh_color_buttons():
+    selected = cc_limits_color_var.get()
+    if selected == "BLUE":
+        cc_limits_blue_btn.configure(fg_color=_CC_BLUE_ON, hover_color=_CC_BLUE_ON_HOVER, text_color="white")
+        cc_limits_red_btn.configure(fg_color=_CC_COLOR_OFF, hover_color=_CC_COLOR_OFF_HOVER, text_color=("gray10", "gray90"))
+    else:
+        cc_limits_red_btn.configure(fg_color=_CC_RED_ON, hover_color=_CC_RED_ON_HOVER, text_color="white")
+        cc_limits_blue_btn.configure(fg_color=_CC_COLOR_OFF, hover_color=_CC_COLOR_OFF_HOVER, text_color=("gray10", "gray90"))
+
+
+def _cc_limits_set_color(color: str):
+    cc_limits_color_var.set(color)
+    _cc_limits_refresh_color_buttons()
+
+
+cc_limits_blue_btn = ctk.CTkButton(
+    cc_limits_color_row,
+    text="Blue",
+    width=100,
+    height=34,
+    command=lambda: _cc_limits_set_color("BLUE"),
+)
+cc_limits_blue_btn.pack(side="left", padx=(0, 8))
+cc_limits_red_btn = ctk.CTkButton(
+    cc_limits_color_row,
+    text="Red",
+    width=100,
+    height=34,
+    command=lambda: _cc_limits_set_color("RED"),
+)
+cc_limits_red_btn.pack(side="left")
+_cc_limits_refresh_color_buttons()
+
+
+def _cc_limits_shuffle_type() -> str:
+    return "SHUFFLE_BY_GP" if cc_limits_shuffle_var.get() == "GP" else "SUFFLE_BY_SH"
+
+
+def _cc_limits_parse_utc(raw: str) -> datetime | None:
+    text = (raw or "").strip()
+    if not text:
+        return None
+    for fmt in (_CC_UTC_FMT, "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ"):
+        try:
+            dt = datetime.strptime(text, fmt)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc)
+        except ValueError:
+            continue
+    return None
+
+
+def _cc_limits_iso_z(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def _cc_limits_build_url(
+    table_core_id: str,
+    amount: int,
+    card_color: str,
+    shuffle_type: str,
+    game_time: datetime,
+) -> str:
+    settled = game_time + timedelta(seconds=18)
+    description = f"CC was placed incorrectly exceeding limit. Cards played {amount}."
+    params = {
+        "gameTime": _cc_limits_iso_z(game_time),
+        "isAggregatedView": "false",
+        "settledAfter": _cc_limits_iso_z(settled),
+        "tableCoreId": table_core_id,
+        "type": shuffle_type,
+        "gamesAffected": "false",
+        "pbResolution": "NOT_AFFECTED",
+        "issue": "314",
+        "cardColor": card_color,
+        "description": description,
+    }
+    return f"{_CC_HELPDESK_BASE}?{urlencode(params)}"
+
+
+def cc_limits_open_ticket():
+    table_num = cc_limits_table_entry.get().strip()
+    if not table_num:
+        messagebox.showerror("CC Limits", "Enter a table number.")
+        return
+    game_time = _cc_limits_parse_utc(cc_limits_time_entry.get())
+    if game_time is None:
+        messagebox.showerror(
+            "CC Limits",
+            "Enter date/time as YYYY-MM-DD HH:MM:SS UTC.",
+        )
+        return
+    amount_raw = cc_limits_amount_entry.get().strip()
+    if not amount_raw.isdigit() or int(amount_raw) < 1:
+        messagebox.showerror("CC Limits", "Enter cards played as a positive whole number.")
+        return
+    table_core_id = backend.getTableInsightId(table_num)
+    if not table_core_id:
+        messagebox.showerror(
+            "CC Limits",
+            f"Table {table_num} not found in tables.csv, or it has no ID.\n"
+            "Select locations and run Update on the main menu first.",
+        )
+        return
+    color = cc_limits_color_var.get()
+    shuffle_type = _cc_limits_shuffle_type()
+    url = _cc_limits_build_url(
+        table_core_id, int(amount_raw), color, shuffle_type, game_time
+    )
+    logger.info(
+        "Opening CC Limits helpdesk ticket table=%s coreId=%s type=%s color=%s amount=%s time=%s",
+        table_num,
+        table_core_id,
+        shuffle_type,
+        color,
+        amount_raw,
+        _cc_limits_iso_z(game_time),
+    )
+    webbrowser.open_new_tab(url)
+
+
+ctk.CTkButton(
+    cc_limits_outer,
+    text="Open Helpdesk Ticket",
+    height=36,
+    command=cc_limits_open_ticket,
+).pack(fill="x", pady=(8, 0))
 
 
 # ------------------ DESCRIPTION COPY SCREEN LAYOUT ------------------ #
@@ -2487,8 +2708,8 @@ ctk.CTkLabel(divide_top, text="Divide Refunds", font=ctk.CTkFont(size=20, weight
 )
 ctk.CTkButton(divide_top, text="Back", width=80, command=show_payouts).pack(side="right")
 
-divide_scroll = ctk.CTkScrollableFrame(divide_outer, fg_color="transparent")
-divide_scroll.pack(expand=True, fill="both")
+divide_scroll = ctk.CTkFrame(divide_outer, fg_color="transparent")
+divide_scroll.pack(fill="both", expand=True)
 
 ctk.CTkLabel(divide_scroll, text="Select xlsx file:", font=ctk.CTkFont(weight="bold")).pack(
     anchor="w", pady=(5, 2)
@@ -2758,21 +2979,6 @@ divide_edit_ft_btn = ctk.CTkButton(
     command=divide_open_ft_edit_dialog,
 )
 divide_edit_ft_btn.pack(anchor="w", pady=(8, 0))
-
-ctk.CTkLabel(
-    divide_scroll,
-    text=(
-        "Creates separate xlsx files next to the original. "
-        "Each casino/wallet stays together. Normal and funds-transfer casinos "
-        "are split evenly across people. "
-        "Single-game sheets are named \"Per Game\"."
-    ),
-    font=ctk.CTkFont(size=11),
-    text_color=("gray45", "gray60"),
-    wraplength=360,
-    justify="left",
-    anchor="w",
-).pack(anchor="w", pady=(12, 8), fill="x")
 
 divide_run_btn = ctk.CTkButton(
     divide_outer,
