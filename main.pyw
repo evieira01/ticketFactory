@@ -1286,7 +1286,11 @@ _cc_limits_refresh_color_buttons()
 
 
 def _cc_limits_shuffle_type() -> str:
-    return "SHUFFLE_BY_GP" if cc_limits_shuffle_var.get() == "GP" else "SUFFLE_BY_SH"
+    return "SHUFFLE_BY_GP" if cc_limits_shuffle_var.get() == "GP" else "SHUFFLE_BY_SH"
+
+
+def _cc_limits_issue_for_shuffle(shuffle_type: str) -> str:
+    return "314" if shuffle_type == "SHUFFLE_BY_GP" else "282"
 
 
 def _cc_limits_parse_utc(raw: str) -> datetime | None:
@@ -1317,18 +1321,19 @@ def _cc_limits_build_url(
 ) -> str:
     settled = game_time + timedelta(seconds=18)
     description = f"CC was placed incorrectly exceeding limit. Cards played {amount}."
-    params = {
-        "gameTime": _cc_limits_iso_z(game_time),
-        "isAggregatedView": "false",
-        "settledAfter": _cc_limits_iso_z(settled),
-        "tableCoreId": table_core_id,
-        "type": shuffle_type,
-        "gamesAffected": "false",
-        "pbResolution": "NOT_AFFECTED",
-        "issue": "314",
-        "cardColor": card_color,
-        "description": description,
-    }
+    # Keep type first to match helpdesk link order.
+    params = [
+        ("type", shuffle_type),
+        ("gameTime", _cc_limits_iso_z(game_time)),
+        ("isAggregatedView", "false"),
+        ("settledAfter", _cc_limits_iso_z(settled)),
+        ("tableCoreId", table_core_id),
+        ("gamesAffected", "false"),
+        ("pbResolution", "NOT_AFFECTED"),
+        ("issue", _cc_limits_issue_for_shuffle(shuffle_type)),
+        ("cardColor", card_color),
+        ("description", description),
+    ]
     return f"{_CC_HELPDESK_BASE}?{urlencode(params)}"
 
 
