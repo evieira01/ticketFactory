@@ -75,6 +75,7 @@ downtime_frame = ctk.CTkFrame(root, fg_color="transparent")
 payouts_frame = ctk.CTkFrame(root, fg_color="transparent")
 divide_refunds_frame = ctk.CTkFrame(root, fg_color="transparent")
 cc_limits_frame = ctk.CTkFrame(root, fg_color="transparent")
+tickets_menu_frame = ctk.CTkFrame(root, fg_color="transparent")
 kibana_frame = ctk.CTkFrame(root, fg_color="transparent")
 description_copy_frame = ctk.CTkFrame(root, fg_color="transparent")
 
@@ -255,6 +256,7 @@ def show_menu():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
+    tickets_menu_frame.pack_forget()
     cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
@@ -268,6 +270,7 @@ def show_downtimes():
     menu_frame.pack_forget()
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
+    tickets_menu_frame.pack_forget()
     cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
@@ -279,6 +282,7 @@ def show_payouts():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     divide_refunds_frame.pack_forget()
+    tickets_menu_frame.pack_forget()
     cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
@@ -291,6 +295,7 @@ def show_divide_refunds():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
+    tickets_menu_frame.pack_forget()
     cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
@@ -298,11 +303,25 @@ def show_divide_refunds():
     root.geometry("420x400")
 
 
+def show_tickets_menu():
+    menu_frame.pack_forget()
+    downtime_frame.pack_forget()
+    payouts_frame.pack_forget()
+    divide_refunds_frame.pack_forget()
+    cc_limits_frame.pack_forget()
+    kibana_frame.pack_forget()
+    description_copy_frame.pack_forget()
+    tickets_menu_frame.pack(expand=True, fill="both")
+    root.geometry("400x380")
+    tickets_refresh_gps_status()
+
+
 def show_cc_limits():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
+    tickets_menu_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     cc_limits_frame.pack(expand=True, fill="both")
@@ -316,6 +335,7 @@ def show_kibana_filters():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
+    tickets_menu_frame.pack_forget()
     cc_limits_frame.pack_forget()
     description_copy_frame.pack_forget()
     kibana_frame.pack(expand=True, fill="both")
@@ -327,6 +347,7 @@ def show_description_copy():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
+    tickets_menu_frame.pack_forget()
     cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack(expand=True, fill="both")
@@ -1184,9 +1205,96 @@ ctk.CTkButton(
 ctk.CTkButton(
     menu_payouts_maint_row, text="Maintenance", command=show_downtimes, **_MENU_BTN_HALF
 ).pack(side="left", padx=(4, 0))
-ctk.CTkButton(menu_content, text="CC Limits", command=show_cc_limits, **_MENU_BTN).pack(pady=6)
+ctk.CTkButton(menu_content, text="Tickets", command=show_tickets_menu, **_MENU_BTN).pack(pady=6)
 ctk.CTkButton(menu_content, text="Kibana", command=show_kibana_filters, **_MENU_BTN).pack(pady=6)
 ctk.CTkButton(menu_content, text="Description copy", command=show_description_copy, **_MENU_BTN).pack(pady=6)
+
+
+# ------------------ TICKETS MENU ------------------ #
+tickets_menu_outer = ctk.CTkFrame(tickets_menu_frame, fg_color="transparent")
+tickets_menu_outer.pack(expand=True, fill="both", padx=20, pady=10)
+
+tickets_menu_top = ctk.CTkFrame(tickets_menu_outer, fg_color="transparent")
+tickets_menu_top.pack(fill="x", pady=(0, 16))
+ctk.CTkLabel(tickets_menu_top, text="Tickets", font=ctk.CTkFont(size=20, weight="bold")).pack(
+    side="left"
+)
+ctk.CTkButton(tickets_menu_top, text="Back", width=80, command=show_menu).pack(side="right")
+
+ctk.CTkLabel(
+    tickets_menu_outer,
+    text="Choose a ticket type:",
+    font=ctk.CTkFont(size=14),
+).pack(pady=(20, 8))
+ctk.CTkButton(
+    tickets_menu_outer,
+    text="CC Limits",
+    command=show_cc_limits,
+    **_MENU_BTN,
+).pack(pady=6)
+
+tickets_gps_status = ctk.CTkLabel(
+    tickets_menu_outer,
+    text="GPs: —",
+    font=ctk.CTkFont(size=12),
+    text_color=("gray45", "gray60"),
+    anchor="w",
+)
+tickets_gps_status.pack(anchor="w", pady=(18, 4), fill="x")
+tickets_gps_fetch_ui = {"busy": False}
+
+
+def tickets_refresh_gps_status():
+    count = fetch.count_gps_csv()
+    mtime = fetch.format_gps_csv_mtime()
+    if count > 0 and mtime:
+        tickets_gps_status.configure(text=f"GPs: {count} · last update {mtime}")
+    elif count > 0:
+        tickets_gps_status.configure(text=f"GPs: {count}")
+    else:
+        tickets_gps_status.configure(text="GPs: none fetched yet")
+
+
+def tickets_fetch_gps_click():
+    if tickets_gps_fetch_ui["busy"]:
+        return
+    tickets_gps_fetch_ui["busy"] = True
+    tickets_fetch_gps_btn.configure(state="disabled", text="Waiting for login…")
+    tickets_gps_status.configure(
+        text="GPs: browser opened — log into helpdesk, then wait…"
+    )
+
+    def work():
+        count, err = -1, "Unknown error"
+        try:
+            count, err = fetch.fetchHelpdeskGPs()
+        except Exception as e:
+            logger.exception("Fetch GPs failed: %s", e)
+            count, err = -1, str(e)
+
+        def finish():
+            tickets_gps_fetch_ui["busy"] = False
+            tickets_fetch_gps_btn.configure(state="normal", text="Fetch GPs")
+            if count < 0:
+                tickets_refresh_gps_status()
+                messagebox.showerror("Fetch GPs", err or "Failed to fetch GPs.")
+            else:
+                tickets_refresh_gps_status()
+                messagebox.showinfo("Fetch GPs", f"Saved {count} GP(s) to gps.csv.")
+
+        root.after(0, finish)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+tickets_fetch_gps_btn = ctk.CTkButton(
+    tickets_menu_outer,
+    text="Fetch GPs",
+    command=tickets_fetch_gps_click,
+    **_MENU_BTN,
+)
+tickets_fetch_gps_btn.pack(pady=6)
+tickets_refresh_gps_status()
 
 
 # ------------------ CC LIMITS SCREEN ------------------ #
@@ -1206,7 +1314,7 @@ cc_limits_top.pack(fill="x", pady=(0, 12))
 ctk.CTkLabel(cc_limits_top, text="CC Limits", font=ctk.CTkFont(size=20, weight="bold")).pack(
     side="left"
 )
-ctk.CTkButton(cc_limits_top, text="Back", width=80, command=show_menu).pack(side="right")
+ctk.CTkButton(cc_limits_top, text="Back", width=80, command=show_tickets_menu).pack(side="right")
 
 ctk.CTkLabel(cc_limits_outer, text="Shuffle by", font=ctk.CTkFont(weight="bold")).pack(
     anchor="w", pady=(4, 2)

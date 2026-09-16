@@ -2,13 +2,18 @@ import requests
 import csv
 import logging
 import os
+import re
 import time
+from html.parser import HTMLParser
+from html import unescape
 
 logger = logging.getLogger(__name__)
 logger.debug("FETCH_TABLES module loaded")
 
 # --- Configuration ---
 BASE_URL       = "https://jira.evolution.com"
+HELPDESK_BASE  = "https://helpdesk.evolution.com"
+HELPDESK_GP_URL = f"{HELPDESK_BASE}/ticket/add?type=SHUFFLE_BY_SH"
 FACTORY_FOLDER = f"{os.path.expanduser('~/Documents')}/factory"
 
 # --- Attribute IDs ---
@@ -317,3 +322,184 @@ def fetchCasinos(pat: str) -> None:
         headers=["BODATA Key", "Name"],
         rows=rows,
     )
+
+
+def gps_csv_path() -> str:
+    """Absolute path to the exported helpdesk GPs CSV."""
+    return os.path.join(FACTORY_FOLDER, "gps.csv")
+
+
+def format_gps_csv_mtime() -> str | None:
+    """Local date-time string from gps.csv modification time, or None if missing."""
+    p = gps_csv_path()
+    try:
+        if not os.path.isfile(p):
+            return None
+        from datetime import datetime
+
+        return datetime.fromtimestamp(os.path.getmtime(p)).strftime("%Y-%m-%d %H:%M:%S")
+    except OSError:
+        return None
+
+
+def count_gps_csv() -> int:
+    path = gps_csv_path()
+    if not os.path.isfile(path):
+        return 0
+    try:
+        with open(path, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            return sum(1 for row in reader if str(row.get("Id", "")).strip())
+    except OSError:
+        return 0
+
+
+class _DealerSelectParser(HTMLParser):
+    """Extract option value/text pairs from select#dealer."""
+
+    def __init__(self):
+        super().__init__()
+        self.in_dealer = False
+        self.capture_option = False
+        self.current_value = ""
+        self.text_parts: list[str] = []
+        self.dealers: list[tuple[str, str]] = []
+
+    def handle_starttag(self, tag, attrs):
+        ad = dict(attrs)
+        if tag == "select" and ad.get("id") == "dealer":
+            self.in_dealer = True
+            return
+        if self.in_dealer and tag == "option":
+            self.capture_option = True
+            self.current_value = (ad.get("value") or "").strip()
+            self.text_parts = []
+
+    def handle_endtag(self, tag):
+        if tag == "select" and self.in_dealer:
+            self.in_dealer = False
+            return
+        if tag == "option" and self.capture_option:
+            name = unescape("".join(self.text_parts)).strip()
+            name = re.sub(r"\s+", " ", name)
+            if self.current_value and name:
+                self.dealers.append((self.current_value, name))
+            self.capture_option = False
+            self.current_value = ""
+            self.text_parts = []
+
+    def handle_data(self, data):
+        if self.capture_option:
+            self.text_parts.append(data)
+
+
+def parse_helpdesk_dealer_options(html: str) -> list[tuple[str, str]]:
+    parser = _DealerSelectParser()
+    parser.feed(html or "")
+    seen = set()
+    out = []
+    for dealer_id, name in parser.dealers:
+        if dealer_id in seen:
+            continue
+        seen.add(dealer_id)
+        out.append((dealer_id, name))
+    return out
+
+
+_HELPDESK_GP_LOGIN_TIMEOUT_S = 600
+
+
+def _dealers_from_selenium_driver(driver) -> list[tuple[str, str]]:
+    from selenium.webdriver.common.by import By
+
+    options = driver.find_elements(By.CSS_SELECTOR, "select#dealer option")
+    dealers = []
+    seen = set()
+    for opt in options:
+        dealer_id = (opt.get_attribute("value") or "").strip()
+        name = re.sub(r"\s+", " ", (opt.text or "").strip())
+        if not dealer_id or not name or dealer_id in seen:
+            continue
+        seen.add(dealer_id)
+        dealers.append((dealer_id, name))
+    if dealers:
+        return dealers
+    return parse_helpdesk_dealer_options(driver.page_source or "")
+
+
+def fetchHelpdeskGPs() -> tuple[int, str]:
+    """
+    Open a browser window to the helpdesk form, wait for the user to log in,
+    then read GP/dealer options and write gps.csv.
+
+    Returns (count, error_message). count is -1 on failure.
+    """
+    logger.info("Starting interactive fetchHelpdeskGPs from %s", HELPDESK_GP_URL)
+    try:
+        from selenium import webdriver
+        from selenium.common.exceptions import TimeoutException, WebDriverException
+        from selenium.webdriver.chrome.options import Options
+        from selenium.webdriver.common.by import By
+        from selenium.webdriver.support.ui import WebDriverWait
+    except ImportError:
+        return -1, "Missing package selenium. Run: pip install selenium"
+
+    options = Options()
+    options.add_argument("--start-maximized")
+    driver = None
+    try:
+        try:
+            driver = webdriver.Chrome(options=options)
+        except WebDriverException as e:
+            logger.warning("Chrome WebDriver failed (%s); trying Edge", e)
+            try:
+                from selenium.webdriver.edge.options import Options as EdgeOptions
+
+                edge_opts = EdgeOptions()
+                edge_opts.add_argument("--start-maximized")
+                driver = webdriver.Edge(options=edge_opts)
+            except WebDriverException as e2:
+                logger.exception("Could not start Chrome or Edge WebDriver")
+                return -1, f"Could not open browser (install Chrome or Edge). {e2}"
+
+        driver.get(HELPDESK_GP_URL)
+        logger.info(
+            "Waiting up to %ss for helpdesk dealer list after login",
+            _HELPDESK_GP_LOGIN_TIMEOUT_S,
+        )
+
+        def _dealer_list_ready(drv) -> bool:
+            try:
+                opts = drv.find_elements(By.CSS_SELECTOR, "select#dealer option")
+                return any((o.get_attribute("value") or "").strip() for o in opts)
+            except Exception:
+                return False
+
+        try:
+            WebDriverWait(driver, _HELPDESK_GP_LOGIN_TIMEOUT_S).until(_dealer_list_ready)
+        except TimeoutException:
+            return -1, (
+                "Timed out waiting for the GP list. "
+                "Log into helpdesk in the opened browser window, then try again."
+            )
+
+        dealers = _dealers_from_selenium_driver(driver)
+        if not dealers:
+            return -1, "Dealer list loaded but no GP options were found."
+
+        _write_csv(
+            filename=gps_csv_path(),
+            headers=["Id", "Name"],
+            rows=[[dealer_id, name] for dealer_id, name in dealers],
+        )
+        logger.info("fetchHelpdeskGPs complete — %d GP(s)", len(dealers))
+        return len(dealers), ""
+    except WebDriverException as e:
+        logger.exception("fetchHelpdeskGPs browser error: %s", e)
+        return -1, f"Browser error: {e}"
+    finally:
+        if driver is not None:
+            try:
+                driver.quit()
+            except Exception:
+                pass
