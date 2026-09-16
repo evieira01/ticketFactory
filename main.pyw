@@ -1265,12 +1265,12 @@ def tickets_fetch_gps_click():
     )
 
     def work():
-        count, err = -1, "Unknown error"
+        count, err, xlsx_path = -1, "Unknown error", ""
         try:
-            count, err = fetch.fetchHelpdeskGPs()
+            count, err, xlsx_path = fetch.fetchHelpdeskGPs()
         except Exception as e:
             logger.exception("Fetch GPs failed: %s", e)
-            count, err = -1, str(e)
+            count, err, xlsx_path = -1, str(e), ""
 
         def finish():
             tickets_gps_fetch_ui["busy"] = False
@@ -1280,7 +1280,10 @@ def tickets_fetch_gps_click():
                 messagebox.showerror("Fetch GPs", err or "Failed to fetch GPs.")
             else:
                 tickets_refresh_gps_status()
-                messagebox.showinfo("Fetch GPs", f"Saved {count} GP(s) to gps.csv.")
+                messagebox.showinfo(
+                    "Fetch GPs",
+                    f"Saved {count} GP(s) to:\n{xlsx_path}",
+                )
 
         root.after(0, finish)
 

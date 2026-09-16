@@ -409,6 +409,26 @@ def parse_helpdesk_dealer_options(html: str) -> list[tuple[str, str]]:
 _HELPDESK_GP_LOGIN_TIMEOUT_S = 600
 
 
+def gps_desktop_xlsx_path() -> str:
+    """Desktop path for the exported helpdesk GPs workbook."""
+    return os.path.join(os.path.expanduser("~"), "Desktop", "helpdesk_gps.xlsx")
+
+
+def _write_gps_xlsx(path: str, dealers: list[tuple[str, str]]) -> None:
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "GPs"
+    ws.append(["Value", "Text"])
+    for dealer_id, name in dealers:
+        ws.append([dealer_id, name])
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    wb.save(path)
+    wb.close()
+    logger.info("GP xlsx written  |  path=%s  |  rows=%d", path, len(dealers))
+
+
 def _dealers_from_selenium_driver(driver) -> list[tuple[str, str]]:
     from selenium.webdriver.common.by import By
 
@@ -427,12 +447,14 @@ def _dealers_from_selenium_driver(driver) -> list[tuple[str, str]]:
     return parse_helpdesk_dealer_options(driver.page_source or "")
 
 
-def fetchHelpdeskGPs() -> tuple[int, str]:
+def fetchHelpdeskGPs() -> tuple[int, str, str]:
     """
     Open a browser window to the helpdesk form, wait for the user to log in,
-    then read GP/dealer options and write gps.csv.
+    then read GP/dealer options and write:
+      - Desktop/helpdesk_gps.xlsx (Value, Text)
+      - Documents/factory/gps.csv (for the app)
 
-    Returns (count, error_message). count is -1 on failure.
+    Returns (count, error_message, xlsx_path). count is -1 on failure.
     """
     logger.info("Starting interactive fetchHelpdeskGPs from %s", HELPDESK_GP_URL)
     try:
@@ -442,7 +464,7 @@ def fetchHelpdeskGPs() -> tuple[int, str]:
         from selenium.webdriver.common.by import By
         from selenium.webdriver.support.ui import WebDriverWait
     except ImportError:
-        return -1, "Missing package selenium. Run: pip install selenium"
+        return -1, "Missing package selenium. Run: pip install selenium", ""
 
     options = Options()
     options.add_argument("--start-maximized")
@@ -460,7 +482,7 @@ def fetchHelpdeskGPs() -> tuple[int, str]:
                 driver = webdriver.Edge(options=edge_opts)
             except WebDriverException as e2:
                 logger.exception("Could not start Chrome or Edge WebDriver")
-                return -1, f"Could not open browser (install Chrome or Edge). {e2}"
+                return -1, f"Could not open browser (install Chrome or Edge). {e2}", ""
 
         driver.get(HELPDESK_GP_URL)
         logger.info(
@@ -478,25 +500,36 @@ def fetchHelpdeskGPs() -> tuple[int, str]:
         try:
             WebDriverWait(driver, _HELPDESK_GP_LOGIN_TIMEOUT_S).until(_dealer_list_ready)
         except TimeoutException:
-            return -1, (
-                "Timed out waiting for the GP list. "
-                "Log into helpdesk in the opened browser window, then try again."
+            return (
+                -1,
+                (
+                    "Timed out waiting for the GP list. "
+                    "Log into helpdesk in the opened browser window, then try again."
+                ),
+                "",
             )
 
         dealers = _dealers_from_selenium_driver(driver)
         if not dealers:
-            return -1, "Dealer list loaded but no GP options were found."
+            return -1, "Dealer list loaded but no GP options were found.", ""
+
+        xlsx_path = gps_desktop_xlsx_path()
+        try:
+            _write_gps_xlsx(xlsx_path, dealers)
+        except Exception as e:
+            logger.exception("Failed writing GP xlsx: %s", e)
+            return -1, f"Could not write Desktop xlsx: {e}", ""
 
         _write_csv(
             filename=gps_csv_path(),
             headers=["Id", "Name"],
             rows=[[dealer_id, name] for dealer_id, name in dealers],
         )
-        logger.info("fetchHelpdeskGPs complete — %d GP(s)", len(dealers))
-        return len(dealers), ""
+        logger.info("fetchHelpdeskGPs complete — %d GP(s) → %s", len(dealers), xlsx_path)
+        return len(dealers), "", xlsx_path
     except WebDriverException as e:
         logger.exception("fetchHelpdeskGPs browser error: %s", e)
-        return -1, f"Browser error: {e}"
+        return -1, f"Browser error: {e}", ""
     finally:
         if driver is not None:
             try:
