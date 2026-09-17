@@ -300,7 +300,7 @@ def show_divide_refunds():
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     divide_refunds_frame.pack(expand=True, fill="both")
-    root.geometry("420x400")
+    root.geometry("420x440")
 
 
 def show_tickets_menu():
@@ -2826,6 +2826,15 @@ ctk.CTkLabel(divide_top, text="Divide Refunds", font=ctk.CTkFont(size=20, weight
 )
 ctk.CTkButton(divide_top, text="Back", width=80, command=show_payouts).pack(side="right")
 
+divide_run_btn = ctk.CTkButton(
+    divide_outer,
+    text="Divide",
+    height=36,
+    state="disabled",
+    command=lambda: divide_run(),
+)
+divide_run_btn.pack(side="bottom", fill="x", pady=(8, 0))
+
 divide_scroll = ctk.CTkFrame(divide_outer, fg_color="transparent")
 divide_scroll.pack(fill="both", expand=True)
 
@@ -3097,15 +3106,6 @@ divide_edit_ft_btn = ctk.CTkButton(
     command=divide_open_ft_edit_dialog,
 )
 divide_edit_ft_btn.pack(anchor="w", pady=(8, 0))
-
-divide_run_btn = ctk.CTkButton(
-    divide_outer,
-    text="Divide",
-    height=36,
-    state="disabled",
-    command=divide_run,
-)
-divide_run_btn.pack(fill="x", pady=(8, 0))
 
 
 # ------------------ INIT ------------------ #
