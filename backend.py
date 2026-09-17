@@ -1164,6 +1164,7 @@ def load_payout_preferences():
         "funds_transfer_casinos": list(data.get("funds_transfer_casinos", [])),
         "transaction_ids_casinos": list(data.get("transaction_ids_casinos", [])),
         "open_individual_payout_tabs": bool(data.get("open_individual_payout_tabs", False)),
+        "tickets_experimental": bool(data.get("tickets_experimental", False)),
     }
 
 
@@ -1206,6 +1207,11 @@ def save_payout_preferences(funds_transfer_casinos, transaction_ids_casinos):
 def save_open_individual_payout_tabs_preference(enabled: bool):
     """Persist 'also open each payout issue' checkbox."""
     _write_payout_preferences_merged({"open_individual_payout_tabs": bool(enabled)})
+
+
+def save_tickets_experimental_preference(enabled: bool):
+    """Persist Tickets → Experimental checkbox."""
+    _write_payout_preferences_merged({"tickets_experimental": bool(enabled)})
 
 
 def load_studio_locations():

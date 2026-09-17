@@ -76,6 +76,7 @@ payouts_frame = ctk.CTkFrame(root, fg_color="transparent")
 divide_refunds_frame = ctk.CTkFrame(root, fg_color="transparent")
 cc_limits_frame = ctk.CTkFrame(root, fg_color="transparent")
 tickets_menu_frame = ctk.CTkFrame(root, fg_color="transparent")
+tickets_experimental_frame = ctk.CTkFrame(root, fg_color="transparent")
 kibana_frame = ctk.CTkFrame(root, fg_color="transparent")
 description_copy_frame = ctk.CTkFrame(root, fg_color="transparent")
 
@@ -257,6 +258,7 @@ def show_menu():
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
     tickets_menu_frame.pack_forget()
+    tickets_experimental_frame.pack_forget()
     cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
@@ -271,6 +273,7 @@ def show_downtimes():
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
     tickets_menu_frame.pack_forget()
+    tickets_experimental_frame.pack_forget()
     cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
@@ -283,6 +286,7 @@ def show_payouts():
     downtime_frame.pack_forget()
     divide_refunds_frame.pack_forget()
     tickets_menu_frame.pack_forget()
+    tickets_experimental_frame.pack_forget()
     cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
@@ -296,6 +300,7 @@ def show_divide_refunds():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     tickets_menu_frame.pack_forget()
+    tickets_experimental_frame.pack_forget()
     cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
@@ -308,10 +313,25 @@ def show_tickets_menu():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
+    tickets_experimental_frame.pack_forget()
     cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     tickets_menu_frame.pack(expand=True, fill="both")
+    root.geometry("400x360")
+    tickets_refresh_experimental_visibility()
+
+
+def show_tickets_experimental():
+    menu_frame.pack_forget()
+    downtime_frame.pack_forget()
+    payouts_frame.pack_forget()
+    divide_refunds_frame.pack_forget()
+    tickets_menu_frame.pack_forget()
+    cc_limits_frame.pack_forget()
+    kibana_frame.pack_forget()
+    description_copy_frame.pack_forget()
+    tickets_experimental_frame.pack(expand=True, fill="both")
     root.geometry("400x380")
     tickets_refresh_gps_status()
 
@@ -322,6 +342,7 @@ def show_cc_limits():
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
     tickets_menu_frame.pack_forget()
+    tickets_experimental_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     cc_limits_frame.pack(expand=True, fill="both")
@@ -336,6 +357,7 @@ def show_kibana_filters():
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
     tickets_menu_frame.pack_forget()
+    tickets_experimental_frame.pack_forget()
     cc_limits_frame.pack_forget()
     description_copy_frame.pack_forget()
     kibana_frame.pack(expand=True, fill="both")
@@ -348,6 +370,7 @@ def show_description_copy():
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
     tickets_menu_frame.pack_forget()
+    tickets_experimental_frame.pack_forget()
     cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack(expand=True, fill="both")
@@ -1226,15 +1249,66 @@ ctk.CTkLabel(
     text="Choose a ticket type:",
     font=ctk.CTkFont(size=14),
 ).pack(pady=(20, 8))
-ctk.CTkButton(
+
+_tickets_prefs = backend.load_payout_preferences()
+tickets_experimental_var = ctk.BooleanVar(
+    value=_tickets_prefs.get("tickets_experimental", False)
+)
+tickets_experimental_check = ctk.CTkCheckBox(
     tickets_menu_outer,
+    text="Experimental",
+    variable=tickets_experimental_var,
+)
+tickets_experimental_check.pack(anchor="w", pady=(24, 8))
+
+tickets_experimental_btn = ctk.CTkButton(
+    tickets_menu_outer,
+    text="Experimental",
+    command=lambda: show_tickets_experimental(),
+    **_MENU_BTN,
+)
+
+
+def tickets_refresh_experimental_visibility(*_):
+    if tickets_experimental_var.get():
+        tickets_experimental_btn.pack(pady=6)
+    else:
+        tickets_experimental_btn.pack_forget()
+
+
+def tickets_on_experimental_changed(*_):
+    backend.save_tickets_experimental_preference(tickets_experimental_var.get())
+    tickets_refresh_experimental_visibility()
+
+
+tickets_experimental_var.trace_add("write", tickets_on_experimental_changed)
+tickets_refresh_experimental_visibility()
+
+
+# ------------------ TICKETS EXPERIMENTAL MENU ------------------ #
+tickets_exp_outer = ctk.CTkFrame(tickets_experimental_frame, fg_color="transparent")
+tickets_exp_outer.pack(expand=True, fill="both", padx=20, pady=10)
+
+tickets_exp_top = ctk.CTkFrame(tickets_exp_outer, fg_color="transparent")
+tickets_exp_top.pack(fill="x", pady=(0, 16))
+ctk.CTkLabel(
+    tickets_exp_top,
+    text="Experimental",
+    font=ctk.CTkFont(size=20, weight="bold"),
+).pack(side="left")
+ctk.CTkButton(tickets_exp_top, text="Back", width=80, command=show_tickets_menu).pack(
+    side="right"
+)
+
+ctk.CTkButton(
+    tickets_exp_outer,
     text="CC Limits",
     command=show_cc_limits,
     **_MENU_BTN,
-).pack(pady=6)
+).pack(pady=(20, 6))
 
 tickets_gps_status = ctk.CTkLabel(
-    tickets_menu_outer,
+    tickets_exp_outer,
     text="GPs: —",
     font=ctk.CTkFont(size=12),
     text_color=("gray45", "gray60"),
@@ -1291,7 +1365,7 @@ def tickets_fetch_gps_click():
 
 
 tickets_fetch_gps_btn = ctk.CTkButton(
-    tickets_menu_outer,
+    tickets_exp_outer,
     text="Fetch GPs",
     command=tickets_fetch_gps_click,
     **_MENU_BTN,
@@ -1317,7 +1391,7 @@ cc_limits_top.pack(fill="x", pady=(0, 12))
 ctk.CTkLabel(cc_limits_top, text="CC Limits", font=ctk.CTkFont(size=20, weight="bold")).pack(
     side="left"
 )
-ctk.CTkButton(cc_limits_top, text="Back", width=80, command=show_tickets_menu).pack(side="right")
+ctk.CTkButton(cc_limits_top, text="Back", width=80, command=show_tickets_experimental).pack(side="right")
 
 ctk.CTkLabel(cc_limits_outer, text="Shuffle by", font=ctk.CTkFont(weight="bold")).pack(
     anchor="w", pady=(4, 2)
