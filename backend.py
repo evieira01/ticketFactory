@@ -868,6 +868,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
             case 1: type_code = "93285"  # T3
             case 2: type_code = "93286"  # Wheel
             case 3: type_code = "93273"  # Layout
+            case 4: type_code = "93260"  # Facility
             case _:
                 logger.error("Invalid DT type: %s", dt_type)
                 return -1
@@ -1120,7 +1121,7 @@ def dt(table, startTime, endTime, gameID, dt_type, description=""):
     else:
         tableName = getTableName(table)
         shift = get_shift(dtA_utc)
-        if dt_type != 4:
+        if dt_type != 5:
             thread = threading.Thread(
                 target=dt_request,
                 args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, dt_type, tableName, description, studioCode, studioName),
