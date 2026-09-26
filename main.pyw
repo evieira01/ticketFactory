@@ -289,7 +289,7 @@ def show_divide_refunds():
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     divide_refunds_frame.pack(expand=True, fill="both")
-    root.geometry("420x560")
+    root.geometry("420x440")
 
 
 def show_kibana_filters():
@@ -758,7 +758,7 @@ menu_footer = ctk.CTkFrame(menu_frame, fg_color="transparent")
 _footer_muted = ("gray45", "gray58")
 ctk.CTkLabel(
     menu_footer,
-    text="Made by Eduardo Vieira & Alin Ciosici\nv1.3.1",
+    text="Made by Eduardo Vieira & Alin Ciosici\nv1.3.3e",
     font=ctk.CTkFont(size=11),
     text_color=_footer_muted,
     justify="center",
@@ -2487,8 +2487,17 @@ ctk.CTkLabel(divide_top, text="Divide Refunds", font=ctk.CTkFont(size=20, weight
 )
 ctk.CTkButton(divide_top, text="Back", width=80, command=show_payouts).pack(side="right")
 
-divide_scroll = ctk.CTkScrollableFrame(divide_outer, fg_color="transparent")
-divide_scroll.pack(expand=True, fill="both")
+divide_run_btn = ctk.CTkButton(
+    divide_outer,
+    text="Divide",
+    height=36,
+    state="disabled",
+    command=lambda: divide_run(),
+)
+divide_run_btn.pack(side="bottom", fill="x", pady=(8, 0))
+
+divide_scroll = ctk.CTkFrame(divide_outer, fg_color="transparent")
+divide_scroll.pack(fill="both", expand=True)
 
 ctk.CTkLabel(divide_scroll, text="Select xlsx file:", font=ctk.CTkFont(weight="bold")).pack(
     anchor="w", pady=(5, 2)
@@ -2758,30 +2767,6 @@ divide_edit_ft_btn = ctk.CTkButton(
     command=divide_open_ft_edit_dialog,
 )
 divide_edit_ft_btn.pack(anchor="w", pady=(8, 0))
-
-ctk.CTkLabel(
-    divide_scroll,
-    text=(
-        "Creates separate xlsx files next to the original. "
-        "Each casino/wallet stays together. Normal and funds-transfer casinos "
-        "are split evenly across people. "
-        "Single-game sheets are named \"Per Game\"."
-    ),
-    font=ctk.CTkFont(size=11),
-    text_color=("gray45", "gray60"),
-    wraplength=360,
-    justify="left",
-    anchor="w",
-).pack(anchor="w", pady=(12, 8), fill="x")
-
-divide_run_btn = ctk.CTkButton(
-    divide_outer,
-    text="Divide",
-    height=36,
-    state="disabled",
-    command=divide_run,
-)
-divide_run_btn.pack(fill="x", pady=(8, 0))
 
 
 # ------------------ INIT ------------------ #
