@@ -22,6 +22,7 @@ CATEGORY1_MESSAGES = {
     "WA for Cleaning Table": "WA for cleaning the table before receiving instructions.",
     "DM Inaccuracy": "GP did not start the shuffle while waiting for dealer change causing 8 minutes downtime. Issue found due to Game Stalled signal. ",
     "Game Accident Login": "GP forgot to log in and the previous dealer was kicked out from the system when they logged in on a different table. Cards rescanned and game resolved correctly.",
+    "Integrity Roulette": "GP placed hands over the wheel during the spìn.",
 }
 
 CATEGORY2_MESSAGES = {
@@ -35,6 +36,7 @@ CATEGORY2_MESSAGES = {
     "Scattered After Shuffle": "Cards scattered after the tower was dropped, a full re-shuffle followed.",
     "Incorrect CC position": "CC placed as blackjack on baccarat table.",
     "Incorrect sequence": "Shuffle was done in incorrect sequence, full re-shuffle followed.",
+    "Extra shuffle": "Cards exposed during the extra shuffle. Re-shuffle performed.",
 }
 
 _BTN_FG = "#2e2e2e"

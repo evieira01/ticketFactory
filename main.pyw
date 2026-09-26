@@ -528,7 +528,9 @@ DT_TYPE_OPTIONS = [
     ("T3 request", 1),
     ("Wheel re-level", 2),
     ("Layout Change", 3),
+    ("Facility request", 4),
 ]
+
 
 second_main = ctk.CTkFrame(tab_downtime, fg_color="transparent")
 second_main.pack(expand=True, fill="both", padx=10, pady=10)
@@ -742,7 +744,7 @@ menu_footer = ctk.CTkFrame(menu_frame, fg_color="transparent")
 _footer_muted = ("gray45", "gray58")
 ctk.CTkLabel(
     menu_footer,
-    text="Made by Eduardo Vieira & Alin Ciosici\nv1.3.1",
+    text="Made by Eduardo Vieira & Alin Ciosici\nv1.3.2",
     font=ctk.CTkFont(size=11),
     text_color=_footer_muted,
     justify="center",
