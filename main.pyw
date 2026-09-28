@@ -1320,7 +1320,7 @@ def _kibana_parse_time_range():
 
 
 def _kibana_build_open_close_url(table_id: str, start_iso: str, end_is_now: bool, end_iso: str | None) -> str:
-    kql = f"table_id:{table_id} AND event_type: DEALER_INVALIDATED"
+    kql = f"table_id:{table_id} AND event_type: DEALER_KICKOUT_RECEIVED"
     return _kibana_build_discover_url(start_iso, end_is_now, end_iso, kql)
 
 
