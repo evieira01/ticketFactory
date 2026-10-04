@@ -292,6 +292,18 @@ def show_divide_refunds():
     root.geometry("420x440")
 
 
+_KIBANA_SIZE_OPEN_CLOSE = "400x720"
+_KIBANA_SIZE_CARD_SEARCH = "400x860"
+
+
+def _kibana_apply_tab_geometry(tab_name=None):
+    name = tab_name or kibana_tabview.get()
+    if name == "Card Search":
+        root.geometry(_KIBANA_SIZE_CARD_SEARCH)
+    else:
+        root.geometry(_KIBANA_SIZE_OPEN_CLOSE)
+
+
 def show_kibana_filters():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
@@ -299,7 +311,7 @@ def show_kibana_filters():
     divide_refunds_frame.pack_forget()
     description_copy_frame.pack_forget()
     kibana_frame.pack(expand=True, fill="both")
-    root.geometry("400x720")
+    _kibana_apply_tab_geometry()
 
 
 def show_description_copy():
@@ -1319,8 +1331,29 @@ def _kibana_parse_time_range():
     return start_iso, end_is_now, end_iso, None
 
 
-def _kibana_build_open_close_url(table_id: str, start_iso: str, end_is_now: bool, end_iso: str | None) -> str:
-    kql = f"table_id:{table_id} AND event_type: DEALER_KICKOUT_RECEIVED"
+_KIBANA_OPEN_CLOSE_EVENTS = (
+    ("DEALER_KICKOUT_RECEIVED", "dealer was logged out", True),
+    ("DEALER_GAME_STARTED", "Game started (automatically)", False),
+    ("DEALER_LOADED", "dealer was loaded", True),
+    ("DEALER_CHANGE_DEALER_MANUAL", "dealer logged in", False),
+)
+
+
+def _kibana_build_open_close_kql(table_id: str, event_types: list[str]) -> str:
+    if len(event_types) == 1:
+        return f"table_id:{table_id} AND event_type: {event_types[0]}"
+    joined = " OR ".join(f"event_type: {ev}" for ev in event_types)
+    return f"table_id:{table_id} AND ({joined})"
+
+
+def _kibana_build_open_close_url(
+    table_id: str,
+    start_iso: str,
+    end_is_now: bool,
+    end_iso: str | None,
+    event_types: list[str],
+) -> str:
+    kql = _kibana_build_open_close_kql(table_id, event_types)
     return _kibana_build_discover_url(start_iso, end_is_now, end_iso, kql)
 
 
@@ -1437,6 +1470,15 @@ def kibana_open_close_search():
         messagebox.showerror("Kibana", "Enter a table number.")
         return
 
+    event_types = [
+        event_name
+        for event_name, var in kibana_open_close_event_vars
+        if var.get()
+    ]
+    if not event_types:
+        messagebox.showerror("Kibana", "Select at least one event type.")
+        return
+
     table_id = backend.getTableInsightId(table_num)
     if not table_id:
         messagebox.showerror(
@@ -1451,8 +1493,15 @@ def kibana_open_close_search():
         messagebox.showerror("Kibana", time_err)
         return
 
-    url = _kibana_build_open_close_url(table_id, start_iso, end_is_now, end_iso)
-    logger.info("Opening Kibana Open/Close discover for table %s (id=%s)", table_num, table_id)
+    url = _kibana_build_open_close_url(
+        table_id, start_iso, end_is_now, end_iso, event_types
+    )
+    logger.info(
+        "Opening Kibana Open/Close discover for table %s (id=%s) events=%s",
+        table_num,
+        table_id,
+        ",".join(event_types),
+    )
     webbrowser.open_new_tab(url)
 
 
@@ -1530,6 +1579,7 @@ kibana_tabview = ctk.CTkTabview(
     width=360,
     border_width=1,
     border_color=("gray70", "gray30"),
+    command=_kibana_apply_tab_geometry,
 )
 kibana_tabview.pack(expand=True, fill="both", pady=(5, 10))
 
@@ -1790,7 +1840,23 @@ ctk.CTkLabel(
     font=ctk.CTkFont(weight="bold"),
 ).pack(anchor="center", pady=(10, 4))
 kibana_open_close_table_entry = ctk.CTkEntry(kibana_open_close_frame, width=200, placeholder_text="")
-kibana_open_close_table_entry.pack(pady=(0, 12), anchor="center")
+kibana_open_close_table_entry.pack(pady=(0, 8), anchor="center")
+
+ctk.CTkLabel(
+    kibana_open_close_frame,
+    text="Event types",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="w", padx=8, pady=(4, 4))
+
+kibana_open_close_event_vars = []
+for event_name, _explanation, default_on in _KIBANA_OPEN_CLOSE_EVENTS:
+    var = ctk.BooleanVar(value=default_on)
+    kibana_open_close_event_vars.append((event_name, var))
+    ctk.CTkCheckBox(
+        kibana_open_close_frame,
+        text=event_name,
+        variable=var,
+    ).pack(anchor="w", padx=12, pady=2)
 
 ctk.CTkButton(
     kibana_open_close_frame,
@@ -1799,7 +1865,20 @@ ctk.CTkButton(
     height=45,
     font=ctk.CTkFont(size=15, weight="bold"),
     command=kibana_open_close_search,
-).pack(anchor="center")
+).pack(anchor="center", pady=(12, 8))
+
+ctk.CTkLabel(
+    kibana_open_close_frame,
+    text="\n".join(
+        f"{event_name} - {explanation}"
+        for event_name, explanation, _default_on in _KIBANA_OPEN_CLOSE_EVENTS
+    ),
+    font=ctk.CTkFont(size=11),
+    text_color=("gray40", "gray60"),
+    justify="left",
+    anchor="w",
+    wraplength=360,
+).pack(anchor="w", padx=8, pady=(0, 4), fill="x")
 
 
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
