@@ -22,7 +22,7 @@ _DISCOVER_BASE = "https://kibana.evo-games.com/_dashboards/app/data-explorer/dis
 
 _OPEN_CLOSE_EVENTS = (
     ("DEALER_KICKOUT_RECEIVED", "dealer was logged out", True),
-    ("DEALER_GAME_STARTED", "Game started (automatically)", False),
+    ("DEALER_GAME_STARTED", "game started (automatically)", False),
     ("DEALER_LOADED", "dealer was loaded", True),
     ("DEALER_CHANGE_DEALER_MANUAL", "dealer logged in", False),
 )
