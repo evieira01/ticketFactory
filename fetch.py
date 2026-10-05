@@ -297,23 +297,31 @@ def fetchStudios(pat: str) -> dict | None:
     return studios
 
 
-def fetchCasinos(pat: str) -> None:
-    """Fetches all active casinos and exports them to casinos.csv."""
+def fetchCasinos(pat: str) -> int:
+    """
+    Fetches all active casinos and exports them to casinos.csv.
+    Returns 0 on success (including no rows), -1 on API/IO failure.
+    """
     logger.info("Starting fetchCasinos workflow.")
 
     aql = 'objectTypeId = 514 AND "Status" IN ("BODATA-1450656")'
     objects = _fetch_objects(pat, aql, include_attributes=False, result_per_page=10_000)
 
     if objects is None:
-        return
+        return -1
     if not objects:
         logger.warning("No active casinos found.")
-        return
+        return 0
 
     rows = [[obj.get("objectKey"), obj.get("label")] for obj in objects]
 
-    _write_csv(
-        filename=f"{FACTORY_FOLDER}/casinos.csv",
-        headers=["BODATA Key", "Name"],
-        rows=rows,
-    )
+    try:
+        _write_csv(
+            filename=f"{FACTORY_FOLDER}/casinos.csv",
+            headers=["BODATA Key", "Name"],
+            rows=rows,
+        )
+    except OSError as e:
+        logger.error("Failed to write casinos.csv: %s", e)
+        return -1
+    return 0

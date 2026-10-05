@@ -767,7 +767,7 @@ ctk.CTkLabel(
 ).pack()
 ctk.CTkLabel(
     menu_footer,
-    text="v1.3.3e",
+    text="v1.3.3",
     font=ctk.CTkFont(size=11),
     text_color=_footer_muted,
     justify="center",
@@ -956,7 +956,7 @@ def menu_tables_fetch_finish_ui(return_code: int, error_title="Tables", error_te
             "Updating table list was not possible. Please check if there are currently any issues with Jira.",
         )
     elif return_code == -1:
-        msg = error_text or "Failed to download tables. Check PAT, network, and studio keys. Close the tables.csv file if open"
+        msg = error_text or "Failed to download tables. Check if PAT is expired if Jira has issues. Close the tables.csv file if open"
         messagebox.showerror(error_title, msg)
 
 
@@ -1093,7 +1093,7 @@ def menu_on_studios_fetched(data):
     except Exception:
         return
     if data is None:
-        messagebox.showerror("Locations", "Failed to fetch studios from Jira Insight. Check PAT and network.")
+        messagebox.showerror("Locations", "Failed to fetch studios from Jira. Check if PAT is expired or Jira has issues.")
         return
     menu_studios_fetched.clear()
     for k, v in (data or {}).items():
@@ -1250,6 +1250,7 @@ payouts_casinos_fetch_ui = {
     "started_at": None,
     "timer_after_id": None,
     "warned": False,
+    "last_error": None,
 }
 
 
@@ -1282,6 +1283,21 @@ def _payouts_tick_casinos_elapsed():
     payouts_casinos_fetch_ui["timer_after_id"] = root.after(1000, _payouts_tick_casinos_elapsed)
 
 
+def payouts_set_casinos_status(ok: bool, message: str, show_retry: bool = False):
+    color = ("#1e7a36", "#3dd068") if ok else ("#d7263d", "#ff6b6b")
+    payouts_casinos_status_label.configure(text=message, text_color=color)
+    payouts_casinos_status_frame.pack(fill="x", pady=(4, 6), before=payouts_detected_mode_label)
+    if show_retry:
+        payouts_casinos_retry_btn.pack(anchor="w", pady=(6, 0))
+    else:
+        payouts_casinos_retry_btn.pack_forget()
+
+
+def payouts_clear_casinos_status():
+    payouts_casinos_status_frame.pack_forget()
+    payouts_casinos_retry_btn.pack_forget()
+
+
 def payouts_start_casinos_refresh():
     if payouts_casinos_fetch_ui["busy"]:
         return
@@ -1290,6 +1306,8 @@ def payouts_start_casinos_refresh():
     payouts_casinos_fetch_ui["ready"] = False
     payouts_casinos_fetch_ui["started_at"] = time.monotonic()
     payouts_casinos_fetch_ui["warned"] = False
+    payouts_casinos_fetch_ui["last_error"] = None
+    payouts_clear_casinos_status()
     payouts_casinos_progress_wrap.pack(fill="x", pady=(0, 6), after=payouts_top)
     payouts_casinos_progress_label.configure(text="Updating casinos (00:00)")
     payouts_casinos_progress_warning.configure(text="")
@@ -1301,25 +1319,52 @@ def payouts_start_casinos_refresh():
         pass
     payouts_update_action_buttons()
 
+    def finish_failed(message: str):
+        payouts_casinos_fetch_ui["busy"] = False
+        payouts_casinos_fetch_ui["ready"] = False
+        payouts_casinos_fetch_ui["started_at"] = None
+        payouts_casinos_fetch_ui["last_error"] = message
+        _payouts_stop_casinos_timer()
+        try:
+            payouts_casinos_progress.stop()
+        except Exception:
+            pass
+        payouts_casinos_progress_wrap.pack_forget()
+        payouts_set_casinos_status(False, message, show_retry=True)
+        payouts_update_action_buttons()
+
     if not pat:
-        def no_pat_finish():
-            payouts_casinos_fetch_ui["busy"] = False
-            payouts_casinos_fetch_ui["ready"] = False
-            payouts_casinos_fetch_ui["started_at"] = None
-            _payouts_stop_casinos_timer()
-            try:
-                payouts_casinos_progress.stop()
-            except Exception:
-                pass
-            payouts_casinos_progress_label.configure(text="Updating casinos (PAT missing)")
-            payouts_update_action_buttons()
-        root.after(0, no_pat_finish)
+        root.after(
+            0,
+            lambda: finish_failed(
+                "Casinos update failed: configure PAT first (PAT button), then retry."
+            ),
+        )
         return
 
     def work():
+        # Same 403 often means bad/missing PAT or not on the work network.
+        pat_status = backend.verifyPatStatus()
+        if pat_status == "empty":
+            root.after(
+                0,
+                lambda: finish_failed(
+                    "Casinos update failed: configure PAT first (PAT button), then retry."
+                ),
+            )
+            return
+        if pat_status != "ok":
+            root.after(
+                0,
+                lambda: finish_failed(
+                    "Casinos update failed: check PAT and that you are on the work network, then retry."
+                ),
+            )
+            return
+
         rc = 0
         try:
-            fetch.fetchCasinos(pat)
+            rc = fetch.fetchCasinos(pat)
         except Exception as e:
             logger.exception("Payouts fetchCasinos failed: %s", e)
             rc = -1
@@ -1328,15 +1373,25 @@ def payouts_start_casinos_refresh():
             payouts_casinos_fetch_ui["busy"] = False
             payouts_casinos_fetch_ui["ready"] = rc == 0
             payouts_casinos_fetch_ui["started_at"] = None
+            payouts_casinos_fetch_ui["last_error"] = None if rc == 0 else "fetch failed"
             _payouts_stop_casinos_timer()
             try:
                 payouts_casinos_progress.stop()
             except Exception:
                 pass
+            payouts_casinos_progress_wrap.pack_forget()
             if rc == 0:
-                payouts_casinos_progress_wrap.pack_forget()
+                payouts_set_casinos_status(
+                    True,
+                    "Casinos updated successfully.",
+                    show_retry=False,
+                )
             else:
-                payouts_casinos_progress_label.configure(text="Updating casinos (failed)")
+                payouts_set_casinos_status(
+                    False,
+                    "Casinos update failed: check PAT and that you are on the work network, then retry.",
+                    show_retry=True,
+                )
             payouts_update_action_buttons()
 
         root.after(0, finish)
@@ -1354,6 +1409,24 @@ payouts_detected_mode_label = ctk.CTkLabel(
     anchor="w",
 )
 payouts_detected_mode_label.pack(anchor="w", pady=(5, 2))
+
+payouts_casinos_status_frame = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_casinos_status_label = ctk.CTkLabel(
+    payouts_casinos_status_frame,
+    text="",
+    font=ctk.CTkFont(size=12),
+    wraplength=380,
+    justify="left",
+    anchor="w",
+)
+payouts_casinos_status_label.pack(anchor="w", fill="x")
+payouts_casinos_retry_btn = ctk.CTkButton(
+    payouts_casinos_status_frame,
+    text="Retry",
+    width=160,
+    height=28,
+    command=lambda: payouts_start_casinos_refresh(),
+)
 
 payouts_manual_row = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
 payouts_manual_row.pack(fill="x", pady=(0, 4))
