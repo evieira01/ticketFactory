@@ -25,12 +25,27 @@ logger.debug("BACKEND module loaded")
 MAX_WORKERS = 10
 WORKER_SEMAPHORE = threading.Semaphore(MAX_WORKERS)
 _ticket_timeout_callback = None
+_payout_complete_callback = None
 
 
 def set_ticket_timeout_callback(callback):
     """UI hook: called with a list of user table numbers when ticket creation times out."""
     global _ticket_timeout_callback
     _ticket_timeout_callback = callback
+
+
+def set_payout_complete_callback(callback):
+    """UI hook: called with a result dict when a payout create batch finishes."""
+    global _payout_complete_callback
+    _payout_complete_callback = callback
+
+
+def _notify_payout_complete(result: dict) -> None:
+    if _payout_complete_callback:
+        try:
+            _payout_complete_callback(result)
+        except Exception as e:
+            logger.error("payout complete callback failed: %s", e)
 
 
 def _notify_ticket_timeout(table_numbers: list) -> None:
@@ -240,6 +255,70 @@ def _handle_response(response, caller="request", open_browser=True):
         return key
     logger.error("[%s] No key found in response", caller)
     return None
+
+
+def _safe_post_issue(payload, caller="request", open_browser=True) -> int:
+    """
+    POST create-issue payload. Returns:
+      0  success
+     -1  bad request / other failure
+     -2  timeout
+    """
+    try:
+        response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=30)
+        key = _handle_response(response, caller, open_browser=open_browser)
+        return 0 if key else -1
+    except requests.Timeout as e:
+        logger.error("[%s] timed out: %s", caller, e)
+        return -2
+    except requests.RequestException as e:
+        logger.error("[%s] network error: %s", caller, e)
+        return -1
+
+
+_TABLE_JOB_JOIN_TIMEOUT_S = 35
+
+
+def _run_parallel_table_jobs(job_specs: list) -> dict:
+    """
+    Run per-table jobs in parallel.
+    job_specs: list of (table_num, callable, args, kwargs)
+    Returns {"errors": [table_nums], "timeouts": [table_nums]}.
+    """
+    results: dict[str, int] = {}
+    results_lock = threading.Lock()
+    threads: list[tuple[threading.Thread, str]] = []
+
+    for table_num, fn, args, kwargs in job_specs:
+        def run(tnum=table_num, func=fn, a=args, kw=kwargs):
+            rc = func(*a, **kw)
+            if rc is None:
+                rc = -1
+            with results_lock:
+                results[str(tnum)] = int(rc)
+
+        thread = threading.Thread(target=run, daemon=True)
+        threads.append((thread, str(table_num)))
+        thread.start()
+
+    errors: list[str] = []
+    timeouts: list[str] = []
+    for thread, table_num in threads:
+        thread.join(timeout=_TABLE_JOB_JOIN_TIMEOUT_S)
+        if thread.is_alive():
+            logger.error(
+                "Table job did not finish within %ss for table %s",
+                _TABLE_JOB_JOIN_TIMEOUT_S,
+                table_num,
+            )
+            timeouts.append(table_num)
+            continue
+        rc = results.get(table_num, -1)
+        if rc == -2:
+            timeouts.append(table_num)
+        elif rc != 0:
+            errors.append(table_num)
+    return {"errors": errors, "timeouts": timeouts}
 
 
 def normalize_jira_related_reference(link: str) -> str:
@@ -679,14 +758,8 @@ def mute_request(table, floor, formatted_datetime, shift, studioCode):
                 "customfield_16861": shift_date
             }
         }
-        try:
-            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=30)
-            result = _handle_response(response, "mute_request")
-            if result is None:
-                logger.error("mute_request handler reported failure for table %s", table)
-        except requests.RequestException as e:
-            logger.error("Network error in mute_request for table %s: %s", table, e)
-            return -1
+        return _safe_post_issue(payload, "mute_request")
+
 
 def auto_request(table, floor, formatted_datetime, shift, studioCode, studioName):
     logger.info("New AUTO_REQUEST for table %s", table)
@@ -717,14 +790,7 @@ def auto_request(table, floor, formatted_datetime, shift, studioCode, studioName
                 "customfield_16861": shift_date #Shift date
             }
         }
-        try:
-            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=30)
-            result = _handle_response(response, "mute_request")
-            if result is None:
-                logger.error("mute_request handler reported failure for table %s", table)
-        except requests.RequestException as e:
-            logger.error("Network error in mute_request for table %s: %s", table, e)
-            return -1
+        return _safe_post_issue(payload, "auto_request")
 
 def payoutRequest(
     licensee,
@@ -739,8 +805,22 @@ def payoutRequest(
     shift,
     created_keys,
     keys_lock,
+    casino_label=None,
+    outcome=None,
+    outcome_lock=None,
 ):
-    logger.info("New PAYOUT_REQUEST for table %s", table)
+    """
+    Create one payout ticket. Returns 0 on success, -1 on failure.
+    On success appends the issue key to created_keys.
+    """
+    label = casino_label or str(table)
+    logger.info("New PAYOUT_REQUEST for casino %s (table %s)", label, table)
+
+    def _set_outcome(rc: int):
+        if outcome is not None and outcome_lock is not None:
+            with outcome_lock:
+                outcome[label] = rc
+
     with WORKER_SEMAPHORE:
         game_ids = [g.strip() for g in str(gameID).split(",") if g.strip()]
         if not game_ids:
@@ -793,10 +873,12 @@ def payoutRequest(
             try:
                 response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=30)
             except requests.RequestException as e:
-                logger.error("Network error in payout_request for table %s: %s", table, e)
+                logger.error("Network error in payout_request for casino %s: %s", label, e)
+                _set_outcome(-1)
                 return -1
             except Exception as e:
-                logger.error("Unexpected error in payoutRequest for table %s: %s", table, e)
+                logger.error("Unexpected error in payoutRequest for casino %s: %s", label, e)
+                _set_outcome(-1)
                 return -1
             if response.status_code == 429:
                 wait = BASE_DELAY * (3 ** (attempt - 1))  # 3, 9, 27, 81 seconds
@@ -807,12 +889,14 @@ def payoutRequest(
             if key:
                 with keys_lock:
                     created_keys.append(key)
-            else:
-                logger.error("payout_request handler reported failure for table %s", table)
-            break
-        else:
-            logger.error("payout_request exhausted all %d retries for table %s, giving up", MAX_RETRIES, table)
+                _set_outcome(0)
+                return 0
+            logger.error("payout_request handler reported failure for casino %s", label)
+            _set_outcome(-1)
             return -1
+        logger.error("payout_request exhausted all %d retries for casino %s, giving up", MAX_RETRIES, label)
+        _set_outcome(-1)
+        return -1
 
 def close_request(table, floor, formatted_datetime, shift, tableName, studioCode, studioName):
     logger.info("New CLOSE_REQUEST for table %s", table)
@@ -853,6 +937,11 @@ def close_request(table, floor, formatted_datetime, shift, tableName, studioCode
             result = _handle_response(response, "close_request")
             if result is None:
                 logger.error("close_request handler reported failure for table %s", table)
+                return -1
+            return 0
+        except requests.Timeout as e:
+            logger.error("close_request timed out for table %s: %s", table, e)
+            return -2
         except requests.RequestException as e:
             logger.error("Network error in close_request for table %s: %s", table, e)
             return -1
@@ -905,14 +994,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
         if gameID.strip():
             payload["fields"]["customfield_64243"] = {"id": "91586"}
 
-        try:
-            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=30)
-            result = _handle_response(response, "dt_request")
-            if result is None:
-                logger.error("dt_request handler reported failure for table %s", table)
-        except requests.RequestException as e:
-            logger.error("Network error in dt_request for table %s: %s", table, e)
-            return -1
+        return _safe_post_issue(payload, "dt_request")
 
 def cleaning_request(
     table,
@@ -958,32 +1040,16 @@ def cleaning_request(
                 "customfield_16861": shift_date
             }
         }
-        try:
-            response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=30)
-            result = _handle_response(response, "cleaning_request")
-            if result is None:
-                logger.error("cleaning_request handler reported failure for table %s", table)
-                return -1
-            return 0
-        except requests.Timeout as e:
-            logger.error(
-                "cleaning_request timed out for table %s (BODATA %s); ticket was not created: %s",
-                display_table,
-                table,
-                e,
-            )
-            if notify_timeout:
-                _notify_ticket_timeout([str(display_table)])
-            return -1
-        except requests.RequestException as e:
-            logger.error("Network error in cleaning_request for table %s: %s", table, e)
-            return -1
+        rc = _safe_post_issue(payload, "cleaning_request")
+        if rc == -2 and notify_timeout:
+            _notify_ticket_timeout([str(display_table)])
+        return rc
 
 
 def cleaning(tables, startTime, endTime):
-    """Create daily cleaning tickets; returns user table numbers that failed or timed out."""
+    """Create daily cleaning tickets; returns {"errors": [...], "timeouts": [...]}."""
     if not tables:
-        return []
+        return {"errors": [], "timeouts": []}
 
     dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
     dtB = datetime.strptime(endTime, "%Y-%m-%d %H:%M")
@@ -992,11 +1058,8 @@ def cleaning(tables, startTime, endTime):
     formattedA = dtA_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
     formattedB = dtB_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
     shift = get_shift(dtA_utc)
-    failed: list[str] = []
-    threads: list[tuple[threading.Thread, str]] = []
-    results: dict[str, int] = {}
-    results_lock = threading.Lock()
 
+    jobs = []
     for x in tables:
         logger.info("Request to daily cleaning for table %s", x)
         currentTable, currentGF, studioCode = getTable(x)
@@ -1005,108 +1068,110 @@ def cleaning(tables, startTime, endTime):
             continue
         studioName = getStudioName(studioCode)
         tableName = getTableName(x)
-
-        def run(ct, gf, fa, fb, sc, sn, tn, tnum):
-            rc = cleaning_request(
-                ct,
-                gf,
-                fa,
-                fb,
-                "",
-                shift,
-                tn,
-                sc,
-                sn,
-                table_number=tnum,
-                notify_timeout=False,
+        jobs.append(
+            (
+                str(x),
+                cleaning_request,
+                (
+                    currentTable,
+                    currentGF,
+                    formattedA,
+                    formattedB,
+                    "",
+                    shift,
+                    tableName,
+                    studioCode,
+                    studioName,
+                ),
+                {"table_number": x, "notify_timeout": False},
             )
-            with results_lock:
-                results[tnum] = rc
-
-        thread = threading.Thread(
-            target=run,
-            args=(currentTable, currentGF, formattedA, formattedB, studioCode, studioName, tableName, x),
-            daemon=True,
         )
-        threads.append((thread, x))
-        thread.start()
-
-    join_timeout_s = 35
-    for thread, table_num in threads:
-        thread.join(timeout=join_timeout_s)
-        if thread.is_alive():
-            logger.error(
-                "cleaning_request did not finish within %ss for table %s (process aborted)",
-                join_timeout_s,
-                table_num,
-            )
-            failed.append(table_num)
-        elif results.get(table_num, -1) == -1:
-            failed.append(table_num)
-
-    if failed:
-        _notify_ticket_timeout(failed)
-    return failed
+    return _run_parallel_table_jobs(jobs)
 
 
 def mute(tables, startTime):
+    """Create mute tickets; returns {"errors": [...], "timeouts": [...]}."""
+    if not tables:
+        return {"errors": [], "timeouts": []}
     dt = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
     dt_utc = dt.replace(tzinfo=timezone.utc)
     formatted = dt_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
     shift = get_shift(dt_utc)
+    jobs = []
     for x in tables:
         logger.info("Request to mute table %s at %s", x, formatted)
         currentTable, currentGF, studioCode = getTable(x)
         if currentTable == -1:
             logger.warning("Table %s not found, ignoring", x)
-        else:
-            thread = threading.Thread(
-                target=mute_request,
-                args=(currentTable, currentGF, formatted, shift, studioCode)
+            continue
+        jobs.append(
+            (
+                str(x),
+                mute_request,
+                (currentTable, currentGF, formatted, shift, studioCode),
+                {},
             )
-            logger.debug("Spawning thread for mute on table %s", x)  # FIX #6: log thread spawn
-            thread.start()
+        )
+    return _run_parallel_table_jobs(jobs)
+
 
 def autoRoulette(tables, startTime):
+    """Create LR auto tickets; returns {"errors": [...], "timeouts": [...]}."""
+    if not tables:
+        return {"errors": [], "timeouts": []}
     dt = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
     dt_utc = dt.replace(tzinfo=timezone.utc)
     formatted = dt_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
     shift = get_shift(dt_utc)
+    jobs = []
     for x in tables:
         logger.info("Request to autoRoulette table %s at %s", x, formatted)
         currentTable, currentGF, studioCode = getTable(x)
         studioName = getStudioName(studioCode)
         if currentTable == -1:
             logger.warning("Table %s not found, ignoring", x)
-        else:
-            thread = threading.Thread(
-                target=auto_request,
-                args=(currentTable, currentGF, formatted, shift, studioCode, studioName)
+            continue
+        jobs.append(
+            (
+                str(x),
+                auto_request,
+                (currentTable, currentGF, formatted, shift, studioCode, studioName),
+                {},
             )
-            logger.debug("Spawning thread for auto roulette on table %s", x)
-            thread.start()
+        )
+    return _run_parallel_table_jobs(jobs)
+
 
 def close(tables, startTime):
+    """Create close tickets; returns {"errors": [...], "timeouts": [...]}."""
+    if not tables:
+        return {"errors": [], "timeouts": []}
     dt = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
     dt_utc = dt.replace(tzinfo=timezone.utc)
     formatted = dt_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
     shift = get_shift(dt_utc)
+    jobs = []
     for x in tables:
         logger.info("Request to close table %s at %s", x, formatted)
         currentTable, currentGF, studioCode = getTable(x)
         studioName = getStudioName(studioCode)
         if currentTable == -1:
             logger.warning("Table %s not found, ignoring", x)
-        else:
-            tableName = getTableName(x)
-            thread = threading.Thread(
-                target=close_request,
-                args=(currentTable, currentGF, formatted, shift, tableName, studioCode, studioName)
+            continue
+        tableName = getTableName(x)
+        jobs.append(
+            (
+                str(x),
+                close_request,
+                (currentTable, currentGF, formatted, shift, tableName, studioCode, studioName),
+                {},
             )
-            logger.debug("Spawning thread for close on table %s", x)  # FIX #6: log thread spawn
-            thread.start()
+        )
+    return _run_parallel_table_jobs(jobs)
+
 
 def dt(table, startTime, endTime, gameID, dt_type, description=""):
+    """Create one downtime/cleaning ticket; returns 0 / -1 / -2."""
     dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
     dtB = datetime.strptime(endTime, "%Y-%m-%d %H:%M")
     dtA_utc = dtA.replace(tzinfo=timezone.utc)
@@ -1117,23 +1182,50 @@ def dt(table, startTime, endTime, gameID, dt_type, description=""):
     currentTable, currentGF, studioCode = getTable(table)
     studioName = getStudioName(studioCode)
     if currentTable == -1:
-        logger.warning("Table %s not found, ignoring", table)  # FIX #2: was referencing undefined `x`, now uses `table`
-    else:
-        tableName = getTableName(table)
-        shift = get_shift(dtA_utc)
+        logger.warning("Table %s not found, ignoring", table)
+        return -1
+    tableName = getTableName(table)
+    shift = get_shift(dtA_utc)
+    result_box = {"rc": -1}
+
+    def run():
         if dt_type != 5:
-            thread = threading.Thread(
-                target=dt_request,
-                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, dt_type, tableName, description, studioCode, studioName),
+            result_box["rc"] = dt_request(
+                currentTable,
+                currentGF,
+                formattedA,
+                formattedB,
+                gameID,
+                shift,
+                dt_type,
+                tableName,
+                description,
+                studioCode,
+                studioName,
             )
         else:
-            thread = threading.Thread(
-                target=cleaning_request,
-                args=(currentTable, currentGF, formattedA, formattedB, gameID, shift, tableName, studioCode, studioName),
-                kwargs={"table_number": table, "notify_timeout": True},
+            result_box["rc"] = cleaning_request(
+                currentTable,
+                currentGF,
+                formattedA,
+                formattedB,
+                gameID,
+                shift,
+                tableName,
+                studioCode,
+                studioName,
+                table_number=table,
+                notify_timeout=False,
             )
-        logger.debug("Spawning thread for dt (type %s) on table %s", dt_type, table)  # FIX #6: log thread spawn
-        thread.start()
+
+    thread = threading.Thread(target=run, daemon=True)
+    logger.debug("Spawning thread for dt (type %s) on table %s", dt_type, table)
+    thread.start()
+    thread.join(timeout=_TABLE_JOB_JOIN_TIMEOUT_S)
+    if thread.is_alive():
+        logger.error("dt did not finish within %ss for table %s", _TABLE_JOB_JOIN_TIMEOUT_S, table)
+        return -2
+    return int(result_box.get("rc", -1))
 
 def factory_root_dir() -> Path:
     """Root folder for refund output and preferences.txt (override with TICKET_FACTORY_DIR)."""
@@ -1239,11 +1331,44 @@ def save_studio_locations(entries: list) -> None:
     _write_payout_preferences_merged({"studio_locations": clean})
 
 
-def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, open_individual_payout_tabs=False):
+def sendPayouts(
+    code,
+    table,
+    timeStamp,
+    gameID,
+    relatedTo,
+    link,
+    open_individual_payout_tabs=False,
+    only_casinos=None,
+):
+    """
+    Create payout tickets from Documents/factory/{code}/*.txt.
+    only_casinos: optional iterable of file stems to retry; None = all files.
+    Notifies set_payout_complete_callback with attempted/created/failed when done.
+    """
+    def _abort(reason: str, failed=None):
+        logger.error("sendPayouts aborted - %s", reason)
+        _notify_payout_complete(
+            {
+                "folder_code": code,
+                "table": table,
+                "timeStamp": timeStamp,
+                "gameID": gameID,
+                "relatedTo": relatedTo,
+                "link": link,
+                "open_individual_payout_tabs": open_individual_payout_tabs,
+                "attempted": len(failed or []),
+                "created": 0,
+                "failed": list(failed or []),
+                "created_keys": [],
+                "error": reason,
+            }
+        )
+
     timeNow = datetime.now(timezone.utc)
     currentTable, currentGF, studioCode = getTable(table)
     if currentTable == -1:
-        logger.error("sendPayouts aborted - table '%s' not found", table)
+        _abort(f"table '{table}' not found", failed=list(only_casinos or []))
         return
     time_text = str(timeStamp).strip()
     first_time = time_text
@@ -1255,27 +1380,36 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, open_individual
     shift = get_shift(timeNow)
     dateNow = get_shift_date(timeNow)
     logger.info("Request to create payouts %s", code)
-    factoryFolder = f"{os.path.expanduser("~/Documents")}/factory"
-    folder = Path(f'{factoryFolder}/{code}/')
+    factoryFolder = f"{os.path.expanduser('~/Documents')}/factory"
+    folder = Path(f"{factoryFolder}/{code}/")
     if not folder.exists():
-        logger.error("sendPayouts aborted - folder not found: %s", folder)
+        _abort(f"folder not found: {folder}", failed=list(only_casinos or []))
         return
     files = list(folder.glob("*.txt"))
+    if only_casinos is not None:
+        allow = {str(c) for c in only_casinos}
+        files = [f for f in files if f.stem in allow]
     if not files:
-        logger.warning("sendPayouts - no .txt files found in folder: %s", folder)
+        _abort(f"no .txt files found in folder: {folder}", failed=list(only_casinos or []))
         return
     created_keys: List[str] = []
     keys_lock = threading.Lock()
-    threads: List[threading.Thread] = []
+    outcome: dict = {}
+    outcome_lock = threading.Lock()
+    threads: List[tuple] = []
+    expected: List[str] = []
+    pre_failed: List[str] = []
 
     for file in files:
-        filename = file.stem
-        transformed = filename.replace(" (", "-").replace(")", "")
+        casino_label = file.stem
+        expected.append(casino_label)
+        transformed = casino_label.replace(" (", "-").replace(")", "")
         with open(file, encoding="utf-8") as f:
             content = f.read()
         casinoCode = getCasinoCode(transformed)
         if casinoCode == -1:
             logger.error("Skipping %s - no casino code found for '%s'", file, transformed)
+            pre_failed.append(casino_label)
             continue
         logger.debug("Scanned %s", file)
         thread = threading.Thread(
@@ -1293,16 +1427,36 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, open_individual
                 shift,
                 created_keys,
                 keys_lock,
+                casino_label,
+                outcome,
+                outcome_lock,
             ),
         )
-        threads.append(thread)
+        threads.append((thread, casino_label))
         logger.debug("Spawning thread for payout on file %s", file)
         time.sleep(0.5)
         thread.start()
 
     def _payout_browser_finalize():
-        for th in threads:
+        for th, label in threads:
             th.join(timeout=600)
+            if th.is_alive():
+                logger.error("Payout thread still running after timeout for casino %s", label)
+                with outcome_lock:
+                    outcome.setdefault(label, -1)
+
+        failed = list(pre_failed)
+        for label in expected:
+            if label in pre_failed:
+                continue
+            with outcome_lock:
+                rc = outcome.get(label, -1)
+            if rc != 0:
+                failed.append(label)
+
+        with keys_lock:
+            keys_snapshot = list(created_keys)
+
         filter_url = build_payout_filter_url(relatedTo, link)
         if filter_url:
             logger.info("Opening payout filter: %s", filter_url)
@@ -1310,10 +1464,30 @@ def sendPayouts(code, table, timeStamp, gameID, relatedTo, link, open_individual
         else:
             logger.warning("No payout filter URL (check Related ticket field)")
         if open_individual_payout_tabs:
-            with keys_lock:
-                keys_snapshot = list(created_keys)
             for issue_key in keys_snapshot:
                 webbrowser.open(f"{JIRA_BROWSE_URL}{issue_key}")
+
+        result = {
+            "folder_code": code,
+            "table": table,
+            "timeStamp": timeStamp,
+            "gameID": gameID,
+            "relatedTo": relatedTo,
+            "link": link,
+            "open_individual_payout_tabs": open_individual_payout_tabs,
+            "attempted": len(expected),
+            "created": len(keys_snapshot),
+            "failed": failed,
+            "created_keys": keys_snapshot,
+            "error": None,
+        }
+        logger.info(
+            "Payout batch done — attempted=%s created=%s failed=%s",
+            result["attempted"],
+            result["created"],
+            failed,
+        )
+        _notify_payout_complete(result)
 
     threading.Thread(target=_payout_browser_finalize, daemon=True).start()
 

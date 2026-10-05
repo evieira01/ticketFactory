@@ -213,6 +213,127 @@ def show_jira_timeout_popup(tables):
     popup.geometry(f"+{x}+{y}")
 
 
+def show_ticket_bad_request_popup(tables, on_retry=None):
+    """Popup for failed ticket creates (e.g. HTTP 400). Retry re-runs only failed tables."""
+    tables = [str(t) for t in tables if t]
+    if not tables:
+        return
+    logger.error("Jira ticket bad request for tables: %s", tables)
+    popup = ctk.CTkToplevel(root)
+    popup.title("Ticket not created")
+    popup.geometry("420x220")
+    popup.transient(root)
+    popup.grab_set()
+
+    frame = ctk.CTkFrame(
+        popup,
+        fg_color=("gray90", "gray20"),
+        corner_radius=8,
+        border_width=1,
+        border_color=("gray70", "gray30"),
+    )
+    frame.pack(fill="both", expand=True, padx=10, pady=10)
+
+    if len(tables) == 1:
+        main_text = (
+            f"Ticket was not created for table: {tables[0]} due to Bad Request. "
+            "Check if Jira has issues."
+        )
+    else:
+        main_text = (
+            f"Tickets were not created for tables: {', '.join(tables)} due to Bad Request. "
+            "Check if Jira has issues."
+        )
+
+    ctk.CTkLabel(
+        frame,
+        text=main_text,
+        font=ctk.CTkFont(size=13, weight="bold"),
+        wraplength=380,
+        justify="center",
+    ).pack(pady=(12, 16), padx=12)
+
+    btns = ctk.CTkFrame(frame, fg_color="transparent")
+    btns.pack(pady=(0, 10))
+
+    def do_retry():
+        popup.destroy()
+        if on_retry is not None:
+            on_retry(list(tables))
+
+    ctk.CTkButton(btns, text="Retry", width=90, command=do_retry).pack(side="left", padx=(0, 10))
+    ctk.CTkButton(btns, text="Ok", width=90, command=popup.destroy).pack(side="left")
+
+    popup.update_idletasks()
+    x = root.winfo_x() + (root.winfo_width() - popup.winfo_reqwidth()) // 2
+    y = root.winfo_y() + (root.winfo_height() - popup.winfo_reqheight()) // 2
+    popup.geometry(f"+{x}+{y}")
+
+
+def show_payout_bad_request_popup(casinos, on_retry=None, attempted=None, created=None):
+    """Popup when payout creates fail (attempted vs created_keys mismatch). Retry = failed only."""
+    casinos = [str(c) for c in casinos if c]
+    if not casinos:
+        return
+    logger.error(
+        "Payout tickets not created for casinos: %s (attempted=%s created=%s)",
+        casinos,
+        attempted,
+        created,
+    )
+    popup = ctk.CTkToplevel(root)
+    popup.title("Ticket not created")
+    popup.geometry("440x240")
+    popup.transient(root)
+    popup.grab_set()
+
+    frame = ctk.CTkFrame(
+        popup,
+        fg_color=("gray90", "gray20"),
+        corner_radius=8,
+        border_width=1,
+        border_color=("gray70", "gray30"),
+    )
+    frame.pack(fill="both", expand=True, padx=10, pady=10)
+
+    if len(casinos) == 1:
+        main_text = (
+            f"Ticket was not created for casino: {casinos[0]} due to Bad Request. "
+            "Check if Jira has issues."
+        )
+    else:
+        main_text = (
+            f"Tickets were not created for casinos: {', '.join(casinos)} due to Bad Request. "
+            "Check if Jira has issues."
+        )
+    if attempted is not None and created is not None:
+        main_text += f"\n\nCreated {created} of {attempted}."
+
+    ctk.CTkLabel(
+        frame,
+        text=main_text,
+        font=ctk.CTkFont(size=13, weight="bold"),
+        wraplength=400,
+        justify="center",
+    ).pack(pady=(12, 16), padx=12)
+
+    btns = ctk.CTkFrame(frame, fg_color="transparent")
+    btns.pack(pady=(0, 10))
+
+    def do_retry():
+        popup.destroy()
+        if on_retry is not None:
+            on_retry(list(casinos))
+
+    ctk.CTkButton(btns, text="Retry", width=90, command=do_retry).pack(side="left", padx=(0, 10))
+    ctk.CTkButton(btns, text="Ok", width=90, command=popup.destroy).pack(side="left")
+
+    popup.update_idletasks()
+    x = root.winfo_x() + (root.winfo_width() - popup.winfo_reqwidth()) // 2
+    y = root.winfo_y() + (root.winfo_height() - popup.winfo_reqheight()) // 2
+    popup.geometry(f"+{x}+{y}")
+
+
 def _on_ticket_timeouts(table_numbers):
     root.after(0, lambda t=list(table_numbers): show_jira_timeout_popup(t))
 
@@ -432,55 +553,121 @@ def _resolve_tables(tables):
     return valid_tables, missing_tables
 
 
-def mute_tables():
-    logger.info("Mute requested for tables: %s", selected_tables)
-    play_sound()
-    tables = list(selected_tables)
-    valid_tables, missing_tables = _resolve_tables(tables)
+def _remove_tables_from_selection(selection_list, tables, refresh_fn):
+    for t in tables:
+        if t in selection_list:
+            selection_list.remove(t)
+    refresh_fn()
 
-    if valid_tables:
-        for t in valid_tables:
-            if t in selected_tables:
-                selected_tables.remove(t)
-        refresh_tables_display()
 
-        message = "Hello @servicedesk, please add sticky note for following tables operating with no audio:"
-        for x in valid_tables:
-            message = message + " " + x + ","
-        message = message[:-1] + ". Thank you!"
+def _finish_maintenance_batch(
+    *,
+    valid_tables,
+    missing_tables,
+    result,
+    selection_list,
+    refresh_fn,
+    sticky_message_builder=None,
+    on_retry=None,
+):
+    """Clear only successes; show bad-request Retry/Ok and/or timeout / success popups."""
+    errors = list(result.get("errors") or [])
+    timeouts = list(result.get("timeouts") or [])
+    failed_set = set(errors) | set(timeouts)
+    succeeded = [t for t in valid_tables if str(t) not in failed_set and t not in failed_set]
+
+    _remove_tables_from_selection(selection_list, succeeded, refresh_fn)
+
+    if sticky_message_builder and succeeded:
+        message = sticky_message_builder(succeeded)
         logger.debug("Copied to clipboard: %s", message)
         pyperclip.copy(message)
-        backend.mute(valid_tables, datetime_entry.get())
 
-        if missing_tables:
-            show_tables_not_found_popup(missing_tables, had_success=True)
-        else:
-            show_tickets_created_popup()
-    else:
-        if missing_tables:
-            show_tables_not_found_popup(missing_tables, had_success=False)
+    if missing_tables:
+        show_tables_not_found_popup(missing_tables, had_success=bool(succeeded))
+
+    if timeouts:
+        show_jira_timeout_popup(timeouts)
+
+    if errors:
+        show_ticket_bad_request_popup(errors, on_retry=on_retry)
+    elif not timeouts and not missing_tables and succeeded:
+        show_tickets_created_popup()
+    elif not timeouts and not missing_tables and not succeeded and not errors:
+        # Nothing attempted (shouldn't happen often)
+        pass
 
 
-def close_tables():
-    logger.info("Close requested for tables: %s", selected_tables)
+def mute_tables(tables_override=None):
+    logger.info("Mute requested for tables: %s", tables_override or selected_tables)
     play_sound()
-    tables = list(selected_tables)
+    tables = list(tables_override) if tables_override is not None else list(selected_tables)
     valid_tables, missing_tables = _resolve_tables(tables)
 
-    for t in valid_tables:
-        if t in selected_tables:
-            selected_tables.remove(t)
-    refresh_tables_display()
-
-    if valid_tables:
-        backend.close(valid_tables, datetime_entry.get())
-        if missing_tables:
-            show_tables_not_found_popup(missing_tables, had_success=True)
-        else:
-            show_tickets_created_popup()
-    else:
+    if not valid_tables:
         if missing_tables:
             show_tables_not_found_popup(missing_tables, had_success=False)
+        return
+
+    datetime_value = datetime_entry.get()
+
+    def work():
+        result = backend.mute(valid_tables, datetime_value)
+
+        def finish():
+            def sticky(succeeded):
+                message = (
+                    "Hello @servicedesk, please add sticky note for following tables "
+                    "operating with no audio:"
+                )
+                for x in succeeded:
+                    message = message + " " + x + ","
+                return message[:-1] + ". Thank you!"
+
+            _finish_maintenance_batch(
+                valid_tables=valid_tables,
+                missing_tables=missing_tables,
+                result=result,
+                selection_list=selected_tables,
+                refresh_fn=refresh_tables_display,
+                sticky_message_builder=sticky,
+                on_retry=mute_tables,
+            )
+
+        root.after(0, finish)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def close_tables(tables_override=None):
+    logger.info("Close requested for tables: %s", tables_override or selected_tables)
+    play_sound()
+    tables = list(tables_override) if tables_override is not None else list(selected_tables)
+    valid_tables, missing_tables = _resolve_tables(tables)
+
+    if not valid_tables:
+        if missing_tables:
+            show_tables_not_found_popup(missing_tables, had_success=False)
+        return
+
+    datetime_value = datetime_entry.get()
+
+    def work():
+        result = backend.close(valid_tables, datetime_value)
+
+        def finish():
+            _finish_maintenance_batch(
+                valid_tables=valid_tables,
+                missing_tables=missing_tables,
+                result=result,
+                selection_list=selected_tables,
+                refresh_fn=refresh_tables_display,
+                on_retry=close_tables,
+            )
+
+        root.after(0, finish)
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 ctk.CTkButton(
@@ -501,33 +688,45 @@ ctk.CTkButton(
 ).pack(side="left")
 
 
-def lr_auto_mode():
-    logger.info("Auto requested for tables: %s", selected_tables)
+def lr_auto_mode(tables_override=None):
+    logger.info("Auto requested for tables: %s", tables_override or selected_tables)
     play_sound()
-    tables = list(selected_tables)
+    tables = list(tables_override) if tables_override is not None else list(selected_tables)
     valid_tables, missing_tables = _resolve_tables(tables)
 
-    if valid_tables:
-        for t in valid_tables:
-            if t in selected_tables:
-                selected_tables.remove(t)
-        refresh_tables_display()
-
-        message = "Hello @servicedesk, please add sticky note for following LR tables operating with no game host:"
-        for x in valid_tables:
-            message = message + " " + x + ","
-        message = message[:-1] + ". Thank you!"
-        logger.debug("Copied to clipboard: %s", message)
-        pyperclip.copy(message)
-        backend.autoRoulette(valid_tables, datetime_entry.get())
-
-        if missing_tables:
-            show_tables_not_found_popup(missing_tables, had_success=True)
-        else:
-            show_tickets_created_popup()
-    else:
+    if not valid_tables:
         if missing_tables:
             show_tables_not_found_popup(missing_tables, had_success=False)
+        return
+
+    datetime_value = datetime_entry.get()
+
+    def work():
+        result = backend.autoRoulette(valid_tables, datetime_value)
+
+        def finish():
+            def sticky(succeeded):
+                message = (
+                    "Hello @servicedesk, please add sticky note for following LR tables "
+                    "operating with no game host:"
+                )
+                for x in succeeded:
+                    message = message + " " + x + ","
+                return message[:-1] + ". Thank you!"
+
+            _finish_maintenance_batch(
+                valid_tables=valid_tables,
+                missing_tables=missing_tables,
+                result=result,
+                selection_list=selected_tables,
+                refresh_fn=refresh_tables_display,
+                sticky_message_builder=sticky,
+                on_retry=lr_auto_mode,
+            )
+
+        root.after(0, finish)
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 ctk.CTkButton(
@@ -639,11 +838,24 @@ def create_downtime():
 
     play_sound()
     dt_type = next(v for label, v in DT_TYPE_OPTIONS if label == dt_label)
-    backend.dt(table, start_time, end_time, game_id, dt_type, description)
-    table2_entry.delete(0, "end")
-    gameid_entry.delete(0, "end")
-    dt_description_entry.delete("1.0", "end")
-    show_tickets_created_popup()
+
+    def work():
+        rc = backend.dt(table, start_time, end_time, game_id, dt_type, description)
+
+        def finish():
+            if rc == 0:
+                table2_entry.delete(0, "end")
+                gameid_entry.delete(0, "end")
+                dt_description_entry.delete("1.0", "end")
+                show_tickets_created_popup()
+            elif rc == -2:
+                show_jira_timeout_popup([table])
+            else:
+                show_ticket_bad_request_popup([table], on_retry=lambda *_: create_downtime())
+
+        root.after(0, finish)
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 ctk.CTkButton(second_main, text="Create Downtime", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_downtime).pack(anchor="center")
@@ -715,18 +927,13 @@ cleaning_end_time_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
 cleaning_end_time_entry.pack(pady=(5, 20), anchor="center")
 
 
-def create_cleaning():
-    logger.info("Cleaning requested for tables: %s", selected_tables_cleaning)
+def create_cleaning(tables_override=None):
+    logger.info("Cleaning requested for tables: %s", tables_override or selected_tables_cleaning)
     play_sound()
-    tables = list(selected_tables_cleaning)
+    tables = list(tables_override) if tables_override is not None else list(selected_tables_cleaning)
     start_time = cleaning_start_time_entry.get()
     end_time = cleaning_end_time_entry.get()
     valid_tables, missing_tables = _resolve_tables(tables)
-
-    for t in valid_tables:
-        if t in selected_tables_cleaning:
-            selected_tables_cleaning.remove(t)
-    refresh_cleaning_tables_display()
 
     if not valid_tables:
         if missing_tables:
@@ -734,19 +941,17 @@ def create_cleaning():
         return
 
     def work():
-        failed = backend.cleaning(valid_tables, start_time, end_time)
+        result = backend.cleaning(valid_tables, start_time, end_time)
 
         def finish():
-            if failed:
-                if missing_tables:
-                    show_tables_not_found_popup(
-                        missing_tables,
-                        had_success=len(failed) < len(valid_tables),
-                    )
-            elif missing_tables:
-                show_tables_not_found_popup(missing_tables, had_success=True)
-            else:
-                show_tickets_created_popup()
+            _finish_maintenance_batch(
+                valid_tables=valid_tables,
+                missing_tables=missing_tables,
+                result=result,
+                selection_list=selected_tables_cleaning,
+                refresh_fn=refresh_cleaning_tables_display,
+                on_retry=create_cleaning,
+            )
 
         root.after(0, finish)
 
@@ -767,7 +972,7 @@ ctk.CTkLabel(
 ).pack()
 ctk.CTkLabel(
     menu_footer,
-    text="v1.3.3",
+    text="v1.3.3e",
     font=ctk.CTkFont(size=11),
     text_color=_footer_muted,
     justify="center",
@@ -1198,6 +1403,8 @@ payouts_selected_file = {
     "excel_ok": False,
     "detected_multiple": None,
 }
+payouts_create_busy = False
+payouts_last_job = None
 payouts_all_casinos = []
 payouts_ft_selected = set()
 payouts_tx_selected = set()
@@ -1879,10 +2086,132 @@ def payouts_fields_valid():
     return True
 
 def payouts_update_action_buttons():
-    payouts_continue_btn.configure(state="normal" if payouts_fields_valid() else "disabled")
+    if payouts_create_busy:
+        payouts_continue_btn.configure(state="disabled")
+    else:
+        payouts_continue_btn.configure(state="normal" if payouts_fields_valid() else "disabled")
+
+
+def payouts_clear_form_after_success():
+    payouts_selected_file["path"] = None
+    payouts_selected_file["excel_ok"] = False
+    payouts_selected_file["detected_multiple"] = None
+    payouts_set_file_entry_text(None)
+    payouts_status_label.configure(text="Status: File not selected.")
+    payouts_set_casino_list([])
+    payouts_table_entry.delete(0, "end")
+    payouts_game_timestamp_entry.delete(0, "end")
+    payouts_second_game_timestamp_entry.delete(0, "end")
+    payouts_game_id_entry.delete(0, "end")
+    payouts_second_game_id_entry.delete(0, "end")
+    payouts_name_entry.delete(0, "end")
+    payouts_reason_textbox.delete("1.0", "end")
+    payouts_related_entry.delete(0, "end")
+    payouts_related_var.set("jira")
+    payouts_update_detected_mode_label()
+    payouts_update_action_buttons()
+
+
+def payouts_retry_failed(casinos=None):
+    """Retry only failed casino payout creates from the last job folder."""
+    global payouts_create_busy, payouts_last_job
+    job = payouts_last_job
+    if not job or not job.get("folder_code"):
+        logger.warning("payouts_retry_failed: no last job context")
+        return
+    failed = list(casinos) if casinos is not None else list(job.get("failed") or [])
+    if not failed:
+        return
+    if payouts_create_busy:
+        return
+    payouts_create_busy = True
+    payouts_update_action_buttons()
+    payouts_status_label.configure(
+        text=f"Status: Retrying {len(failed)} failed casino ticket(s)…"
+    )
+    play_sound()
+
+    def work():
+        try:
+            backend.sendPayouts(
+                job["folder_code"],
+                job["table"],
+                job["timeStamp"],
+                job["gameID"],
+                job["relatedTo"],
+                job["link"],
+                open_individual_payout_tabs=job.get("open_individual_payout_tabs", False),
+                only_casinos=failed,
+            )
+        except Exception as e:
+            logger.error("Payout retry failed to start: %s", e)
+
+            def fail():
+                global payouts_create_busy
+                payouts_create_busy = False
+                payouts_status_label.configure(text=f"Status: Error - {e}")
+                payouts_update_action_buttons()
+
+            root.after(0, fail)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _on_payout_batch_complete(result):
+    def finish():
+        global payouts_create_busy, payouts_last_job
+        payouts_create_busy = False
+        payouts_last_job = dict(result) if result else None
+        attempted = int((result or {}).get("attempted") or 0)
+        created = int((result or {}).get("created") or 0)
+        failed = list((result or {}).get("failed") or [])
+        err = (result or {}).get("error")
+
+        if err and not failed and created == 0:
+            payouts_status_label.configure(text=f"Status: Error - {err}")
+            payouts_update_action_buttons()
+            return
+
+        if failed:
+            payouts_status_label.configure(
+                text=f"Status: Created {created} of {attempted}; {len(failed)} failed."
+            )
+            payouts_update_action_buttons()
+            show_payout_bad_request_popup(
+                failed,
+                on_retry=payouts_retry_failed,
+                attempted=attempted,
+                created=created,
+            )
+            return
+
+        if attempted > 0 and created == attempted:
+            play_sound()
+            payouts_clear_form_after_success()
+            show_tickets_created_popup()
+            logger.info(
+                "Payout flow completed successfully — created %s/%s, fields cleared",
+                created,
+                attempted,
+            )
+            return
+
+        payouts_status_label.configure(
+            text=f"Status: Created {created} of {attempted}."
+        )
+        payouts_update_action_buttons()
+
+    root.after(0, finish)
+
+
+backend.set_payout_complete_callback(_on_payout_batch_complete)
 
 
 def payouts_continue():
+    global payouts_create_busy
+    if payouts_create_busy:
+        payouts_status_label.configure(text="Status: Payout tickets are still being created…")
+        return
     if not payouts_fields_valid():
         if not payouts_casinos_fetch_ui.get("ready", False):
             payouts_status_label.configure(text="Status: Casinos are still updating. Please wait.")
@@ -1922,49 +2251,48 @@ def payouts_continue():
     link = payouts_related_entry.get().strip()
     logger.info("Payout continue - table: %s, gameID: %s, relatedTo: %s, agent: %s", tableNumber, gameID, relatedTo, fullName)
 
-    # FIX #1: wrap the two core calls so any exception surfaces to the user instead of crashing silently
-    try:
-        code = refunds.generateDescriptions(
-            excelFileLocation,
-            sorted(payouts_ft_selected),
-            fullName,
-            description_for_letter,
-            require_transaction_ids=payouts_require_transaction_ids(),
-            transaction_ids_casinos=sorted(payouts_tx_selected),
-        )
-        backend.sendPayouts(
-            code,
-            tableNumber,
-            gameTimeStamp,
-            gameID,
-            relatedTo,
-            link,
-            open_individual_payout_tabs=payouts_open_individual_tabs_var.get(),
-        )
-    except Exception as e:
-        logger.error("Failed to process payouts: %s", e)
-        payouts_status_label.configure(text=f"Status: Error - {e}")
-        return
-
+    payouts_create_busy = True
+    payouts_update_action_buttons()
+    payouts_status_label.configure(text="Status: Creating payout ticket(s)…")
     play_sound()
 
-    # Clear all fields
-    payouts_selected_file["path"] = None
-    payouts_selected_file["excel_ok"] = False
-    payouts_set_file_entry_text(None)
-    payouts_status_label.configure(text="Status: File not selected.")
-    payouts_set_casino_list([])
-    payouts_table_entry.delete(0, "end")
-    payouts_game_timestamp_entry.delete(0, "end")
-    payouts_second_game_timestamp_entry.delete(0, "end")
-    payouts_game_id_entry.delete(0, "end")
-    payouts_second_game_id_entry.delete(0, "end")
-    payouts_name_entry.delete(0, "end")
-    payouts_reason_textbox.delete("1.0", "end")
-    payouts_related_entry.delete(0, "end")
-    payouts_related_var.set("jira")
-    payouts_update_action_buttons()
-    logger.info("Payout flow completed successfully, fields cleared")
+    open_tabs = payouts_open_individual_tabs_var.get()
+    ft_selected = sorted(payouts_ft_selected)
+    tx_selected = sorted(payouts_tx_selected)
+    require_tx = payouts_require_transaction_ids()
+
+    def work():
+        global payouts_create_busy
+        try:
+            code = refunds.generateDescriptions(
+                excelFileLocation,
+                ft_selected,
+                fullName,
+                description_for_letter,
+                require_transaction_ids=require_tx,
+                transaction_ids_casinos=tx_selected,
+            )
+            backend.sendPayouts(
+                code,
+                tableNumber,
+                gameTimeStamp,
+                gameID,
+                relatedTo,
+                link,
+                open_individual_payout_tabs=open_tabs,
+            )
+        except Exception as e:
+            logger.error("Failed to process payouts: %s", e)
+
+            def fail():
+                global payouts_create_busy
+                payouts_create_busy = False
+                payouts_status_label.configure(text=f"Status: Error - {e}")
+                payouts_update_action_buttons()
+
+            root.after(0, fail)
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 for widget in [
