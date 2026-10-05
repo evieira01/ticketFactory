@@ -1193,7 +1193,11 @@ kibana_ui = kibana.build_kibana_ui(kibana_frame, root, on_back=show_menu)
 
 
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
-payouts_selected_file = {"path": None, "excel_ok": False}
+payouts_selected_file = {
+    "path": None,
+    "excel_ok": False,
+    "detected_multiple": None,
+}
 payouts_all_casinos = []
 payouts_ft_selected = set()
 payouts_tx_selected = set()
@@ -1342,10 +1346,24 @@ def payouts_start_casinos_refresh():
 payouts_scroll = ctk.CTkScrollableFrame(payouts_outer, fg_color="transparent")
 payouts_scroll.pack(expand=True, fill="both")
 
-# ---------- Mode toggle (UI only) ----------
-payouts_mode_row = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
-payouts_mode_row.pack(fill="x", pady=(5, 2))
-ctk.CTkLabel(payouts_mode_row, text="Payout mode", font=ctk.CTkFont(weight="bold")).pack(side="left")
+# ---------- Mode (auto-detect + optional manual override) ----------
+payouts_detected_mode_label = ctk.CTkLabel(
+    payouts_scroll,
+    text="Payout mode detected: —",
+    font=ctk.CTkFont(weight="bold"),
+    anchor="w",
+)
+payouts_detected_mode_label.pack(anchor="w", pady=(5, 2))
+
+payouts_manual_row = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_manual_row.pack(fill="x", pady=(0, 4))
+payouts_manual_var = ctk.BooleanVar(value=False)
+payouts_manual_check = ctk.CTkCheckBox(
+    payouts_manual_row,
+    text="Manual",
+    variable=payouts_manual_var,
+)
+payouts_manual_check.pack(side="left")
 
 
 def open_payout_requirements():
@@ -1354,8 +1372,7 @@ def open_payout_requirements():
 
 payouts_mode_var = ctk.StringVar(value="Single game")
 payouts_toggle_row = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
-payouts_toggle_row.pack(fill="x", pady=(0, 6))
-
+# Packed only when Manual is enabled.
 ctk.CTkSegmentedButton(
     payouts_toggle_row,
     values=["Single game", "Multiple games"],
@@ -1372,7 +1389,21 @@ payouts_browse_row.pack(fill="x", pady=(2, 0))
 
 
 def payouts_require_transaction_ids():
+    if payouts_manual_var.get():
+        return payouts_mode_var.get() == "Multiple games"
+    detected = payouts_selected_file.get("detected_multiple")
+    if detected is not None:
+        return bool(detected)
     return payouts_mode_var.get() == "Multiple games"
+
+
+def payouts_update_detected_mode_label():
+    detected = payouts_selected_file.get("detected_multiple")
+    if detected is None:
+        payouts_detected_mode_label.configure(text="Payout mode detected: —")
+    else:
+        mode = "Multiple games" if detected else "Single game"
+        payouts_detected_mode_label.configure(text=f"Payout mode detected: {mode}")
 
 
 def payouts_set_file_entry_text(filepath):
@@ -1383,11 +1414,34 @@ def payouts_set_file_entry_text(filepath):
     payouts_file_entry.configure(state="disabled")
 
 
+def payouts_refresh_mode_fields():
+    multiple = payouts_require_transaction_ids()
+    if multiple:
+        payouts_game_timestamp_label.configure(text="First Game Time Stamp")
+        payouts_game_id_label.configure(text="First Game ID")
+        payouts_second_game_timestamp_label.pack(anchor="w", pady=(5, 2), before=payouts_game_id_label)
+        payouts_second_game_timestamp_entry.pack(fill="x", pady=2, before=payouts_game_id_label)
+        payouts_second_game_id_label.pack(anchor="w", pady=(5, 2), before=payouts_name_label)
+        payouts_second_game_id_entry.pack(fill="x", pady=2, before=payouts_name_label)
+        payouts_single_mode_note_label.pack_forget()
+    else:
+        payouts_game_timestamp_label.configure(text="Game time stamp")
+        payouts_game_id_label.configure(text="Game ID")
+        payouts_second_game_timestamp_label.pack_forget()
+        payouts_second_game_timestamp_entry.pack_forget()
+        payouts_second_game_id_label.pack_forget()
+        payouts_second_game_id_entry.pack_forget()
+        payouts_single_mode_note_label.pack(anchor="w", pady=(8, 0))
+
+
 def payouts_recheck_excel_file():
     """Re-run validation and casino scan for the current path. Keeps path when invalid so Refresh can retry."""
     path = payouts_selected_file["path"]
     if not path:
         payouts_selected_file["excel_ok"] = False
+        payouts_selected_file["detected_multiple"] = None
+        payouts_update_detected_mode_label()
+        payouts_refresh_mode_fields()
         payouts_status_label.configure(text="Status: No file selected.")
         payouts_update_action_buttons()
         return
@@ -1395,11 +1449,41 @@ def payouts_recheck_excel_file():
         logger.warning("Excel path no longer exists: %s", path)
         payouts_selected_file["path"] = None
         payouts_selected_file["excel_ok"] = False
+        payouts_selected_file["detected_multiple"] = None
         payouts_set_file_entry_text(None)
         payouts_set_casino_list([])
+        payouts_update_detected_mode_label()
+        payouts_refresh_mode_fields()
         payouts_status_label.configure(text="Status: File no longer found on disk.")
         payouts_update_action_buttons()
         return
+
+    if not payouts_manual_var.get():
+        multiple, detect_err = refunds.detect_payout_mode(path)
+        if detect_err:
+            payouts_selected_file["excel_ok"] = False
+            payouts_selected_file["detected_multiple"] = None
+            payouts_update_detected_mode_label()
+            payouts_refresh_mode_fields()
+            payouts_status_label.configure(text=f"Status: {detect_err}")
+            payouts_set_casino_list([])
+            payouts_update_action_buttons()
+            return
+        payouts_selected_file["detected_multiple"] = multiple
+        payouts_update_detected_mode_label()
+        desired = "Multiple games" if multiple else "Single game"
+        if payouts_mode_var.get() != desired:
+            payouts_mode_var.set(desired)
+        payouts_refresh_mode_fields()
+    else:
+        # Keep last auto detection visible even while overriding manually.
+        if payouts_selected_file.get("detected_multiple") is None:
+            multiple, detect_err = refunds.detect_payout_mode(path)
+            if not detect_err:
+                payouts_selected_file["detected_multiple"] = multiple
+        payouts_update_detected_mode_label()
+        payouts_refresh_mode_fields()
+
     try:
         ok, err = refunds.isExcelValid(path, require_transaction_ids=payouts_require_transaction_ids())
     except Exception as e:
@@ -1419,7 +1503,8 @@ def payouts_recheck_excel_file():
     try:
         casinos = refunds.scanCasinos(path, require_transaction_ids=payouts_require_transaction_ids())
         payouts_set_casino_list(casinos)
-        payouts_status_label.configure(text="Status: File OK for current payout mode.")
+        mode = "Multiple games" if payouts_require_transaction_ids() else "Single game"
+        payouts_status_label.configure(text=f"Status: File OK ({mode}).")
     except Exception as e:
         logger.error("Failed to scan casinos from %s: %s", path, e)
         payouts_selected_file["excel_ok"] = False
@@ -1846,28 +1931,27 @@ payouts_buttons_row.pack(pady=(10, 5))
 
 
 def payouts_on_payout_mode_change(*_):
-    multiple = payouts_require_transaction_ids()
-    if multiple:
-        payouts_game_timestamp_label.configure(text="First Game Time Stamp")
-        payouts_game_id_label.configure(text="First Game ID")
-        payouts_second_game_timestamp_label.pack(anchor="w", pady=(5, 2), before=payouts_game_id_label)
-        payouts_second_game_timestamp_entry.pack(fill="x", pady=2, before=payouts_game_id_label)
-        payouts_second_game_id_label.pack(anchor="w", pady=(5, 2), before=payouts_name_label)
-        payouts_second_game_id_entry.pack(fill="x", pady=2, before=payouts_name_label)
-        payouts_single_mode_note_label.pack_forget()
-    else:
-        payouts_game_timestamp_label.configure(text="Game time stamp")
-        payouts_game_id_label.configure(text="Game ID")
-        payouts_second_game_timestamp_label.pack_forget()
-        payouts_second_game_timestamp_entry.pack_forget()
-        payouts_second_game_id_label.pack_forget()
-        payouts_second_game_id_entry.pack_forget()
-        payouts_single_mode_note_label.pack(anchor="w", pady=(8, 0))
-    payouts_recheck_excel_file()
+    payouts_refresh_mode_fields()
+    if payouts_manual_var.get():
+        payouts_recheck_excel_file()
     payouts_update_action_buttons()
 
 
+def payouts_on_manual_change(*_):
+    if payouts_manual_var.get():
+        detected = payouts_selected_file.get("detected_multiple")
+        if detected is not None:
+            desired = "Multiple games" if detected else "Single game"
+            if payouts_mode_var.get() != desired:
+                payouts_mode_var.set(desired)
+        payouts_toggle_row.pack(fill="x", pady=(0, 6), after=payouts_manual_row)
+    else:
+        payouts_toggle_row.pack_forget()
+    payouts_recheck_excel_file()
+
+
 payouts_mode_var.trace_add("write", payouts_on_payout_mode_change)
+payouts_manual_var.trace_add("write", payouts_on_manual_change)
 
 
 # ------------------ DIVIDE REFUNDS SCREEN ------------------ #
