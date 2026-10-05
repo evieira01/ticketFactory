@@ -106,7 +106,7 @@ def open_pat_window():
         new_pat = pat_entry.get().strip()
         backend.setPAT(new_pat)
         update_pat_button()
-        logger.info("PAT saved from UI")
+        logger.info("PAT saved from UI.")
         pat_window.destroy()
 
     ctk.CTkButton(pat_window, text="Save", command=save_pat).pack(pady=10)
