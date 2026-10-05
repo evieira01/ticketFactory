@@ -1283,6 +1283,14 @@ def _payouts_tick_casinos_elapsed():
     payouts_casinos_fetch_ui["timer_after_id"] = root.after(1000, _payouts_tick_casinos_elapsed)
 
 
+_PAYOUTS_CASINOS_FAIL_PAT_NETWORK = (
+    "Casinos update failed: check if PAT is expired or Jira has issues."
+)
+_PAYOUTS_CASINOS_FAIL_PAT_MISSING = (
+    "Casinos update failed: configure PAT first (PAT button), then retry."
+)
+
+
 def payouts_set_casinos_status(ok: bool, message: str, show_retry: bool = False):
     color = ("#1e7a36", "#3dd068") if ok else ("#d7263d", "#ff6b6b")
     payouts_casinos_status_label.configure(text=message, text_color=color)
@@ -1334,32 +1342,17 @@ def payouts_start_casinos_refresh():
         payouts_update_action_buttons()
 
     if not pat:
-        root.after(
-            0,
-            lambda: finish_failed(
-                "Casinos update failed: configure PAT first (PAT button), then retry."
-            ),
-        )
+        root.after(0, lambda: finish_failed(_PAYOUTS_CASINOS_FAIL_PAT_MISSING))
         return
 
     def work():
         # Same 403 often means bad/missing PAT or not on the work network.
         pat_status = backend.verifyPatStatus()
         if pat_status == "empty":
-            root.after(
-                0,
-                lambda: finish_failed(
-                    "Casinos update failed: configure PAT first (PAT button), then retry."
-                ),
-            )
+            root.after(0, lambda: finish_failed(_PAYOUTS_CASINOS_FAIL_PAT_MISSING))
             return
         if pat_status != "ok":
-            root.after(
-                0,
-                lambda: finish_failed(
-                    "Casinos update failed: check PAT and that you are on the work network, then retry."
-                ),
-            )
+            root.after(0, lambda: finish_failed(_PAYOUTS_CASINOS_FAIL_PAT_NETWORK))
             return
 
         rc = 0
@@ -1389,7 +1382,7 @@ def payouts_start_casinos_refresh():
             else:
                 payouts_set_casinos_status(
                     False,
-                    "Casinos update failed: check PAT and that you are on the work network, then retry.",
+                    _PAYOUTS_CASINOS_FAIL_PAT_NETWORK,
                     show_retry=True,
                 )
             payouts_update_action_buttons()
@@ -1423,8 +1416,8 @@ payouts_casinos_status_label.pack(anchor="w", fill="x")
 payouts_casinos_retry_btn = ctk.CTkButton(
     payouts_casinos_status_frame,
     text="Retry",
-    width=160,
-    height=28,
+    width=70,
+    height=26,
     command=lambda: payouts_start_casinos_refresh(),
 )
 
