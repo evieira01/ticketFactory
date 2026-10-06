@@ -279,10 +279,11 @@ def _safe_post_issue(payload, caller="request", open_browser=True) -> int:
 _TABLE_JOB_JOIN_TIMEOUT_S = 35
 
 
-def _run_parallel_table_jobs(job_specs: list) -> dict:
+def _run_parallel_table_jobs(job_specs: list, on_table_done=None) -> dict:
     """
     Run per-table jobs in parallel.
     job_specs: list of (table_num, callable, args, kwargs)
+    on_table_done: optional callback(table_num: str, rc: int) after each job finishes.
     Returns {"errors": [table_nums], "timeouts": [table_nums]}.
     """
     results: dict[str, int] = {}
@@ -294,8 +295,14 @@ def _run_parallel_table_jobs(job_specs: list) -> dict:
             rc = func(*a, **kw)
             if rc is None:
                 rc = -1
+            rc = int(rc)
             with results_lock:
-                results[str(tnum)] = int(rc)
+                results[str(tnum)] = rc
+            if on_table_done is not None:
+                try:
+                    on_table_done(str(tnum), rc)
+                except Exception as e:
+                    logger.error("on_table_done failed for %s: %s", tnum, e)
 
         thread = threading.Thread(target=run, daemon=True)
         threads.append((thread, str(table_num)))
@@ -1007,11 +1014,11 @@ def cleaning_request(
     studioCode,
     studioName,
     table_number=None,
-    notify_timeout=True,
+    notify_timeout=False,
 ):
+    """Create one daily-cleaning ticket. Returns 0 / -1 / -2. UI owns timeout popups."""
     logger.info("New CLEANING_REQUEST for table %s", table)
     tableNameFormated = tableName.split("-", 1)[0]
-    display_table = table_number if table_number is not None else table
     with WORKER_SEMAPHORE:
         date_only = startTime[:10]
         shift_date = get_shift_date(_utc_dt_from_jira_string(startTime)).isoformat()
@@ -1040,13 +1047,10 @@ def cleaning_request(
                 "customfield_16861": shift_date
             }
         }
-        rc = _safe_post_issue(payload, "cleaning_request")
-        if rc == -2 and notify_timeout:
-            _notify_ticket_timeout([str(display_table)])
-        return rc
+        return _safe_post_issue(payload, "cleaning_request")
 
 
-def cleaning(tables, startTime, endTime):
+def cleaning(tables, startTime, endTime, on_table_done=None):
     """Create daily cleaning tickets; returns {"errors": [...], "timeouts": [...]}."""
     if not tables:
         return {"errors": [], "timeouts": []}
@@ -1086,10 +1090,10 @@ def cleaning(tables, startTime, endTime):
                 {"table_number": x, "notify_timeout": False},
             )
         )
-    return _run_parallel_table_jobs(jobs)
+    return _run_parallel_table_jobs(jobs, on_table_done=on_table_done)
 
 
-def mute(tables, startTime):
+def mute(tables, startTime, on_table_done=None):
     """Create mute tickets; returns {"errors": [...], "timeouts": [...]}."""
     if not tables:
         return {"errors": [], "timeouts": []}
@@ -1112,10 +1116,10 @@ def mute(tables, startTime):
                 {},
             )
         )
-    return _run_parallel_table_jobs(jobs)
+    return _run_parallel_table_jobs(jobs, on_table_done=on_table_done)
 
 
-def autoRoulette(tables, startTime):
+def autoRoulette(tables, startTime, on_table_done=None):
     """Create LR auto tickets; returns {"errors": [...], "timeouts": [...]}."""
     if not tables:
         return {"errors": [], "timeouts": []}
@@ -1139,10 +1143,10 @@ def autoRoulette(tables, startTime):
                 {},
             )
         )
-    return _run_parallel_table_jobs(jobs)
+    return _run_parallel_table_jobs(jobs, on_table_done=on_table_done)
 
 
-def close(tables, startTime):
+def close(tables, startTime, on_table_done=None):
     """Create close tickets; returns {"errors": [...], "timeouts": [...]}."""
     if not tables:
         return {"errors": [], "timeouts": []}
@@ -1167,7 +1171,7 @@ def close(tables, startTime):
                 {},
             )
         )
-    return _run_parallel_table_jobs(jobs)
+    return _run_parallel_table_jobs(jobs, on_table_done=on_table_done)
 
 
 def dt(table, startTime, endTime, gameID, dt_type, description=""):

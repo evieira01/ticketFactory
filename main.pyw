@@ -19,14 +19,18 @@ logger = logging.getLogger(__name__)
 logger.debug("UI module loaded")
 
 
-def play_sound():
+def play_sound(filename="Speech On.wav"):
     try:
         import winsound
         media_dir = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Media")
-        sound_path = os.path.join(media_dir, "Speech On.wav")
+        sound_path = os.path.join(media_dir, filename)
         winsound.PlaySound(sound_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
     except Exception as e:
-        logger.warning("Failed to play sound: %s", e)
+        logger.warning("Failed to play sound %s: %s", filename, e)
+
+
+def play_nudge_sound():
+    play_sound("Windows Message Nudge.wav")
 
 
 # ------------------ APPEARANCE ------------------ #
@@ -173,15 +177,16 @@ def show_tables_not_found_popup(missing_tables, had_success):
     popup.geometry(f"+{x}+{y}")
 
 
-def show_jira_timeout_popup(tables):
+def show_jira_timeout_popup(tables, on_retry=None):
     tables = [str(t) for t in tables if t]
     if not tables:
         return
     logger.error("Jira ticket timeout for tables: %s", tables)
     popup = ctk.CTkToplevel(root)
     popup.title("Timeout")
-    popup.geometry("380x200")
+    popup.geometry("400x220")
     popup.transient(root)
+    popup.grab_set()
 
     frame = ctk.CTkFrame(
         popup,
@@ -201,11 +206,21 @@ def show_jira_timeout_popup(tables):
         frame,
         text=f"⚠️ Tickets for {tables_text} were not created due to timeout. Is jira dead?",
         font=ctk.CTkFont(size=13, weight="bold"),
-        wraplength=340,
+        wraplength=360,
         justify="center",
-    ).pack(pady=(10, 15), padx=10)
+    ).pack(pady=(12, 16), padx=12)
 
-    ctk.CTkButton(frame, text="OK", width=80, command=popup.destroy).pack(pady=(0, 10))
+    btns = ctk.CTkFrame(frame, fg_color="transparent")
+    btns.pack(pady=(0, 10))
+
+    def do_retry():
+        popup.destroy()
+        if on_retry is not None:
+            on_retry(list(tables))
+
+    if on_retry is not None:
+        ctk.CTkButton(btns, text="Retry", width=90, command=do_retry).pack(side="left", padx=(0, 10))
+    ctk.CTkButton(btns, text="Ok", width=90, command=popup.destroy).pack(side="left")
 
     popup.update_idletasks()
     x = root.winfo_x() + (root.winfo_width() - popup.winfo_reqwidth()) // 2
@@ -554,10 +569,67 @@ def _resolve_tables(tables):
 
 
 def _remove_tables_from_selection(selection_list, tables, refresh_fn):
-    for t in tables:
-        if t in selection_list:
-            selection_list.remove(t)
-    refresh_fn()
+    remove_set = {str(t) for t in tables}
+    kept = [t for t in selection_list if str(t) not in remove_set]
+    if len(kept) != len(selection_list):
+        selection_list[:] = kept
+        refresh_fn()
+
+
+_maintenance_job_busy = False
+_maintenance_action_buttons = []  # list of (button, idle_text)
+
+
+def _register_maintenance_button(button, idle_text):
+    _maintenance_action_buttons.append((button, idle_text))
+
+
+def _set_maintenance_buttons_busy(busy: bool):
+    for button, idle_text in _maintenance_action_buttons:
+        try:
+            if not button.winfo_exists():
+                continue
+        except Exception:
+            continue
+        try:
+            if busy:
+                button.configure(state="disabled", text="Creating…")
+            else:
+                button.configure(state="normal", text=idle_text)
+        except Exception:
+            pass
+
+
+def _try_begin_maintenance_job(action_name: str) -> bool:
+    """Return True if a new maintenance job may start; False if one is already running."""
+    global _maintenance_job_busy
+    if _maintenance_job_busy:
+        logger.warning("%s ignored — a maintenance ticket job is already in progress", action_name)
+        return False
+    _maintenance_job_busy = True
+    _set_maintenance_buttons_busy(True)
+    return True
+
+
+def _end_maintenance_job():
+    global _maintenance_job_busy
+    _maintenance_job_busy = False
+    _set_maintenance_buttons_busy(False)
+
+
+def _make_success_clearer(selection_list, refresh_fn):
+    """Clear a table from the selected list as soon as its ticket create succeeds."""
+
+    def on_table_done(table_num, rc):
+        if rc != 0:
+            return
+
+        def clear():
+            _remove_tables_from_selection(selection_list, [table_num], refresh_fn)
+
+        root.after(0, clear)
+
+    return on_table_done
 
 
 def _finish_maintenance_batch(
@@ -576,6 +648,7 @@ def _finish_maintenance_batch(
     failed_set = set(errors) | set(timeouts)
     succeeded = [t for t in valid_tables if str(t) not in failed_set and t not in failed_set]
 
+    # Successes may already have been cleared progressively; this is a safe final sync.
     _remove_tables_from_selection(selection_list, succeeded, refresh_fn)
 
     if sticky_message_builder and succeeded:
@@ -587,52 +660,70 @@ def _finish_maintenance_batch(
         show_tables_not_found_popup(missing_tables, had_success=bool(succeeded))
 
     if timeouts:
-        show_jira_timeout_popup(timeouts)
+        play_nudge_sound()
+        show_jira_timeout_popup(timeouts, on_retry=on_retry)
 
     if errors:
+        if not timeouts:
+            play_nudge_sound()
         show_ticket_bad_request_popup(errors, on_retry=on_retry)
     elif not timeouts and not missing_tables and succeeded:
+        play_sound()
         show_tickets_created_popup()
     elif not timeouts and not missing_tables and not succeeded and not errors:
         # Nothing attempted (shouldn't happen often)
         pass
+    elif missing_tables and not timeouts and not errors:
+        # Partial / none found — already showed not-found popup
+        play_nudge_sound()
 
 
 def mute_tables(tables_override=None):
     logger.info("Mute requested for tables: %s", tables_override or selected_tables)
-    play_sound()
+    if not _try_begin_maintenance_job("Mute"):
+        return
     tables = list(tables_override) if tables_override is not None else list(selected_tables)
     valid_tables, missing_tables = _resolve_tables(tables)
 
     if not valid_tables:
+        _end_maintenance_job()
         if missing_tables:
             show_tables_not_found_popup(missing_tables, had_success=False)
         return
 
     datetime_value = datetime_entry.get()
+    on_done = _make_success_clearer(selected_tables, refresh_tables_display)
 
     def work():
-        result = backend.mute(valid_tables, datetime_value)
+        try:
+            result = backend.mute(valid_tables, datetime_value, on_table_done=on_done)
+        except Exception:
+            logger.exception("Mute job failed")
+            root.after(0, _end_maintenance_job)
+            return
 
         def finish():
-            def sticky(succeeded):
-                message = (
-                    "Hello @servicedesk, please add sticky note for following tables "
-                    "operating with no audio:"
-                )
-                for x in succeeded:
-                    message = message + " " + x + ","
-                return message[:-1] + ". Thank you!"
+            try:
+                def sticky(succeeded):
+                    message = (
+                        "Hello @servicedesk, please add sticky note for following tables "
+                        "operating with no audio:"
+                    )
+                    for x in succeeded:
+                        message = message + " " + x + ","
+                    return message[:-1] + ". Thank you!"
 
-            _finish_maintenance_batch(
-                valid_tables=valid_tables,
-                missing_tables=missing_tables,
-                result=result,
-                selection_list=selected_tables,
-                refresh_fn=refresh_tables_display,
-                sticky_message_builder=sticky,
-                on_retry=mute_tables,
-            )
+                _finish_maintenance_batch(
+                    valid_tables=valid_tables,
+                    missing_tables=missing_tables,
+                    result=result,
+                    selection_list=selected_tables,
+                    refresh_fn=refresh_tables_display,
+                    sticky_message_builder=sticky,
+                    on_retry=mute_tables,
+                )
+            finally:
+                _end_maintenance_job()
 
         root.after(0, finish)
 
@@ -641,102 +732,131 @@ def mute_tables(tables_override=None):
 
 def close_tables(tables_override=None):
     logger.info("Close requested for tables: %s", tables_override or selected_tables)
-    play_sound()
+    if not _try_begin_maintenance_job("Close"):
+        return
     tables = list(tables_override) if tables_override is not None else list(selected_tables)
     valid_tables, missing_tables = _resolve_tables(tables)
 
     if not valid_tables:
+        _end_maintenance_job()
         if missing_tables:
             show_tables_not_found_popup(missing_tables, had_success=False)
         return
 
     datetime_value = datetime_entry.get()
+    on_done = _make_success_clearer(selected_tables, refresh_tables_display)
 
     def work():
-        result = backend.close(valid_tables, datetime_value)
+        try:
+            result = backend.close(valid_tables, datetime_value, on_table_done=on_done)
+        except Exception:
+            logger.exception("Close job failed")
+            root.after(0, _end_maintenance_job)
+            return
 
         def finish():
-            _finish_maintenance_batch(
-                valid_tables=valid_tables,
-                missing_tables=missing_tables,
-                result=result,
-                selection_list=selected_tables,
-                refresh_fn=refresh_tables_display,
-                on_retry=close_tables,
-            )
+            try:
+                _finish_maintenance_batch(
+                    valid_tables=valid_tables,
+                    missing_tables=missing_tables,
+                    result=result,
+                    selection_list=selected_tables,
+                    refresh_fn=refresh_tables_display,
+                    on_retry=close_tables,
+                )
+            finally:
+                _end_maintenance_job()
 
         root.after(0, finish)
 
     threading.Thread(target=work, daemon=True).start()
 
 
-ctk.CTkButton(
+mute_btn = ctk.CTkButton(
     buttons_frame,
     text="Mute",
     width=140,
     height=45,
     font=ctk.CTkFont(size=15, weight="bold"),
     command=mute_tables,
-).pack(side="left", padx=(0, 10))
-ctk.CTkButton(
+)
+mute_btn.pack(side="left", padx=(0, 10))
+_register_maintenance_button(mute_btn, "Mute")
+
+close_btn = ctk.CTkButton(
     buttons_frame,
     text="Close",
     width=140,
     height=45,
     font=ctk.CTkFont(size=15, weight="bold"),
     command=close_tables,
-).pack(side="left")
+)
+close_btn.pack(side="left")
+_register_maintenance_button(close_btn, "Close")
 
 
 def lr_auto_mode(tables_override=None):
     logger.info("Auto requested for tables: %s", tables_override or selected_tables)
-    play_sound()
+    if not _try_begin_maintenance_job("LR-AutoMode"):
+        return
     tables = list(tables_override) if tables_override is not None else list(selected_tables)
     valid_tables, missing_tables = _resolve_tables(tables)
 
     if not valid_tables:
+        _end_maintenance_job()
         if missing_tables:
             show_tables_not_found_popup(missing_tables, had_success=False)
         return
 
     datetime_value = datetime_entry.get()
+    on_done = _make_success_clearer(selected_tables, refresh_tables_display)
 
     def work():
-        result = backend.autoRoulette(valid_tables, datetime_value)
+        try:
+            result = backend.autoRoulette(valid_tables, datetime_value, on_table_done=on_done)
+        except Exception:
+            logger.exception("LR-AutoMode job failed")
+            root.after(0, _end_maintenance_job)
+            return
 
         def finish():
-            def sticky(succeeded):
-                message = (
-                    "Hello @servicedesk, please add sticky note for following LR tables "
-                    "operating with no game host:"
-                )
-                for x in succeeded:
-                    message = message + " " + x + ","
-                return message[:-1] + ". Thank you!"
+            try:
+                def sticky(succeeded):
+                    message = (
+                        "Hello @servicedesk, please add sticky note for following LR tables "
+                        "operating with no game host:"
+                    )
+                    for x in succeeded:
+                        message = message + " " + x + ","
+                    return message[:-1] + ". Thank you!"
 
-            _finish_maintenance_batch(
-                valid_tables=valid_tables,
-                missing_tables=missing_tables,
-                result=result,
-                selection_list=selected_tables,
-                refresh_fn=refresh_tables_display,
-                sticky_message_builder=sticky,
-                on_retry=lr_auto_mode,
-            )
+                _finish_maintenance_batch(
+                    valid_tables=valid_tables,
+                    missing_tables=missing_tables,
+                    result=result,
+                    selection_list=selected_tables,
+                    refresh_fn=refresh_tables_display,
+                    sticky_message_builder=sticky,
+                    on_retry=lr_auto_mode,
+                )
+            finally:
+                _end_maintenance_job()
 
         root.after(0, finish)
 
     threading.Thread(target=work, daemon=True).start()
 
 
-ctk.CTkButton(
+lr_auto_btn = ctk.CTkButton(
     main_frame,
     text="LR-AutoMode",
     width=200,
     height=45,
     font=ctk.CTkFont(size=15, weight="bold"),
     command=lr_auto_mode,
-).pack(anchor="center", pady=(6, 4))
+)
+lr_auto_btn.pack(anchor="center", pady=(6, 4))
+_register_maintenance_button(lr_auto_btn, "LR-AutoMode")
 
 # ------------------ TAB 2: DOWNTIME ------------------ #
 DT_TYPE_OPTIONS = [
@@ -818,9 +938,13 @@ def create_downtime():
         logger.warning("Downtime submitted with no table number")
         return
 
+    if not _try_begin_maintenance_job("Downtime"):
+        return
+
     if dt_label == "T3 request":
         description = dt_description_entry.get("1.0", "end").strip()
         if not description:
+            _end_maintenance_job()
             show_description_required_popup()
             return
     else:
@@ -833,32 +957,52 @@ def create_downtime():
         current_table = -1
 
     if current_table == -1:
+        _end_maintenance_job()
         show_tables_not_found_popup([table], had_success=False)
         return
 
-    play_sound()
     dt_type = next(v for label, v in DT_TYPE_OPTIONS if label == dt_label)
 
     def work():
-        rc = backend.dt(table, start_time, end_time, game_id, dt_type, description)
+        try:
+            rc = backend.dt(table, start_time, end_time, game_id, dt_type, description)
+        except Exception:
+            logger.exception("Downtime job failed")
+            root.after(0, _end_maintenance_job)
+            return
 
         def finish():
-            if rc == 0:
-                table2_entry.delete(0, "end")
-                gameid_entry.delete(0, "end")
-                dt_description_entry.delete("1.0", "end")
-                show_tickets_created_popup()
-            elif rc == -2:
-                show_jira_timeout_popup([table])
-            else:
-                show_ticket_bad_request_popup([table], on_retry=lambda *_: create_downtime())
+            try:
+                if rc == 0:
+                    table2_entry.delete(0, "end")
+                    gameid_entry.delete(0, "end")
+                    dt_description_entry.delete("1.0", "end")
+                    play_sound()
+                    show_tickets_created_popup()
+                elif rc == -2:
+                    play_nudge_sound()
+                    show_jira_timeout_popup([table], on_retry=lambda *_: create_downtime())
+                else:
+                    play_nudge_sound()
+                    show_ticket_bad_request_popup([table], on_retry=lambda *_: create_downtime())
+            finally:
+                _end_maintenance_job()
 
         root.after(0, finish)
 
     threading.Thread(target=work, daemon=True).start()
 
 
-ctk.CTkButton(second_main, text="Create Downtime", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_downtime).pack(anchor="center")
+downtime_create_btn = ctk.CTkButton(
+    second_main,
+    text="Create Downtime",
+    width=200,
+    height=45,
+    font=ctk.CTkFont(size=15, weight="bold"),
+    command=create_downtime,
+)
+downtime_create_btn.pack(anchor="center")
+_register_maintenance_button(downtime_create_btn, "Create Downtime")
 
 # ------------------ TAB 3: DAILY CLEANING ------------------ #
 cleaning_frame = ctk.CTkFrame(tab_cleaning, fg_color="transparent")
@@ -929,36 +1073,59 @@ cleaning_end_time_entry.pack(pady=(5, 20), anchor="center")
 
 def create_cleaning(tables_override=None):
     logger.info("Cleaning requested for tables: %s", tables_override or selected_tables_cleaning)
-    play_sound()
+    if not _try_begin_maintenance_job("Cleaning"):
+        return
     tables = list(tables_override) if tables_override is not None else list(selected_tables_cleaning)
     start_time = cleaning_start_time_entry.get()
     end_time = cleaning_end_time_entry.get()
     valid_tables, missing_tables = _resolve_tables(tables)
 
     if not valid_tables:
+        _end_maintenance_job()
         if missing_tables:
             show_tables_not_found_popup(missing_tables, had_success=False)
         return
 
+    on_done = _make_success_clearer(selected_tables_cleaning, refresh_cleaning_tables_display)
+
     def work():
-        result = backend.cleaning(valid_tables, start_time, end_time)
+        try:
+            result = backend.cleaning(
+                valid_tables, start_time, end_time, on_table_done=on_done
+            )
+        except Exception:
+            logger.exception("Cleaning job failed")
+            root.after(0, _end_maintenance_job)
+            return
 
         def finish():
-            _finish_maintenance_batch(
-                valid_tables=valid_tables,
-                missing_tables=missing_tables,
-                result=result,
-                selection_list=selected_tables_cleaning,
-                refresh_fn=refresh_cleaning_tables_display,
-                on_retry=create_cleaning,
-            )
+            try:
+                _finish_maintenance_batch(
+                    valid_tables=valid_tables,
+                    missing_tables=missing_tables,
+                    result=result,
+                    selection_list=selected_tables_cleaning,
+                    refresh_fn=refresh_cleaning_tables_display,
+                    on_retry=create_cleaning,
+                )
+            finally:
+                _end_maintenance_job()
 
         root.after(0, finish)
 
     threading.Thread(target=work, daemon=True).start()
 
 
-ctk.CTkButton(cleaning_frame, text="Create Daily Cleaning", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_cleaning).pack(anchor="center")
+cleaning_create_btn = ctk.CTkButton(
+    cleaning_frame,
+    text="Create Daily Cleaning",
+    width=200,
+    height=45,
+    font=ctk.CTkFont(size=15, weight="bold"),
+    command=create_cleaning,
+)
+cleaning_create_btn.pack(anchor="center")
+_register_maintenance_button(cleaning_create_btn, "Create Daily Cleaning")
 
 # ------------------ MAIN MENU LAYOUT ------------------ #
 menu_footer = ctk.CTkFrame(menu_frame, fg_color="transparent")
