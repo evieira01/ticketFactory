@@ -679,6 +679,10 @@ def _finish_maintenance_batch(
 
 
 def mute_tables(tables_override=None):
+    if tables_override is None:
+        logger.info("Button pressed: Mute")
+    else:
+        logger.info("Retry pressed: Mute (tables=%s)", tables_override)
     logger.info("Mute requested for tables: %s", tables_override or selected_tables)
     if not _try_begin_maintenance_job("Mute"):
         return
@@ -731,6 +735,10 @@ def mute_tables(tables_override=None):
 
 
 def close_tables(tables_override=None):
+    if tables_override is None:
+        logger.info("Button pressed: Close")
+    else:
+        logger.info("Retry pressed: Close (tables=%s)", tables_override)
     logger.info("Close requested for tables: %s", tables_override or selected_tables)
     if not _try_begin_maintenance_job("Close"):
         return
@@ -796,6 +804,10 @@ _register_maintenance_button(close_btn, "Close")
 
 
 def lr_auto_mode(tables_override=None):
+    if tables_override is None:
+        logger.info("Button pressed: LR-AutoMode")
+    else:
+        logger.info("Retry pressed: LR-AutoMode (tables=%s)", tables_override)
     logger.info("Auto requested for tables: %s", tables_override or selected_tables)
     if not _try_begin_maintenance_job("LR-AutoMode"):
         return
@@ -927,6 +939,7 @@ dt_type_dropdown.configure(command=on_dt_type_change)
 
 
 def create_downtime():
+    logger.info("Button pressed: Create Downtime")
     table = table2_entry.get().strip()
     start_time = start_time_entry.get()
     end_time = end_time_entry.get()
@@ -1072,6 +1085,10 @@ cleaning_end_time_entry.pack(pady=(5, 20), anchor="center")
 
 
 def create_cleaning(tables_override=None):
+    if tables_override is None:
+        logger.info("Button pressed: Create Daily Cleaning")
+    else:
+        logger.info("Retry pressed: Create Daily Cleaning (tables=%s)", tables_override)
     logger.info("Cleaning requested for tables: %s", tables_override or selected_tables_cleaning)
     if not _try_begin_maintenance_job("Cleaning"):
         return
@@ -2281,6 +2298,7 @@ def payouts_clear_form_after_success():
 
 def payouts_retry_failed(casinos=None):
     """Retry only failed casino payout creates from the last job folder."""
+    logger.info("Retry pressed: Create Ticket(s) (casinos=%s)", casinos)
     global payouts_create_busy, payouts_last_job
     job = payouts_last_job
     if not job or not job.get("folder_code"):
@@ -2375,8 +2393,10 @@ backend.set_payout_complete_callback(_on_payout_batch_complete)
 
 
 def payouts_continue():
+    logger.info("Button pressed: Create Ticket(s)")
     global payouts_create_busy
     if payouts_create_busy:
+        logger.warning("Create Ticket(s) ignored — payout create already in progress")
         payouts_status_label.configure(text="Status: Payout tickets are still being created…")
         return
     if not payouts_fields_valid():
