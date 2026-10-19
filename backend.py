@@ -874,7 +874,7 @@ def payoutRequest(
         else:
             payload["fields"]["customfield_69477"] = {"id": "99236"}
             payload["fields"]["customfield_69240"] = normalize_jira_related_reference(link)
-        MAX_RETRIES = 6
+        MAX_RETRIES = 5
         BASE_DELAY = 1  # seconds
         for attempt in range(1, MAX_RETRIES + 1):
             try:
@@ -888,7 +888,7 @@ def payoutRequest(
                 _set_outcome(-1)
                 return -1
             if response.status_code == 429:
-                wait = BASE_DELAY * (3 ** (attempt - 1))  # 3, 9, 27, 81 seconds
+                wait = BASE_DELAY * (2 ** (attempt - 1))  # 2, 4, 8, 16 seconds
                 logger.warning("[payout_request] Rate limited (attempt %d/%d), retrying in %ds", attempt, MAX_RETRIES, wait)
                 time.sleep(wait)
                 continue
@@ -1261,6 +1261,7 @@ def load_payout_preferences():
         "funds_transfer_casinos": list(data.get("funds_transfer_casinos", [])),
         "transaction_ids_casinos": list(data.get("transaction_ids_casinos", [])),
         "open_individual_payout_tabs": bool(data.get("open_individual_payout_tabs", False)),
+        "tickets_experimental": bool(data.get("tickets_experimental", False)),
     }
 
 
@@ -1303,6 +1304,11 @@ def save_payout_preferences(funds_transfer_casinos, transaction_ids_casinos):
 def save_open_individual_payout_tabs_preference(enabled: bool):
     """Persist 'also open each payout issue' checkbox."""
     _write_payout_preferences_merged({"open_individual_payout_tabs": bool(enabled)})
+
+
+def save_tickets_experimental_preference(enabled: bool):
+    """Persist Tickets → Experimental checkbox."""
+    _write_payout_preferences_merged({"tickets_experimental": bool(enabled)})
 
 
 def load_studio_locations():
