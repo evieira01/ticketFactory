@@ -14,19 +14,24 @@ import logging
 import backend
 import descriptioncopy
 import fetch
+import kibana
 
 logger = logging.getLogger(__name__)
 logger.debug("UI module loaded")
 
 
-def play_sound():
+def play_sound(filename="Speech On.wav"):
     try:
         import winsound
         media_dir = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Media")
-        sound_path = os.path.join(media_dir, "Speech On.wav")
+        sound_path = os.path.join(media_dir, filename)
         winsound.PlaySound(sound_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
     except Exception as e:
-        logger.warning("Failed to play sound: %s", e)
+        logger.warning("Failed to play sound %s: %s", filename, e)
+
+
+def play_nudge_sound():
+    play_sound("Windows Message Nudge.wav")
 
 
 # ------------------ APPEARANCE ------------------ #
@@ -74,9 +79,6 @@ menu_frame = ctk.CTkFrame(root, fg_color="transparent")
 downtime_frame = ctk.CTkFrame(root, fg_color="transparent")
 payouts_frame = ctk.CTkFrame(root, fg_color="transparent")
 divide_refunds_frame = ctk.CTkFrame(root, fg_color="transparent")
-cc_limits_frame = ctk.CTkFrame(root, fg_color="transparent")
-tickets_menu_frame = ctk.CTkFrame(root, fg_color="transparent")
-tickets_experimental_frame = ctk.CTkFrame(root, fg_color="transparent")
 kibana_frame = ctk.CTkFrame(root, fg_color="transparent")
 description_copy_frame = ctk.CTkFrame(root, fg_color="transparent")
 
@@ -176,15 +178,16 @@ def show_tables_not_found_popup(missing_tables, had_success):
     popup.geometry(f"+{x}+{y}")
 
 
-def show_jira_timeout_popup(tables):
+def show_jira_timeout_popup(tables, on_retry=None):
     tables = [str(t) for t in tables if t]
     if not tables:
         return
     logger.error("Jira ticket timeout for tables: %s", tables)
     popup = ctk.CTkToplevel(root)
     popup.title("Timeout")
-    popup.geometry("380x200")
+    popup.geometry("400x220")
     popup.transient(root)
+    popup.grab_set()
 
     frame = ctk.CTkFrame(
         popup,
@@ -204,11 +207,142 @@ def show_jira_timeout_popup(tables):
         frame,
         text=f"⚠️ Tickets for {tables_text} were not created due to timeout. Is jira dead?",
         font=ctk.CTkFont(size=13, weight="bold"),
-        wraplength=340,
+        wraplength=360,
         justify="center",
-    ).pack(pady=(10, 15), padx=10)
+    ).pack(pady=(12, 16), padx=12)
 
-    ctk.CTkButton(frame, text="OK", width=80, command=popup.destroy).pack(pady=(0, 10))
+    btns = ctk.CTkFrame(frame, fg_color="transparent")
+    btns.pack(pady=(0, 10))
+
+    def do_retry():
+        popup.destroy()
+        if on_retry is not None:
+            on_retry(list(tables))
+
+    if on_retry is not None:
+        ctk.CTkButton(btns, text="Retry", width=90, command=do_retry).pack(side="left", padx=(0, 10))
+    ctk.CTkButton(btns, text="Ok", width=90, command=popup.destroy).pack(side="left")
+
+    popup.update_idletasks()
+    x = root.winfo_x() + (root.winfo_width() - popup.winfo_reqwidth()) // 2
+    y = root.winfo_y() + (root.winfo_height() - popup.winfo_reqheight()) // 2
+    popup.geometry(f"+{x}+{y}")
+
+
+def show_ticket_bad_request_popup(tables, on_retry=None):
+    """Popup for failed ticket creates (e.g. HTTP 400). Retry re-runs only failed tables."""
+    tables = [str(t) for t in tables if t]
+    if not tables:
+        return
+    logger.error("Jira ticket bad request for tables: %s", tables)
+    popup = ctk.CTkToplevel(root)
+    popup.title("Ticket not created")
+    popup.geometry("420x220")
+    popup.transient(root)
+    popup.grab_set()
+
+    frame = ctk.CTkFrame(
+        popup,
+        fg_color=("gray90", "gray20"),
+        corner_radius=8,
+        border_width=1,
+        border_color=("gray70", "gray30"),
+    )
+    frame.pack(fill="both", expand=True, padx=10, pady=10)
+
+    if len(tables) == 1:
+        main_text = (
+            f"Ticket was not created for table: {tables[0]} due to Bad Request. "
+            "Check if Jira has issues."
+        )
+    else:
+        main_text = (
+            f"Tickets were not created for tables: {', '.join(tables)} due to Bad Request. "
+            "Check if Jira has issues."
+        )
+
+    ctk.CTkLabel(
+        frame,
+        text=main_text,
+        font=ctk.CTkFont(size=13, weight="bold"),
+        wraplength=380,
+        justify="center",
+    ).pack(pady=(12, 16), padx=12)
+
+    btns = ctk.CTkFrame(frame, fg_color="transparent")
+    btns.pack(pady=(0, 10))
+
+    def do_retry():
+        popup.destroy()
+        if on_retry is not None:
+            on_retry(list(tables))
+
+    ctk.CTkButton(btns, text="Retry", width=90, command=do_retry).pack(side="left", padx=(0, 10))
+    ctk.CTkButton(btns, text="Ok", width=90, command=popup.destroy).pack(side="left")
+
+    popup.update_idletasks()
+    x = root.winfo_x() + (root.winfo_width() - popup.winfo_reqwidth()) // 2
+    y = root.winfo_y() + (root.winfo_height() - popup.winfo_reqheight()) // 2
+    popup.geometry(f"+{x}+{y}")
+
+
+def show_payout_bad_request_popup(casinos, on_retry=None, attempted=None, created=None):
+    """Popup when payout creates fail (attempted vs created_keys mismatch). Retry = failed only."""
+    casinos = [str(c) for c in casinos if c]
+    if not casinos:
+        return
+    logger.error(
+        "Payout tickets not created for casinos: %s (attempted=%s created=%s)",
+        casinos,
+        attempted,
+        created,
+    )
+    popup = ctk.CTkToplevel(root)
+    popup.title("Ticket not created")
+    popup.geometry("440x240")
+    popup.transient(root)
+    popup.grab_set()
+
+    frame = ctk.CTkFrame(
+        popup,
+        fg_color=("gray90", "gray20"),
+        corner_radius=8,
+        border_width=1,
+        border_color=("gray70", "gray30"),
+    )
+    frame.pack(fill="both", expand=True, padx=10, pady=10)
+
+    if len(casinos) == 1:
+        main_text = (
+            f"Ticket was not created for casino: {casinos[0]} due to Bad Request. "
+            "Check if Jira has issues."
+        )
+    else:
+        main_text = (
+            f"Tickets were not created for casinos: {', '.join(casinos)} due to Bad Request. "
+            "Check if Jira has issues."
+        )
+    if attempted is not None and created is not None:
+        main_text += f"\n\nCreated {created} of {attempted}."
+
+    ctk.CTkLabel(
+        frame,
+        text=main_text,
+        font=ctk.CTkFont(size=13, weight="bold"),
+        wraplength=400,
+        justify="center",
+    ).pack(pady=(12, 16), padx=12)
+
+    btns = ctk.CTkFrame(frame, fg_color="transparent")
+    btns.pack(pady=(0, 10))
+
+    def do_retry():
+        popup.destroy()
+        if on_retry is not None:
+            on_retry(list(casinos))
+
+    ctk.CTkButton(btns, text="Retry", width=90, command=do_retry).pack(side="left", padx=(0, 10))
+    ctk.CTkButton(btns, text="Ok", width=90, command=popup.destroy).pack(side="left")
 
     popup.update_idletasks()
     x = root.winfo_x() + (root.winfo_width() - popup.winfo_reqwidth()) // 2
@@ -257,9 +391,6 @@ def show_menu():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
-    tickets_menu_frame.pack_forget()
-    tickets_experimental_frame.pack_forget()
-    cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     menu_frame.pack(expand=True, fill="both")
@@ -272,9 +403,6 @@ def show_downtimes():
     menu_frame.pack_forget()
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
-    tickets_menu_frame.pack_forget()
-    tickets_experimental_frame.pack_forget()
-    cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     downtime_frame.pack(expand=True, fill="both")
@@ -285,9 +413,6 @@ def show_payouts():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     divide_refunds_frame.pack_forget()
-    tickets_menu_frame.pack_forget()
-    tickets_experimental_frame.pack_forget()
-    cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     payouts_frame.pack(expand=True, fill="both")
@@ -299,56 +424,10 @@ def show_divide_refunds():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
-    tickets_menu_frame.pack_forget()
-    tickets_experimental_frame.pack_forget()
-    cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     divide_refunds_frame.pack(expand=True, fill="both")
     root.geometry("420x440")
-
-
-def show_tickets_menu():
-    menu_frame.pack_forget()
-    downtime_frame.pack_forget()
-    payouts_frame.pack_forget()
-    divide_refunds_frame.pack_forget()
-    tickets_experimental_frame.pack_forget()
-    cc_limits_frame.pack_forget()
-    kibana_frame.pack_forget()
-    description_copy_frame.pack_forget()
-    tickets_menu_frame.pack(expand=True, fill="both")
-    root.geometry("400x360")
-    tickets_refresh_experimental_visibility()
-
-
-def show_tickets_experimental():
-    menu_frame.pack_forget()
-    downtime_frame.pack_forget()
-    payouts_frame.pack_forget()
-    divide_refunds_frame.pack_forget()
-    tickets_menu_frame.pack_forget()
-    cc_limits_frame.pack_forget()
-    kibana_frame.pack_forget()
-    description_copy_frame.pack_forget()
-    tickets_experimental_frame.pack(expand=True, fill="both")
-    root.geometry("400x380")
-    tickets_refresh_gps_status()
-
-
-def show_cc_limits():
-    menu_frame.pack_forget()
-    downtime_frame.pack_forget()
-    payouts_frame.pack_forget()
-    divide_refunds_frame.pack_forget()
-    tickets_menu_frame.pack_forget()
-    tickets_experimental_frame.pack_forget()
-    kibana_frame.pack_forget()
-    description_copy_frame.pack_forget()
-    cc_limits_frame.pack(expand=True, fill="both")
-    root.geometry("400x480")
-    cc_limits_time_entry.delete(0, "end")
-    cc_limits_time_entry.insert(0, datetime.now(timezone.utc).strftime(_CC_UTC_FMT))
 
 
 def show_kibana_filters():
@@ -356,12 +435,9 @@ def show_kibana_filters():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
-    tickets_menu_frame.pack_forget()
-    tickets_experimental_frame.pack_forget()
-    cc_limits_frame.pack_forget()
     description_copy_frame.pack_forget()
     kibana_frame.pack(expand=True, fill="both")
-    root.geometry("400x720")
+    kibana_ui.apply_geometry()
 
 
 def show_description_copy():
@@ -369,9 +445,6 @@ def show_description_copy():
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
-    tickets_menu_frame.pack_forget()
-    tickets_experimental_frame.pack_forget()
-    cc_limits_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack(expand=True, fill="both")
     root.geometry("700x460")
@@ -496,112 +569,307 @@ def _resolve_tables(tables):
     return valid_tables, missing_tables
 
 
-def mute_tables():
-    logger.info("Mute requested for tables: %s", selected_tables)
-    play_sound()
-    tables = list(selected_tables)
-    valid_tables, missing_tables = _resolve_tables(tables)
+def _remove_tables_from_selection(selection_list, tables, refresh_fn):
+    remove_set = {str(t) for t in tables}
+    kept = [t for t in selection_list if str(t) not in remove_set]
+    if len(kept) != len(selection_list):
+        selection_list[:] = kept
+        refresh_fn()
 
-    if valid_tables:
-        for t in valid_tables:
-            if t in selected_tables:
-                selected_tables.remove(t)
-        refresh_tables_display()
 
-        message = "Hello @servicedesk, please add sticky note for following tables operating with no audio:"
-        for x in valid_tables:
-            message = message + " " + x + ","
-        message = message[:-1] + ". Thank you!"
+_maintenance_job_busy = False
+_maintenance_action_buttons = []  # list of (button, idle_text)
+
+
+def _register_maintenance_button(button, idle_text):
+    _maintenance_action_buttons.append((button, idle_text))
+
+
+def _set_maintenance_buttons_busy(busy: bool):
+    for button, idle_text in _maintenance_action_buttons:
+        try:
+            if not button.winfo_exists():
+                continue
+        except Exception:
+            continue
+        try:
+            if busy:
+                button.configure(state="disabled", text="Creating…")
+            else:
+                button.configure(state="normal", text=idle_text)
+        except Exception:
+            pass
+
+
+def _try_begin_maintenance_job(action_name: str) -> bool:
+    """Return True if a new maintenance job may start; False if one is already running."""
+    global _maintenance_job_busy
+    if _maintenance_job_busy:
+        logger.warning("%s ignored — a maintenance ticket job is already in progress", action_name)
+        return False
+    _maintenance_job_busy = True
+    _set_maintenance_buttons_busy(True)
+    return True
+
+
+def _end_maintenance_job():
+    global _maintenance_job_busy
+    _maintenance_job_busy = False
+    _set_maintenance_buttons_busy(False)
+
+
+def _make_success_clearer(selection_list, refresh_fn):
+    """Clear a table from the selected list as soon as its ticket create succeeds."""
+
+    def on_table_done(table_num, rc):
+        if rc != 0:
+            return
+
+        def clear():
+            _remove_tables_from_selection(selection_list, [table_num], refresh_fn)
+
+        root.after(0, clear)
+
+    return on_table_done
+
+
+def _finish_maintenance_batch(
+    *,
+    valid_tables,
+    missing_tables,
+    result,
+    selection_list,
+    refresh_fn,
+    sticky_message_builder=None,
+    on_retry=None,
+):
+    """Clear only successes; show bad-request Retry/Ok and/or timeout / success popups."""
+    errors = list(result.get("errors") or [])
+    timeouts = list(result.get("timeouts") or [])
+    failed_set = set(errors) | set(timeouts)
+    succeeded = [t for t in valid_tables if str(t) not in failed_set and t not in failed_set]
+
+    # Successes may already have been cleared progressively; this is a safe final sync.
+    _remove_tables_from_selection(selection_list, succeeded, refresh_fn)
+
+    if sticky_message_builder and succeeded:
+        message = sticky_message_builder(succeeded)
         logger.debug("Copied to clipboard: %s", message)
         pyperclip.copy(message)
-        backend.mute(valid_tables, datetime_entry.get())
 
-        if missing_tables:
-            show_tables_not_found_popup(missing_tables, had_success=True)
-        else:
-            show_tickets_created_popup()
+    if missing_tables:
+        show_tables_not_found_popup(missing_tables, had_success=bool(succeeded))
+
+    if timeouts:
+        play_nudge_sound()
+        show_jira_timeout_popup(timeouts, on_retry=on_retry)
+
+    if errors:
+        if not timeouts:
+            play_nudge_sound()
+        show_ticket_bad_request_popup(errors, on_retry=on_retry)
+    elif not timeouts and not missing_tables and succeeded:
+        play_sound()
+        show_tickets_created_popup()
+    elif not timeouts and not missing_tables and not succeeded and not errors:
+        # Nothing attempted (shouldn't happen often)
+        pass
+    elif missing_tables and not timeouts and not errors:
+        # Partial / none found — already showed not-found popup
+        play_nudge_sound()
+
+
+def mute_tables(tables_override=None):
+    if tables_override is None:
+        logger.info("Button pressed: Mute")
     else:
-        if missing_tables:
-            show_tables_not_found_popup(missing_tables, had_success=False)
-
-
-def close_tables():
-    logger.info("Close requested for tables: %s", selected_tables)
-    play_sound()
-    tables = list(selected_tables)
+        logger.info("Retry pressed: Mute (tables=%s)", tables_override)
+    logger.info("Mute requested for tables: %s", tables_override or selected_tables)
+    if not _try_begin_maintenance_job("Mute"):
+        return
+    tables = list(tables_override) if tables_override is not None else list(selected_tables)
     valid_tables, missing_tables = _resolve_tables(tables)
 
-    for t in valid_tables:
-        if t in selected_tables:
-            selected_tables.remove(t)
-    refresh_tables_display()
-
-    if valid_tables:
-        backend.close(valid_tables, datetime_entry.get())
-        if missing_tables:
-            show_tables_not_found_popup(missing_tables, had_success=True)
-        else:
-            show_tickets_created_popup()
-    else:
+    if not valid_tables:
+        _end_maintenance_job()
         if missing_tables:
             show_tables_not_found_popup(missing_tables, had_success=False)
+        return
+
+    datetime_value = datetime_entry.get()
+    on_done = _make_success_clearer(selected_tables, refresh_tables_display)
+
+    def work():
+        try:
+            result = backend.mute(valid_tables, datetime_value, on_table_done=on_done)
+        except Exception:
+            logger.exception("Mute job failed")
+            root.after(0, _end_maintenance_job)
+            return
+
+        def finish():
+            try:
+                def sticky(succeeded):
+                    message = (
+                        "Hello @servicedesk, please add sticky note for following tables "
+                        "operating with no audio:"
+                    )
+                    for x in succeeded:
+                        message = message + " " + x + ","
+                    return message[:-1] + ". Thank you!"
+
+                _finish_maintenance_batch(
+                    valid_tables=valid_tables,
+                    missing_tables=missing_tables,
+                    result=result,
+                    selection_list=selected_tables,
+                    refresh_fn=refresh_tables_display,
+                    sticky_message_builder=sticky,
+                    on_retry=mute_tables,
+                )
+            finally:
+                _end_maintenance_job()
+
+        root.after(0, finish)
+
+    threading.Thread(target=work, daemon=True).start()
 
 
-ctk.CTkButton(
+def close_tables(tables_override=None):
+    if tables_override is None:
+        logger.info("Button pressed: Close")
+    else:
+        logger.info("Retry pressed: Close (tables=%s)", tables_override)
+    logger.info("Close requested for tables: %s", tables_override or selected_tables)
+    if not _try_begin_maintenance_job("Close"):
+        return
+    tables = list(tables_override) if tables_override is not None else list(selected_tables)
+    valid_tables, missing_tables = _resolve_tables(tables)
+
+    if not valid_tables:
+        _end_maintenance_job()
+        if missing_tables:
+            show_tables_not_found_popup(missing_tables, had_success=False)
+        return
+
+    datetime_value = datetime_entry.get()
+    on_done = _make_success_clearer(selected_tables, refresh_tables_display)
+
+    def work():
+        try:
+            result = backend.close(valid_tables, datetime_value, on_table_done=on_done)
+        except Exception:
+            logger.exception("Close job failed")
+            root.after(0, _end_maintenance_job)
+            return
+
+        def finish():
+            try:
+                _finish_maintenance_batch(
+                    valid_tables=valid_tables,
+                    missing_tables=missing_tables,
+                    result=result,
+                    selection_list=selected_tables,
+                    refresh_fn=refresh_tables_display,
+                    on_retry=close_tables,
+                )
+            finally:
+                _end_maintenance_job()
+
+        root.after(0, finish)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+mute_btn = ctk.CTkButton(
     buttons_frame,
     text="Mute",
     width=140,
     height=45,
     font=ctk.CTkFont(size=15, weight="bold"),
     command=mute_tables,
-).pack(side="left", padx=(0, 10))
-ctk.CTkButton(
+)
+mute_btn.pack(side="left", padx=(0, 10))
+_register_maintenance_button(mute_btn, "Mute")
+
+close_btn = ctk.CTkButton(
     buttons_frame,
     text="Close",
     width=140,
     height=45,
     font=ctk.CTkFont(size=15, weight="bold"),
     command=close_tables,
-).pack(side="left")
+)
+close_btn.pack(side="left")
+_register_maintenance_button(close_btn, "Close")
 
 
-def lr_auto_mode():
-    logger.info("Auto requested for tables: %s", selected_tables)
-    play_sound()
-    tables = list(selected_tables)
+def lr_auto_mode(tables_override=None):
+    if tables_override is None:
+        logger.info("Button pressed: LR-AutoMode")
+    else:
+        logger.info("Retry pressed: LR-AutoMode (tables=%s)", tables_override)
+    logger.info("Auto requested for tables: %s", tables_override or selected_tables)
+    if not _try_begin_maintenance_job("LR-AutoMode"):
+        return
+    tables = list(tables_override) if tables_override is not None else list(selected_tables)
     valid_tables, missing_tables = _resolve_tables(tables)
 
-    if valid_tables:
-        for t in valid_tables:
-            if t in selected_tables:
-                selected_tables.remove(t)
-        refresh_tables_display()
-
-        message = "Hello @servicedesk, please add sticky note for following LR tables operating with no game host:"
-        for x in valid_tables:
-            message = message + " " + x + ","
-        message = message[:-1] + ". Thank you!"
-        logger.debug("Copied to clipboard: %s", message)
-        pyperclip.copy(message)
-        backend.autoRoulette(valid_tables, datetime_entry.get())
-
-        if missing_tables:
-            show_tables_not_found_popup(missing_tables, had_success=True)
-        else:
-            show_tickets_created_popup()
-    else:
+    if not valid_tables:
+        _end_maintenance_job()
         if missing_tables:
             show_tables_not_found_popup(missing_tables, had_success=False)
+        return
+
+    datetime_value = datetime_entry.get()
+    on_done = _make_success_clearer(selected_tables, refresh_tables_display)
+
+    def work():
+        try:
+            result = backend.autoRoulette(valid_tables, datetime_value, on_table_done=on_done)
+        except Exception:
+            logger.exception("LR-AutoMode job failed")
+            root.after(0, _end_maintenance_job)
+            return
+
+        def finish():
+            try:
+                def sticky(succeeded):
+                    message = (
+                        "Hello @servicedesk, please add sticky note for following LR tables "
+                        "operating with no game host:"
+                    )
+                    for x in succeeded:
+                        message = message + " " + x + ","
+                    return message[:-1] + ". Thank you!"
+
+                _finish_maintenance_batch(
+                    valid_tables=valid_tables,
+                    missing_tables=missing_tables,
+                    result=result,
+                    selection_list=selected_tables,
+                    refresh_fn=refresh_tables_display,
+                    sticky_message_builder=sticky,
+                    on_retry=lr_auto_mode,
+                )
+            finally:
+                _end_maintenance_job()
+
+        root.after(0, finish)
+
+    threading.Thread(target=work, daemon=True).start()
 
 
-ctk.CTkButton(
+lr_auto_btn = ctk.CTkButton(
     main_frame,
     text="LR-AutoMode",
     width=200,
     height=45,
     font=ctk.CTkFont(size=15, weight="bold"),
     command=lr_auto_mode,
-).pack(anchor="center", pady=(6, 4))
+)
+lr_auto_btn.pack(anchor="center", pady=(6, 4))
+_register_maintenance_button(lr_auto_btn, "LR-AutoMode")
 
 # ------------------ TAB 2: DOWNTIME ------------------ #
 DT_TYPE_OPTIONS = [
@@ -609,6 +877,7 @@ DT_TYPE_OPTIONS = [
     ("T3 request", 1),
     ("Wheel re-level", 2),
     ("Layout Change", 3),
+    ("Facility request", 4),
 ]
 
 second_main = ctk.CTkFrame(tab_downtime, fg_color="transparent")
@@ -671,6 +940,7 @@ dt_type_dropdown.configure(command=on_dt_type_change)
 
 
 def create_downtime():
+    logger.info("Button pressed: Create Downtime")
     table = table2_entry.get().strip()
     start_time = start_time_entry.get()
     end_time = end_time_entry.get()
@@ -682,9 +952,13 @@ def create_downtime():
         logger.warning("Downtime submitted with no table number")
         return
 
+    if not _try_begin_maintenance_job("Downtime"):
+        return
+
     if dt_label == "T3 request":
         description = dt_description_entry.get("1.0", "end").strip()
         if not description:
+            _end_maintenance_job()
             show_description_required_popup()
             return
     else:
@@ -697,19 +971,52 @@ def create_downtime():
         current_table = -1
 
     if current_table == -1:
+        _end_maintenance_job()
         show_tables_not_found_popup([table], had_success=False)
         return
 
-    play_sound()
     dt_type = next(v for label, v in DT_TYPE_OPTIONS if label == dt_label)
-    backend.dt(table, start_time, end_time, game_id, dt_type, description)
-    table2_entry.delete(0, "end")
-    gameid_entry.delete(0, "end")
-    dt_description_entry.delete("1.0", "end")
-    show_tickets_created_popup()
+
+    def work():
+        try:
+            rc = backend.dt(table, start_time, end_time, game_id, dt_type, description)
+        except Exception:
+            logger.exception("Downtime job failed")
+            root.after(0, _end_maintenance_job)
+            return
+
+        def finish():
+            try:
+                if rc == 0:
+                    table2_entry.delete(0, "end")
+                    gameid_entry.delete(0, "end")
+                    dt_description_entry.delete("1.0", "end")
+                    play_sound()
+                    show_tickets_created_popup()
+                elif rc == -2:
+                    play_nudge_sound()
+                    show_jira_timeout_popup([table], on_retry=lambda *_: create_downtime())
+                else:
+                    play_nudge_sound()
+                    show_ticket_bad_request_popup([table], on_retry=lambda *_: create_downtime())
+            finally:
+                _end_maintenance_job()
+
+        root.after(0, finish)
+
+    threading.Thread(target=work, daemon=True).start()
 
 
-ctk.CTkButton(second_main, text="Create Downtime", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_downtime).pack(anchor="center")
+downtime_create_btn = ctk.CTkButton(
+    second_main,
+    text="Create Downtime",
+    width=200,
+    height=45,
+    font=ctk.CTkFont(size=15, weight="bold"),
+    command=create_downtime,
+)
+downtime_create_btn.pack(anchor="center")
+_register_maintenance_button(downtime_create_btn, "Create Downtime")
 
 # ------------------ TAB 3: DAILY CLEANING ------------------ #
 cleaning_frame = ctk.CTkFrame(tab_cleaning, fg_color="transparent")
@@ -778,52 +1085,79 @@ cleaning_end_time_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
 cleaning_end_time_entry.pack(pady=(5, 20), anchor="center")
 
 
-def create_cleaning():
-    logger.info("Cleaning requested for tables: %s", selected_tables_cleaning)
-    play_sound()
-    tables = list(selected_tables_cleaning)
+def create_cleaning(tables_override=None):
+    if tables_override is None:
+        logger.info("Button pressed: Create Daily Cleaning")
+    else:
+        logger.info("Retry pressed: Create Daily Cleaning (tables=%s)", tables_override)
+    logger.info("Cleaning requested for tables: %s", tables_override or selected_tables_cleaning)
+    if not _try_begin_maintenance_job("Cleaning"):
+        return
+    tables = list(tables_override) if tables_override is not None else list(selected_tables_cleaning)
     start_time = cleaning_start_time_entry.get()
     end_time = cleaning_end_time_entry.get()
     valid_tables, missing_tables = _resolve_tables(tables)
 
-    for t in valid_tables:
-        if t in selected_tables_cleaning:
-            selected_tables_cleaning.remove(t)
-    refresh_cleaning_tables_display()
-
     if not valid_tables:
+        _end_maintenance_job()
         if missing_tables:
             show_tables_not_found_popup(missing_tables, had_success=False)
         return
 
+    on_done = _make_success_clearer(selected_tables_cleaning, refresh_cleaning_tables_display)
+
     def work():
-        failed = backend.cleaning(valid_tables, start_time, end_time)
+        try:
+            result = backend.cleaning(
+                valid_tables, start_time, end_time, on_table_done=on_done
+            )
+        except Exception:
+            logger.exception("Cleaning job failed")
+            root.after(0, _end_maintenance_job)
+            return
 
         def finish():
-            if failed:
-                if missing_tables:
-                    show_tables_not_found_popup(
-                        missing_tables,
-                        had_success=len(failed) < len(valid_tables),
-                    )
-            elif missing_tables:
-                show_tables_not_found_popup(missing_tables, had_success=True)
-            else:
-                show_tickets_created_popup()
+            try:
+                _finish_maintenance_batch(
+                    valid_tables=valid_tables,
+                    missing_tables=missing_tables,
+                    result=result,
+                    selection_list=selected_tables_cleaning,
+                    refresh_fn=refresh_cleaning_tables_display,
+                    on_retry=create_cleaning,
+                )
+            finally:
+                _end_maintenance_job()
 
         root.after(0, finish)
 
     threading.Thread(target=work, daemon=True).start()
 
 
-ctk.CTkButton(cleaning_frame, text="Create Daily Cleaning", width=200, height=45, font=ctk.CTkFont(size=15, weight="bold"), command=create_cleaning).pack(anchor="center")
+cleaning_create_btn = ctk.CTkButton(
+    cleaning_frame,
+    text="Create Daily Cleaning",
+    width=200,
+    height=45,
+    font=ctk.CTkFont(size=15, weight="bold"),
+    command=create_cleaning,
+)
+cleaning_create_btn.pack(anchor="center")
+_register_maintenance_button(cleaning_create_btn, "Create Daily Cleaning")
 
 # ------------------ MAIN MENU LAYOUT ------------------ #
 menu_footer = ctk.CTkFrame(menu_frame, fg_color="transparent")
 _footer_muted = ("gray45", "gray58")
 ctk.CTkLabel(
     menu_footer,
-    text="Made by Eduardo Vieira & Alin Ciosici\nv1.3.2",
+    text="Made by Eduardo Vieira & Alin Ciosici",
+    font=ctk.CTkFont(size=11),
+    text_color=_footer_muted,
+    justify="center",
+).pack()
+ctk.CTkLabel(
+    menu_footer,
+    text="v1.3.3e",
     font=ctk.CTkFont(size=11),
     text_color=_footer_muted,
     justify="center",
@@ -1012,7 +1346,7 @@ def menu_tables_fetch_finish_ui(return_code: int, error_title="Tables", error_te
             "Updating table list was not possible. Please check if there are currently any issues with Jira.",
         )
     elif return_code == -1:
-        msg = error_text or "Failed to download tables. Check PAT, network, and studio keys. Close the tables.csv file if open"
+        msg = error_text or "Failed to download tables. Check if PAT is expired if Jira has issues. Close the tables.csv file if open"
         messagebox.showerror(error_title, msg)
 
 
@@ -1149,7 +1483,7 @@ def menu_on_studios_fetched(data):
     except Exception:
         return
     if data is None:
-        messagebox.showerror("Locations", "Failed to fetch studios from Jira Insight. Check PAT and network.")
+        messagebox.showerror("Locations", "Failed to fetch studios from Jira. Check if PAT is expired or Jira has issues.")
         return
     menu_studios_fetched.clear()
     for k, v in (data or {}).items():
@@ -1593,622 +1927,17 @@ descriptioncopy.build_description_copy_ui(description_copy_content, root)
 
 
 # ------------------ KIBANA FILTERS SCREEN LAYOUT ------------------ #
-kibana_outer = ctk.CTkFrame(kibana_frame, fg_color="transparent")
-kibana_outer.pack(expand=True, fill="both", padx=20, pady=10)
-
-kibana_top = ctk.CTkFrame(kibana_outer, fg_color="transparent")
-kibana_top.pack(fill="x", pady=(0, 8))
-
-ctk.CTkLabel(kibana_top, text="Kibana Filters", font=ctk.CTkFont(size=20, weight="bold")).pack(side="left")
-ctk.CTkButton(kibana_top, text="Back", width=80, command=show_menu).pack(side="right")
-
-_KIBANA_UTC_FMT = "%Y-%m-%d %H:%M:%S UTC"
-
-
-def _kibana_utc_now_str() -> str:
-    return datetime.now(timezone.utc).strftime(_KIBANA_UTC_FMT)
-
-
-kibana_time_frame = ctk.CTkFrame(kibana_outer, fg_color="transparent")
-kibana_time_frame.pack(fill="x", pady=(0, 8))
-
-ctk.CTkLabel(
-    kibana_time_frame,
-    text="Start time (UTC)",
-    font=ctk.CTkFont(weight="bold"),
-).pack(anchor="w", pady=(0, 2))
-kibana_start_time_entry = ctk.CTkEntry(
-    kibana_time_frame,
-    placeholder_text="YYYY-MM-DD HH:MM:SS UTC",
-)
-kibana_start_time_entry.pack(fill="x", pady=(0, 8))
-kibana_start_time_entry.insert(
-    0,
-    (datetime.now(timezone.utc) - timedelta(hours=1)).strftime(_KIBANA_UTC_FMT),
-)
-
-kibana_end_time_label = ctk.CTkLabel(
-    kibana_time_frame,
-    text="End time (UTC)",
-    font=ctk.CTkFont(weight="bold"),
-)
-kibana_end_time_label.pack(anchor="w", pady=(0, 2))
-kibana_end_mode_row = ctk.CTkFrame(kibana_time_frame, fg_color="transparent")
-kibana_end_mode_row.pack(fill="x", pady=(0, 4))
-kibana_end_mode_var = ctk.StringVar(value="NOW")
-ctk.CTkSegmentedButton(
-    kibana_end_mode_row,
-    values=["NOW", "Custom"],
-    variable=kibana_end_mode_var,
-    width=160,
-).pack(side="left")
-kibana_end_time_entry = ctk.CTkEntry(
-    kibana_time_frame,
-    placeholder_text="YYYY-MM-DD HH:MM:SS UTC",
-)
-kibana_end_time_entry.pack(fill="x")
-
-
-_KIBANA_END_TIME_MUTED = ("gray50", "gray55")
-_KIBANA_END_TIME_FG_MUTED = ("gray82", "gray28")
-
-
-def _kibana_on_end_mode_change(*_):
-    if kibana_end_mode_var.get() == "NOW":
-        kibana_end_time_entry.configure(
-            state="disabled",
-            text_color=_KIBANA_END_TIME_MUTED,
-            fg_color=_KIBANA_END_TIME_FG_MUTED,
-        )
-        kibana_end_time_entry.delete(0, "end")
-        kibana_end_time_label.configure(text_color=_KIBANA_END_TIME_MUTED)
-    else:
-        kibana_end_time_entry.configure(
-            state="normal",
-            text_color=kibana_start_time_entry.cget("text_color"),
-            fg_color=kibana_start_time_entry.cget("fg_color"),
-        )
-        kibana_end_time_label.configure(text_color=("gray10", "gray90"))
-        if not kibana_end_time_entry.get().strip():
-            kibana_end_time_entry.insert(0, _kibana_utc_now_str())
-
-
-def kibana_get_end_time_utc() -> str:
-    if kibana_end_mode_var.get() == "NOW":
-        return ""
-    return kibana_end_time_entry.get().strip()
-
-
-def _kibana_ui_utc_to_iso(utc_str: str) -> str:
-    dt = datetime.strptime(utc_str.strip(), _KIBANA_UTC_FMT)
-    return dt.strftime("%Y-%m-%dT%H:%M:%S.000Z")
-
-
-_KIBANA_DISCOVER_INDEX = "c138f4e0-4b35-11ef-aec4-ef2b88a0b702"
-_KIBANA_DISCOVER_BASE = "https://kibana.evo-games.com/_dashboards/app/data-explorer/discover/"
-
-
-def _kibana_build_discover_url(
-    start_iso: str,
-    end_is_now: bool,
-    end_iso: str | None,
-    kql: str,
-    *,
-    columns: str = "_source",
-) -> str:
-    from_part = f"'{start_iso}'"
-    to_part = "now" if end_is_now else f"'{end_iso}'"
-    _g = f"(filters:!(),refreshInterval:(pause:!t,value:0),time:(from:{from_part},to:{to_part}))"
-    _a = (
-        f"(discover:(columns:!({columns}),interval:auto,sort:!()),"
-        f"metadata:(indexPattern:{_KIBANA_DISCOVER_INDEX},view:discover))"
-    )
-    kql_encoded = kql.replace(" ", "%20").replace('"', "%22")
-    _q = f"(filters:!(),query:(language:kuery,query:'{kql_encoded}'))"
-    return f"{_KIBANA_DISCOVER_BASE}#?_g={_g}&_a={_a}&_q={_q}"
-
-
-def _kibana_parse_time_range():
-    try:
-        start_iso = _kibana_ui_utc_to_iso(kibana_start_time_entry.get())
-    except ValueError:
-        return None, None, None, f"Invalid start time. Use: {_KIBANA_UTC_FMT}"
-
-    end_is_now = kibana_end_mode_var.get() == "NOW"
-    end_iso = None
-    if not end_is_now:
-        try:
-            end_iso = _kibana_ui_utc_to_iso(kibana_end_time_entry.get())
-        except ValueError:
-            return None, None, None, f"Invalid end time. Use: {_KIBANA_UTC_FMT}"
-    return start_iso, end_is_now, end_iso, None
-
-
-def _kibana_build_open_close_url(table_id: str, start_iso: str, end_is_now: bool, end_iso: str | None) -> str:
-    kql = f"table_id:{table_id} AND event_type: DEALER_INVALIDATED"
-    return _kibana_build_discover_url(start_iso, end_is_now, end_iso, kql)
-
-
-def _kibana_blackjack_rank_code(rank: str) -> str:
-    if rank == "A":
-        return "1"
-    if rank == "10":
-        return "0"
-    return rank
-
-
-def _kibana_build_blackjack_card_code(rank: str, suit: str, deck: str) -> str:
-    return f"{_kibana_blackjack_rank_code(rank)}{suit}{deck}"
-
-
-_KIBANA_BACCARAT_LETTER_TABLE = {
-    "1": {"H": "A", "S": "B", "D": "C", "C": "D"},
-    "2": {"H": "E", "S": "F", "D": "G", "C": "H"},
-    "3": {"H": "J", "S": "K", "D": "M", "C": "N"},
-    "4": {"H": "O", "S": "P", "D": "Q", "C": "R"},
-    "5": {"H": "a", "S": "b", "D": "c", "C": "d"},
-    "6": {"H": "e", "S": "f", "D": "g", "C": "h"},
-    "7": {"H": "j", "S": "k", "D": "m", "C": "n"},
-    "8": {"H": "o", "S": "p", "D": "q", "C": "r"},
-}
-
-
-def _kibana_build_baccarat_card_code(rank: str, suit: str, deck: str) -> str | None:
-    if rank in ("J", "Q", "K"):
-        return None
-    letter = _KIBANA_BACCARAT_LETTER_TABLE.get(deck, {}).get(suit)
-    if not letter:
-        return None
-    return f"{_kibana_blackjack_rank_code(rank)}{letter}"
-
-
-def _kibana_is_baccarat_style(game_type: str) -> bool:
-    """Baccarat and TC/DT share cardId-based search (vs Blackjack cardCode)."""
-    return game_type in ("Baccarat", "TC/DT")
-
-
-def _kibana_build_card_search_kql(
-    search_by: str,
-    id_value: str,
-    game_type: str,
-    card_code: str | None = None,
-) -> str:
-    field = "table_id" if search_by == "Table" else "game_id"
-    kql = f'{field}: "{id_value}"'
-    if game_type == "Baccarat":
-        kql += (
-            " AND event_type:(DEALER_BACCARAT_INITIAL_CARD_SCANNED"
-            " OR DEALER_BACCARAT_ADDITIONAL_CARD_SCANNED)"
-        )
-    elif game_type == "TC/DT":
-        kql += (
-            " AND event_type:(DEALER_TC_CARD_SCANNED"
-            " OR DEALER_DT_CARD_SCANNED)"
-        )
-    else:
-        kql += " AND event_type: DEALER_BJ_CARD_SCANNED"
-    if card_code:
-        kql += f' AND attributes.cardCode: "{card_code}"'
-    return kql
-
-
-def _kibana_validate_custom_card_selection() -> tuple[str, str, str] | None:
-    missing = []
-    rank = kibana_card_rank_var.get().strip()
-    suit = kibana_card_suit_var.get().strip()
-    deck = kibana_card_deck_var.get().strip()
-    if not rank:
-        missing.append("rank")
-    if not suit:
-        missing.append("suit")
-    if not deck:
-        missing.append("deck number")
-    if missing:
-        if len(missing) == 1:
-            messagebox.showerror("Kibana", f"Please select {missing[0]}.")
-        else:
-            messagebox.showerror("Kibana", f"Please select {' and '.join(missing)}.")
-        return None
-    return rank, suit, deck
-
-
-def _kibana_build_card_search_url(
-    search_by: str,
-    id_value: str,
-    game_type: str,
-    start_iso: str,
-    end_is_now: bool,
-    end_iso: str | None,
-    card_code: str | None = None,
-) -> str:
-    kql = _kibana_build_card_search_kql(search_by, id_value, game_type, card_code)
-    columns = (
-        "event_type,attributes.cardId"
-        if _kibana_is_baccarat_style(game_type)
-        else "event_type,attributes.cardCode"
-    )
-    return _kibana_build_discover_url(
-        start_iso,
-        end_is_now,
-        end_iso,
-        kql,
-        columns=columns,
-    )
-
-
-def kibana_open_close_search():
-    table_num = kibana_open_close_table_entry.get().strip()
-    if not table_num:
-        messagebox.showerror("Kibana", "Enter a table number.")
-        return
-
-    table_id = backend.getTableInsightId(table_num)
-    if not table_id:
-        messagebox.showerror(
-            "Kibana",
-            f"Table {table_num} not found in tables.csv, or it has no ID.\n"
-            "Select locations and run Update on the main menu first.",
-        )
-        return
-
-    start_iso, end_is_now, end_iso, time_err = _kibana_parse_time_range()
-    if time_err:
-        messagebox.showerror("Kibana", time_err)
-        return
-
-    url = _kibana_build_open_close_url(table_id, start_iso, end_is_now, end_iso)
-    logger.info("Opening Kibana Open/Close discover for table %s (id=%s)", table_num, table_id)
-    webbrowser.open_new_tab(url)
-
-
-def kibana_card_search():
-    game_type = kibana_game_type_var.get()
-    card_code = None
-    baccarat_custom_card_id = None
-    if kibana_card_mode_var.get() == "Custom":
-        selection = _kibana_validate_custom_card_selection()
-        if selection is None:
-            return
-        rank, suit, deck = selection
-        if game_type == "Blackjack":
-            card_code = _kibana_build_blackjack_card_code(rank, suit, deck)
-        else:
-            baccarat_custom_card_id = _kibana_build_baccarat_card_code(rank, suit, deck)
-            if baccarat_custom_card_id is None:
-                if rank in ("J", "Q", "K"):
-                    messagebox.showerror(
-                        "Kibana",
-                        "Please select a valid Baccarat/TC/DT rank (A, 2–10).",
-                    )
-                else:
-                    messagebox.showerror(
-                        "Kibana",
-                        "Could not build Baccarat/TC/DT card ID from selection.",
-                    )
-                return
-
-    search_by = kibana_card_search_by_var.get()
-    if search_by == "Table":
-        table_num = kibana_card_table_entry.get().strip()
-        if not table_num:
-            messagebox.showerror("Kibana", "Enter a table number.")
-            return
-        id_value = backend.getTableInsightId(table_num)
-        if not id_value:
-            messagebox.showerror(
-                "Kibana",
-                f"Table {table_num} not found in tables.csv, or it has no ID.\n"
-                "Select locations and run Update on the main menu first.",
-            )
-            return
-    else:
-        id_value = kibana_card_game_id_entry.get().strip()
-        if not id_value:
-            messagebox.showerror("Kibana", "Enter a game ID.")
-            return
-
-    start_iso, end_is_now, end_iso, time_err = _kibana_parse_time_range()
-    if time_err:
-        messagebox.showerror("Kibana", time_err)
-        return
-
-    url = _kibana_build_card_search_url(
-        search_by, id_value, game_type, start_iso, end_is_now, end_iso, card_code=card_code
-    )
-    logger.info(
-        "Opening Kibana Card Search (%s) id=%s game=%s card=%s",
-        search_by,
-        id_value,
-        game_type,
-        card_code or baccarat_custom_card_id or "all",
-    )
-    webbrowser.open_new_tab(url)
-    if baccarat_custom_card_id is not None:
-        messagebox.showinfo("Kibana", f"Search for: attributes.cardId: {baccarat_custom_card_id}")
-
-
-kibana_end_mode_var.trace_add("write", _kibana_on_end_mode_change)
-_kibana_on_end_mode_change()
-
-kibana_tabview = ctk.CTkTabview(
-    kibana_outer,
-    width=360,
-    border_width=1,
-    border_color=("gray70", "gray30"),
-)
-kibana_tabview.pack(expand=True, fill="both", pady=(5, 10))
-
-tab_kibana_open_close = kibana_tabview.add("Open/Close")
-tab_kibana_card_search = kibana_tabview.add("Card Search")
-kibana_tabview.set("Open/Close")
-
-kibana_tabview._segmented_button.configure(
-    height=42,
-    font=ctk.CTkFont(size=14, weight="bold"),
-    border_width=4,
-)
-
-kibana_card_search_scroll = ctk.CTkScrollableFrame(tab_kibana_card_search, fg_color="transparent")
-kibana_card_search_scroll.pack(expand=True, fill="both", padx=6, pady=6)
-
-kibana_card_game_type_label = ctk.CTkLabel(
-    kibana_card_search_scroll,
-    text="Game type",
-    font=ctk.CTkFont(weight="bold"),
-)
-kibana_card_game_type_label.pack(anchor="center", pady=(4, 6))
-
-kibana_game_type_var = ctk.StringVar(value="Blackjack")
-ctk.CTkSegmentedButton(
-    kibana_card_search_scroll,
-    values=["Blackjack", "Baccarat", "TC/DT"],
-    variable=kibana_game_type_var,
-    width=320,
-).pack(anchor="center", pady=(0, 8))
-
-kibana_card_mode_var = ctk.StringVar(value="All cards")
-ctk.CTkLabel(
-    kibana_card_search_scroll,
-    text="Cards",
-    font=ctk.CTkFont(weight="bold"),
-).pack(anchor="center", pady=(0, 6))
-ctk.CTkSegmentedButton(
-    kibana_card_search_scroll,
-    values=["All cards", "Custom"],
-    variable=kibana_card_mode_var,
-    width=280,
-).pack(anchor="center", pady=(0, 8))
-
-kibana_card_baccarat_note_frame = ctk.CTkFrame(kibana_card_search_scroll, fg_color="transparent")
-kibana_card_baccarat_custom_note = ctk.CTkLabel(
-    kibana_card_baccarat_note_frame,
-    text=(
-        "Currently you cannot search for a custom card in Baccarat/TC/DT, however "
-        "the program will tell you what to look for."
-    ),
-    font=ctk.CTkFont(size=12),
-    text_color=("#c0392b", "#e74c3c"),
-    wraplength=280,
-    justify="center",
-    anchor="center",
-)
-kibana_card_baccarat_custom_note.pack(fill="x", padx=2, pady=2)
-
-kibana_card_custom_frame = ctk.CTkFrame(kibana_card_search_scroll, fg_color="transparent")
-
-_KIBANA_CARD_BTN_OFF = ("gray75", "gray30")
-_KIBANA_CARD_BTN_OFF_HOVER = ("gray65", "gray40")
-_KIBANA_CARD_BTN_ON = ("#3B8ED0", "#1F6AA5")
-_KIBANA_CARD_BTN_ON_HOVER = ("#36719F", "#144870")
-_KIBANA_CARD_RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"]
-_KIBANA_CARD_SUITS = [
-    ("♠", "S", ("gray20", "gray90")),
-    ("♥", "H", ("#c62828", "#ef5350")),
-    ("♦", "D", ("#c62828", "#ef5350")),
-    ("♣", "C", ("gray20", "gray90")),
-]
-_KIBANA_CARD_SUIT_TEXT_COLORS = {value: color for _, value, color in _KIBANA_CARD_SUITS}
-_KIBANA_CARD_DECKS = [str(n) for n in range(1, 9)]
-
-kibana_card_rank_var = ctk.StringVar(value="")
-kibana_card_suit_var = ctk.StringVar(value="")
-kibana_card_deck_var = ctk.StringVar(value="")
-_kibana_card_toggle_buttons: dict[str, list[tuple[ctk.CTkButton, str]]] = {
-    "rank": [],
-    "suit": [],
-    "deck": [],
-}
-
-
-def _kibana_card_refresh_group(group: str):
-    current = {"rank": kibana_card_rank_var, "suit": kibana_card_suit_var, "deck": kibana_card_deck_var}[group].get()
-    for btn, value in _kibana_card_toggle_buttons[group]:
-        if value == current:
-            btn.configure(fg_color=_KIBANA_CARD_BTN_ON, hover_color=_KIBANA_CARD_BTN_ON_HOVER)
-        else:
-            btn.configure(fg_color=_KIBANA_CARD_BTN_OFF, hover_color=_KIBANA_CARD_BTN_OFF_HOVER)
-        if group == "suit":
-            btn.configure(text_color=_KIBANA_CARD_SUIT_TEXT_COLORS.get(value, ("gray10", "gray90")))
-
-
-def _kibana_card_select(group: str, value: str):
-    {"rank": kibana_card_rank_var, "suit": kibana_card_suit_var, "deck": kibana_card_deck_var}[group].set(value)
-    _kibana_card_refresh_group(group)
-
-
-def _kibana_card_add_button_row(
-    parent,
-    group: str,
-    options: list,
-    btn_width: int = 34,
-    font_size: int = 13,
-    centered: bool = False,
-    text_color=None,
-):
-    row = ctk.CTkFrame(parent, fg_color="transparent")
-    row.pack(fill="x", pady=(0, 4))
-    holder = ctk.CTkFrame(row, fg_color="transparent")
-    holder.pack(anchor="center" if centered else "w")
-    for opt in options:
-        if isinstance(opt, tuple) and len(opt) == 3:
-            label, value, opt_text_color = opt
-        elif isinstance(opt, tuple):
-            label, value = opt
-            opt_text_color = text_color
-        else:
-            label = value = opt
-            opt_text_color = text_color
-        btn = ctk.CTkButton(
-            holder,
-            text=label,
-            width=btn_width,
-            height=32,
-            font=ctk.CTkFont(size=font_size, weight="bold" if group == "suit" else "normal"),
-            fg_color=_KIBANA_CARD_BTN_OFF,
-            hover_color=_KIBANA_CARD_BTN_OFF_HOVER,
-            text_color=opt_text_color,
-            command=lambda g=group, v=value: _kibana_card_select(g, v),
-        )
-        btn.pack(side="left", padx=2, pady=2)
-        _kibana_card_toggle_buttons[group].append((btn, value))
-
-
-ctk.CTkLabel(
-    kibana_card_custom_frame,
-    text="Rank",
-    font=ctk.CTkFont(weight="bold"),
-).pack(anchor="w", pady=(0, 2))
-_kibana_card_toggle_buttons["rank"].clear()
-_kibana_card_add_button_row(kibana_card_custom_frame, "rank", _KIBANA_CARD_RANKS[:7], btn_width=36)
-_kibana_card_add_button_row(kibana_card_custom_frame, "rank", _KIBANA_CARD_RANKS[7:], btn_width=36)
-
-ctk.CTkLabel(
-    kibana_card_custom_frame,
-    text="Suit",
-    font=ctk.CTkFont(weight="bold"),
-).pack(anchor="center", pady=(6, 2))
-_kibana_card_toggle_buttons["suit"].clear()
-_kibana_card_add_button_row(
-    kibana_card_custom_frame,
-    "suit",
-    _KIBANA_CARD_SUITS,
-    btn_width=48,
-    font_size=20,
-    centered=True,
-)
-
-ctk.CTkLabel(
-    kibana_card_custom_frame,
-    text="Deck",
-    font=ctk.CTkFont(weight="bold"),
-).pack(anchor="w", pady=(6, 2))
-_kibana_card_toggle_buttons["deck"].clear()
-_kibana_card_add_button_row(kibana_card_custom_frame, "deck", _KIBANA_CARD_DECKS, btn_width=34)
-
-
-def _kibana_refresh_card_custom_ui(*_):
-    if kibana_card_mode_var.get() == "Custom":
-        kibana_card_custom_frame.pack(fill="x", pady=(0, 8), before=kibana_card_search_by_label)
-        if _kibana_is_baccarat_style(kibana_game_type_var.get()):
-            kibana_card_baccarat_note_frame.pack(
-                fill="x",
-                pady=(0, 8),
-                before=kibana_card_custom_frame,
-            )
-        else:
-            kibana_card_baccarat_note_frame.pack_forget()
-    else:
-        kibana_card_custom_frame.pack_forget()
-        kibana_card_baccarat_note_frame.pack_forget()
-        kibana_card_rank_var.set("")
-        kibana_card_suit_var.set("")
-        kibana_card_deck_var.set("")
-        for group in _kibana_card_toggle_buttons:
-            _kibana_card_refresh_group(group)
-
-
-kibana_card_search_by_label = ctk.CTkLabel(
-    kibana_card_search_scroll,
-    text="Search by",
-    font=ctk.CTkFont(weight="bold"),
-)
-kibana_card_search_by_label.pack(anchor="center", pady=(0, 6))
-kibana_card_search_by_var = ctk.StringVar(value="Table")
-ctk.CTkSegmentedButton(
-    kibana_card_search_scroll,
-    values=["Table", "Game ID"],
-    variable=kibana_card_search_by_var,
-    width=280,
-).pack(anchor="center", pady=(0, 8))
-
-kibana_card_table_frame = ctk.CTkFrame(kibana_card_search_scroll, fg_color="transparent")
-ctk.CTkLabel(
-    kibana_card_table_frame,
-    text="Table number",
-    font=ctk.CTkFont(weight="bold"),
-).pack(anchor="center", pady=(0, 4))
-kibana_card_table_entry = ctk.CTkEntry(kibana_card_table_frame, width=200, placeholder_text="")
-kibana_card_table_entry.pack(anchor="center")
-
-kibana_card_game_id_frame = ctk.CTkFrame(kibana_card_search_scroll, fg_color="transparent")
-ctk.CTkLabel(
-    kibana_card_game_id_frame,
-    text="Game ID",
-    font=ctk.CTkFont(weight="bold"),
-).pack(anchor="center", pady=(0, 4))
-kibana_card_game_id_entry = ctk.CTkEntry(kibana_card_game_id_frame, width=200, placeholder_text="")
-kibana_card_game_id_entry.pack(anchor="center")
-
-kibana_card_search_btn = ctk.CTkButton(
-    kibana_card_search_scroll,
-    text="Search",
-    width=200,
-    height=45,
-    font=ctk.CTkFont(size=15, weight="bold"),
-    command=kibana_card_search,
-)
-kibana_card_search_btn.pack(anchor="center", pady=(12, 8))
-
-
-def _kibana_on_card_search_by_change(*_):
-    if kibana_card_search_by_var.get() == "Table":
-        kibana_card_table_frame.pack(fill="x", pady=(0, 4), before=kibana_card_search_btn)
-        kibana_card_game_id_frame.pack_forget()
-    else:
-        kibana_card_game_id_frame.pack(fill="x", pady=(0, 4), before=kibana_card_search_btn)
-        kibana_card_table_frame.pack_forget()
-
-
-kibana_card_search_by_var.trace_add("write", _kibana_on_card_search_by_change)
-
-kibana_card_mode_var.trace_add("write", _kibana_refresh_card_custom_ui)
-kibana_game_type_var.trace_add("write", _kibana_refresh_card_custom_ui)
-_kibana_refresh_card_custom_ui()
-_kibana_on_card_search_by_change()
-
-kibana_open_close_frame = ctk.CTkFrame(tab_kibana_open_close, fg_color="transparent")
-kibana_open_close_frame.pack(expand=True, fill="both", padx=10, pady=10)
-
-ctk.CTkLabel(
-    kibana_open_close_frame,
-    text="Table number",
-    font=ctk.CTkFont(weight="bold"),
-).pack(anchor="center", pady=(10, 4))
-kibana_open_close_table_entry = ctk.CTkEntry(kibana_open_close_frame, width=200, placeholder_text="")
-kibana_open_close_table_entry.pack(pady=(0, 12), anchor="center")
-
-ctk.CTkButton(
-    kibana_open_close_frame,
-    text="Search",
-    width=200,
-    height=45,
-    font=ctk.CTkFont(size=15, weight="bold"),
-    command=kibana_open_close_search,
-).pack(anchor="center")
+kibana_ui = kibana.build_kibana_ui(kibana_frame, root, on_back=show_menu)
 
 
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
-payouts_selected_file = {"path": None, "excel_ok": False}
+payouts_selected_file = {
+    "path": None,
+    "excel_ok": False,
+    "detected_multiple": None,
+}
+payouts_create_busy = False
+payouts_last_job = None
 payouts_all_casinos = []
 payouts_ft_selected = set()
 payouts_tx_selected = set()
@@ -2261,6 +1990,7 @@ payouts_casinos_fetch_ui = {
     "started_at": None,
     "timer_after_id": None,
     "warned": False,
+    "last_error": None,
 }
 
 
@@ -2293,6 +2023,29 @@ def _payouts_tick_casinos_elapsed():
     payouts_casinos_fetch_ui["timer_after_id"] = root.after(1000, _payouts_tick_casinos_elapsed)
 
 
+_PAYOUTS_CASINOS_FAIL_PAT_NETWORK = (
+    "Casinos update failed: check if PAT is expired or Jira has issues."
+)
+_PAYOUTS_CASINOS_FAIL_PAT_MISSING = (
+    "Casinos update failed: configure PAT first (PAT button), then retry."
+)
+
+
+def payouts_set_casinos_status(ok: bool, message: str, show_retry: bool = False):
+    color = ("#1e7a36", "#3dd068") if ok else ("#d7263d", "#ff6b6b")
+    payouts_casinos_status_label.configure(text=message, text_color=color)
+    payouts_casinos_status_frame.pack(fill="x", pady=(4, 6), before=payouts_detected_mode_label)
+    if show_retry:
+        payouts_casinos_retry_btn.pack(anchor="w", pady=(6, 0))
+    else:
+        payouts_casinos_retry_btn.pack_forget()
+
+
+def payouts_clear_casinos_status():
+    payouts_casinos_status_frame.pack_forget()
+    payouts_casinos_retry_btn.pack_forget()
+
+
 def payouts_start_casinos_refresh():
     if payouts_casinos_fetch_ui["busy"]:
         return
@@ -2301,6 +2054,8 @@ def payouts_start_casinos_refresh():
     payouts_casinos_fetch_ui["ready"] = False
     payouts_casinos_fetch_ui["started_at"] = time.monotonic()
     payouts_casinos_fetch_ui["warned"] = False
+    payouts_casinos_fetch_ui["last_error"] = None
+    payouts_clear_casinos_status()
     payouts_casinos_progress_wrap.pack(fill="x", pady=(0, 6), after=payouts_top)
     payouts_casinos_progress_label.configure(text="Updating casinos (00:00)")
     payouts_casinos_progress_warning.configure(text="")
@@ -2312,25 +2067,37 @@ def payouts_start_casinos_refresh():
         pass
     payouts_update_action_buttons()
 
+    def finish_failed(message: str):
+        payouts_casinos_fetch_ui["busy"] = False
+        payouts_casinos_fetch_ui["ready"] = False
+        payouts_casinos_fetch_ui["started_at"] = None
+        payouts_casinos_fetch_ui["last_error"] = message
+        _payouts_stop_casinos_timer()
+        try:
+            payouts_casinos_progress.stop()
+        except Exception:
+            pass
+        payouts_casinos_progress_wrap.pack_forget()
+        payouts_set_casinos_status(False, message, show_retry=True)
+        payouts_update_action_buttons()
+
     if not pat:
-        def no_pat_finish():
-            payouts_casinos_fetch_ui["busy"] = False
-            payouts_casinos_fetch_ui["ready"] = False
-            payouts_casinos_fetch_ui["started_at"] = None
-            _payouts_stop_casinos_timer()
-            try:
-                payouts_casinos_progress.stop()
-            except Exception:
-                pass
-            payouts_casinos_progress_label.configure(text="Updating casinos (PAT missing)")
-            payouts_update_action_buttons()
-        root.after(0, no_pat_finish)
+        root.after(0, lambda: finish_failed(_PAYOUTS_CASINOS_FAIL_PAT_MISSING))
         return
 
     def work():
+        # Same 403 often means bad/missing PAT or not on the work network.
+        pat_status = backend.verifyPatStatus()
+        if pat_status == "empty":
+            root.after(0, lambda: finish_failed(_PAYOUTS_CASINOS_FAIL_PAT_MISSING))
+            return
+        if pat_status != "ok":
+            root.after(0, lambda: finish_failed(_PAYOUTS_CASINOS_FAIL_PAT_NETWORK))
+            return
+
         rc = 0
         try:
-            fetch.fetchCasinos(pat)
+            rc = fetch.fetchCasinos(pat)
         except Exception as e:
             logger.exception("Payouts fetchCasinos failed: %s", e)
             rc = -1
@@ -2339,15 +2106,25 @@ def payouts_start_casinos_refresh():
             payouts_casinos_fetch_ui["busy"] = False
             payouts_casinos_fetch_ui["ready"] = rc == 0
             payouts_casinos_fetch_ui["started_at"] = None
+            payouts_casinos_fetch_ui["last_error"] = None if rc == 0 else "fetch failed"
             _payouts_stop_casinos_timer()
             try:
                 payouts_casinos_progress.stop()
             except Exception:
                 pass
+            payouts_casinos_progress_wrap.pack_forget()
             if rc == 0:
-                payouts_casinos_progress_wrap.pack_forget()
+                payouts_set_casinos_status(
+                    True,
+                    "Casinos updated successfully.",
+                    show_retry=False,
+                )
             else:
-                payouts_casinos_progress_label.configure(text="Updating casinos (failed)")
+                payouts_set_casinos_status(
+                    False,
+                    _PAYOUTS_CASINOS_FAIL_PAT_NETWORK,
+                    show_retry=True,
+                )
             payouts_update_action_buttons()
 
         root.after(0, finish)
@@ -2357,10 +2134,42 @@ def payouts_start_casinos_refresh():
 payouts_scroll = ctk.CTkScrollableFrame(payouts_outer, fg_color="transparent")
 payouts_scroll.pack(expand=True, fill="both")
 
-# ---------- Mode toggle (UI only) ----------
-payouts_mode_row = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
-payouts_mode_row.pack(fill="x", pady=(5, 2))
-ctk.CTkLabel(payouts_mode_row, text="Payout mode", font=ctk.CTkFont(weight="bold")).pack(side="left")
+# ---------- Mode (auto-detect + optional manual override) ----------
+payouts_detected_mode_label = ctk.CTkLabel(
+    payouts_scroll,
+    text="Payout mode detected: —",
+    font=ctk.CTkFont(weight="bold"),
+    anchor="w",
+)
+payouts_detected_mode_label.pack(anchor="w", pady=(5, 2))
+
+payouts_casinos_status_frame = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_casinos_status_label = ctk.CTkLabel(
+    payouts_casinos_status_frame,
+    text="",
+    font=ctk.CTkFont(size=12),
+    wraplength=380,
+    justify="left",
+    anchor="w",
+)
+payouts_casinos_status_label.pack(anchor="w", fill="x")
+payouts_casinos_retry_btn = ctk.CTkButton(
+    payouts_casinos_status_frame,
+    text="Retry",
+    width=70,
+    height=26,
+    command=lambda: payouts_start_casinos_refresh(),
+)
+
+payouts_manual_row = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
+payouts_manual_row.pack(fill="x", pady=(0, 4))
+payouts_manual_var = ctk.BooleanVar(value=False)
+payouts_manual_check = ctk.CTkCheckBox(
+    payouts_manual_row,
+    text="Manual",
+    variable=payouts_manual_var,
+)
+payouts_manual_check.pack(side="left")
 
 
 def open_payout_requirements():
@@ -2369,8 +2178,7 @@ def open_payout_requirements():
 
 payouts_mode_var = ctk.StringVar(value="Single game")
 payouts_toggle_row = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
-payouts_toggle_row.pack(fill="x", pady=(0, 6))
-
+# Packed only when Manual is enabled.
 ctk.CTkSegmentedButton(
     payouts_toggle_row,
     values=["Single game", "Multiple games"],
@@ -2387,7 +2195,21 @@ payouts_browse_row.pack(fill="x", pady=(2, 0))
 
 
 def payouts_require_transaction_ids():
+    if payouts_manual_var.get():
+        return payouts_mode_var.get() == "Multiple games"
+    detected = payouts_selected_file.get("detected_multiple")
+    if detected is not None:
+        return bool(detected)
     return payouts_mode_var.get() == "Multiple games"
+
+
+def payouts_update_detected_mode_label():
+    detected = payouts_selected_file.get("detected_multiple")
+    if detected is None:
+        payouts_detected_mode_label.configure(text="Payout mode detected: —")
+    else:
+        mode = "Multiple games" if detected else "Single game"
+        payouts_detected_mode_label.configure(text=f"Payout mode detected: {mode}")
 
 
 def payouts_set_file_entry_text(filepath):
@@ -2398,11 +2220,34 @@ def payouts_set_file_entry_text(filepath):
     payouts_file_entry.configure(state="disabled")
 
 
+def payouts_refresh_mode_fields():
+    multiple = payouts_require_transaction_ids()
+    if multiple:
+        payouts_game_timestamp_label.configure(text="First Game Time Stamp")
+        payouts_game_id_label.configure(text="First Game ID")
+        payouts_second_game_timestamp_label.pack(anchor="w", pady=(5, 2), before=payouts_game_id_label)
+        payouts_second_game_timestamp_entry.pack(fill="x", pady=2, before=payouts_game_id_label)
+        payouts_second_game_id_label.pack(anchor="w", pady=(5, 2), before=payouts_name_label)
+        payouts_second_game_id_entry.pack(fill="x", pady=2, before=payouts_name_label)
+        payouts_single_mode_note_label.pack_forget()
+    else:
+        payouts_game_timestamp_label.configure(text="Game time stamp")
+        payouts_game_id_label.configure(text="Game ID")
+        payouts_second_game_timestamp_label.pack_forget()
+        payouts_second_game_timestamp_entry.pack_forget()
+        payouts_second_game_id_label.pack_forget()
+        payouts_second_game_id_entry.pack_forget()
+        payouts_single_mode_note_label.pack(anchor="w", pady=(8, 0))
+
+
 def payouts_recheck_excel_file():
     """Re-run validation and casino scan for the current path. Keeps path when invalid so Refresh can retry."""
     path = payouts_selected_file["path"]
     if not path:
         payouts_selected_file["excel_ok"] = False
+        payouts_selected_file["detected_multiple"] = None
+        payouts_update_detected_mode_label()
+        payouts_refresh_mode_fields()
         payouts_status_label.configure(text="Status: No file selected.")
         payouts_update_action_buttons()
         return
@@ -2410,11 +2255,41 @@ def payouts_recheck_excel_file():
         logger.warning("Excel path no longer exists: %s", path)
         payouts_selected_file["path"] = None
         payouts_selected_file["excel_ok"] = False
+        payouts_selected_file["detected_multiple"] = None
         payouts_set_file_entry_text(None)
         payouts_set_casino_list([])
+        payouts_update_detected_mode_label()
+        payouts_refresh_mode_fields()
         payouts_status_label.configure(text="Status: File no longer found on disk.")
         payouts_update_action_buttons()
         return
+
+    if not payouts_manual_var.get():
+        multiple, detect_err = refunds.detect_payout_mode(path)
+        if detect_err:
+            payouts_selected_file["excel_ok"] = False
+            payouts_selected_file["detected_multiple"] = None
+            payouts_update_detected_mode_label()
+            payouts_refresh_mode_fields()
+            payouts_status_label.configure(text=f"Status: {detect_err}")
+            payouts_set_casino_list([])
+            payouts_update_action_buttons()
+            return
+        payouts_selected_file["detected_multiple"] = multiple
+        payouts_update_detected_mode_label()
+        desired = "Multiple games" if multiple else "Single game"
+        if payouts_mode_var.get() != desired:
+            payouts_mode_var.set(desired)
+        payouts_refresh_mode_fields()
+    else:
+        # Keep last auto detection visible even while overriding manually.
+        if payouts_selected_file.get("detected_multiple") is None:
+            multiple, detect_err = refunds.detect_payout_mode(path)
+            if not detect_err:
+                payouts_selected_file["detected_multiple"] = multiple
+        payouts_update_detected_mode_label()
+        payouts_refresh_mode_fields()
+
     try:
         ok, err = refunds.isExcelValid(path, require_transaction_ids=payouts_require_transaction_ids())
     except Exception as e:
@@ -2434,7 +2309,8 @@ def payouts_recheck_excel_file():
     try:
         casinos = refunds.scanCasinos(path, require_transaction_ids=payouts_require_transaction_ids())
         payouts_set_casino_list(casinos)
-        payouts_status_label.configure(text="Status: File OK for current payout mode.")
+        mode = "Multiple games" if payouts_require_transaction_ids() else "Single game"
+        payouts_status_label.configure(text=f"Status: File OK ({mode}).")
     except Exception as e:
         logger.error("Failed to scan casinos from %s: %s", path, e)
         payouts_selected_file["excel_ok"] = False
@@ -2743,10 +2619,135 @@ def payouts_fields_valid():
     return True
 
 def payouts_update_action_buttons():
-    payouts_continue_btn.configure(state="normal" if payouts_fields_valid() else "disabled")
+    if payouts_create_busy:
+        payouts_continue_btn.configure(state="disabled")
+    else:
+        payouts_continue_btn.configure(state="normal" if payouts_fields_valid() else "disabled")
+
+
+def payouts_clear_form_after_success():
+    payouts_selected_file["path"] = None
+    payouts_selected_file["excel_ok"] = False
+    payouts_selected_file["detected_multiple"] = None
+    payouts_set_file_entry_text(None)
+    payouts_status_label.configure(text="Status: File not selected.")
+    payouts_set_casino_list([])
+    payouts_table_entry.delete(0, "end")
+    payouts_game_timestamp_entry.delete(0, "end")
+    payouts_second_game_timestamp_entry.delete(0, "end")
+    payouts_game_id_entry.delete(0, "end")
+    payouts_second_game_id_entry.delete(0, "end")
+    payouts_name_entry.delete(0, "end")
+    payouts_reason_textbox.delete("1.0", "end")
+    payouts_related_entry.delete(0, "end")
+    payouts_related_var.set("jira")
+    payouts_update_detected_mode_label()
+    payouts_update_action_buttons()
+
+
+def payouts_retry_failed(casinos=None):
+    """Retry only failed casino payout creates from the last job folder."""
+    logger.info("Retry pressed: Create Ticket(s) (casinos=%s)", casinos)
+    global payouts_create_busy, payouts_last_job
+    job = payouts_last_job
+    if not job or not job.get("folder_code"):
+        logger.warning("payouts_retry_failed: no last job context")
+        return
+    failed = list(casinos) if casinos is not None else list(job.get("failed") or [])
+    if not failed:
+        return
+    if payouts_create_busy:
+        return
+    payouts_create_busy = True
+    payouts_update_action_buttons()
+    payouts_status_label.configure(
+        text=f"Status: Retrying {len(failed)} failed casino ticket(s)…"
+    )
+    play_sound()
+
+    def work():
+        try:
+            backend.sendPayouts(
+                job["folder_code"],
+                job["table"],
+                job["timeStamp"],
+                job["gameID"],
+                job["relatedTo"],
+                job["link"],
+                open_individual_payout_tabs=job.get("open_individual_payout_tabs", False),
+                only_casinos=failed,
+            )
+        except Exception as e:
+            logger.error("Payout retry failed to start: %s", e)
+
+            def fail():
+                global payouts_create_busy
+                payouts_create_busy = False
+                payouts_status_label.configure(text=f"Status: Error - {e}")
+                payouts_update_action_buttons()
+
+            root.after(0, fail)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _on_payout_batch_complete(result):
+    def finish():
+        global payouts_create_busy, payouts_last_job
+        payouts_create_busy = False
+        payouts_last_job = dict(result) if result else None
+        attempted = int((result or {}).get("attempted") or 0)
+        created = int((result or {}).get("created") or 0)
+        failed = list((result or {}).get("failed") or [])
+        err = (result or {}).get("error")
+
+        if err and not failed and created == 0:
+            payouts_status_label.configure(text=f"Status: Error - {err}")
+            payouts_update_action_buttons()
+            return
+
+        if failed:
+            payouts_status_label.configure(
+                text=f"Status: Created {created} of {attempted}; {len(failed)} failed."
+            )
+            payouts_update_action_buttons()
+            show_payout_bad_request_popup(
+                failed,
+                on_retry=payouts_retry_failed,
+                attempted=attempted,
+                created=created,
+            )
+            return
+
+        if attempted > 0 and created == attempted:
+            play_sound()
+            payouts_clear_form_after_success()
+            show_tickets_created_popup()
+            logger.info(
+                "Payout flow completed successfully — created %s/%s, fields cleared",
+                created,
+                attempted,
+            )
+            return
+
+        payouts_status_label.configure(
+            text=f"Status: Created {created} of {attempted}."
+        )
+        payouts_update_action_buttons()
+
+    root.after(0, finish)
+
+
+backend.set_payout_complete_callback(_on_payout_batch_complete)
 
 
 def payouts_continue():
+    logger.info("Button pressed: Create Ticket(s)")
+    global payouts_create_busy
+    if payouts_create_busy:
+        logger.warning("Create Ticket(s) ignored — payout create already in progress")
+        payouts_status_label.configure(text="Status: Payout tickets are still being created…")
+        return
     if not payouts_fields_valid():
         if not payouts_casinos_fetch_ui.get("ready", False):
             payouts_status_label.configure(text="Status: Casinos are still updating. Please wait.")
@@ -2786,49 +2787,48 @@ def payouts_continue():
     link = payouts_related_entry.get().strip()
     logger.info("Payout continue - table: %s, gameID: %s, relatedTo: %s, agent: %s", tableNumber, gameID, relatedTo, fullName)
 
-    # FIX #1: wrap the two core calls so any exception surfaces to the user instead of crashing silently
-    try:
-        code = refunds.generateDescriptions(
-            excelFileLocation,
-            sorted(payouts_ft_selected),
-            fullName,
-            description_for_letter,
-            require_transaction_ids=payouts_require_transaction_ids(),
-            transaction_ids_casinos=sorted(payouts_tx_selected),
-        )
-        backend.sendPayouts(
-            code,
-            tableNumber,
-            gameTimeStamp,
-            gameID,
-            relatedTo,
-            link,
-            open_individual_payout_tabs=payouts_open_individual_tabs_var.get(),
-        )
-    except Exception as e:
-        logger.error("Failed to process payouts: %s", e)
-        payouts_status_label.configure(text=f"Status: Error - {e}")
-        return
-
+    payouts_create_busy = True
+    payouts_update_action_buttons()
+    payouts_status_label.configure(text="Status: Creating payout ticket(s)…")
     play_sound()
 
-    # Clear all fields
-    payouts_selected_file["path"] = None
-    payouts_selected_file["excel_ok"] = False
-    payouts_set_file_entry_text(None)
-    payouts_status_label.configure(text="Status: File not selected.")
-    payouts_set_casino_list([])
-    payouts_table_entry.delete(0, "end")
-    payouts_game_timestamp_entry.delete(0, "end")
-    payouts_second_game_timestamp_entry.delete(0, "end")
-    payouts_game_id_entry.delete(0, "end")
-    payouts_second_game_id_entry.delete(0, "end")
-    payouts_name_entry.delete(0, "end")
-    payouts_reason_textbox.delete("1.0", "end")
-    payouts_related_entry.delete(0, "end")
-    payouts_related_var.set("jira")
-    payouts_update_action_buttons()
-    logger.info("Payout flow completed successfully, fields cleared")
+    open_tabs = payouts_open_individual_tabs_var.get()
+    ft_selected = sorted(payouts_ft_selected)
+    tx_selected = sorted(payouts_tx_selected)
+    require_tx = payouts_require_transaction_ids()
+
+    def work():
+        global payouts_create_busy
+        try:
+            code = refunds.generateDescriptions(
+                excelFileLocation,
+                ft_selected,
+                fullName,
+                description_for_letter,
+                require_transaction_ids=require_tx,
+                transaction_ids_casinos=tx_selected,
+            )
+            backend.sendPayouts(
+                code,
+                tableNumber,
+                gameTimeStamp,
+                gameID,
+                relatedTo,
+                link,
+                open_individual_payout_tabs=open_tabs,
+            )
+        except Exception as e:
+            logger.error("Failed to process payouts: %s", e)
+
+            def fail():
+                global payouts_create_busy
+                payouts_create_busy = False
+                payouts_status_label.configure(text=f"Status: Error - {e}")
+                payouts_update_action_buttons()
+
+            root.after(0, fail)
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 for widget in [
@@ -2861,28 +2861,324 @@ payouts_buttons_row.pack(pady=(10, 5))
 
 
 def payouts_on_payout_mode_change(*_):
-    multiple = payouts_require_transaction_ids()
-    if multiple:
-        payouts_game_timestamp_label.configure(text="First Game Time Stamp")
-        payouts_game_id_label.configure(text="First Game ID")
-        payouts_second_game_timestamp_label.pack(anchor="w", pady=(5, 2), before=payouts_game_id_label)
-        payouts_second_game_timestamp_entry.pack(fill="x", pady=2, before=payouts_game_id_label)
-        payouts_second_game_id_label.pack(anchor="w", pady=(5, 2), before=payouts_name_label)
-        payouts_second_game_id_entry.pack(fill="x", pady=2, before=payouts_name_label)
-        payouts_single_mode_note_label.pack_forget()
-    else:
-        payouts_game_timestamp_label.configure(text="Game time stamp")
-        payouts_game_id_label.configure(text="Game ID")
-        payouts_second_game_timestamp_label.pack_forget()
-        payouts_second_game_timestamp_entry.pack_forget()
-        payouts_second_game_id_label.pack_forget()
-        payouts_second_game_id_entry.pack_forget()
-        payouts_single_mode_note_label.pack(anchor="w", pady=(8, 0))
-    payouts_recheck_excel_file()
+    payouts_refresh_mode_fields()
+    if payouts_manual_var.get():
+        payouts_recheck_excel_file()
     payouts_update_action_buttons()
 
 
+def payouts_on_manual_change(*_):
+    if payouts_manual_var.get():
+        detected = payouts_selected_file.get("detected_multiple")
+        if detected is not None:
+            desired = "Multiple games" if detected else "Single game"
+            if payouts_mode_var.get() != desired:
+                payouts_mode_var.set(desired)
+        payouts_toggle_row.pack(fill="x", pady=(0, 6), after=payouts_manual_row)
+    else:
+        payouts_toggle_row.pack_forget()
+    payouts_recheck_excel_file()
+
+
 payouts_mode_var.trace_add("write", payouts_on_payout_mode_change)
+payouts_manual_var.trace_add("write", payouts_on_manual_change)
+
+
+# ------------------ DIVIDE REFUNDS SCREEN ------------------ #
+divide_selected_file = {"path": None, "excel_ok": False, "multiple_games": None}
+divide_all_casinos = []
+divide_ft_selected = set()
+
+divide_outer = ctk.CTkFrame(divide_refunds_frame, fg_color="transparent")
+divide_outer.pack(expand=True, fill="both", padx=20, pady=10)
+
+divide_top = ctk.CTkFrame(divide_outer, fg_color="transparent")
+divide_top.pack(fill="x", pady=(0, 8))
+ctk.CTkLabel(divide_top, text="Divide Refunds", font=ctk.CTkFont(size=20, weight="bold")).pack(
+    side="left"
+)
+ctk.CTkButton(divide_top, text="Back", width=80, command=show_payouts).pack(side="right")
+
+divide_run_btn = ctk.CTkButton(
+    divide_outer,
+    text="Divide",
+    height=36,
+    state="disabled",
+    command=lambda: divide_run(),
+)
+divide_run_btn.pack(side="bottom", fill="x", pady=(8, 0))
+
+divide_scroll = ctk.CTkFrame(divide_outer, fg_color="transparent")
+divide_scroll.pack(fill="both", expand=True)
+
+ctk.CTkLabel(divide_scroll, text="Select xlsx file:", font=ctk.CTkFont(weight="bold")).pack(
+    anchor="w", pady=(5, 2)
+)
+divide_file_entry = ctk.CTkEntry(divide_scroll, state="disabled")
+divide_file_entry.pack(fill="x", pady=2)
+
+divide_browse_row = ctk.CTkFrame(divide_scroll, fg_color="transparent")
+divide_browse_row.pack(fill="x", pady=(2, 0))
+
+
+def divide_set_file_entry_text(filepath):
+    divide_file_entry.configure(state="normal")
+    divide_file_entry.delete(0, "end")
+    if filepath:
+        divide_file_entry.insert(0, filepath)
+    divide_file_entry.configure(state="disabled")
+
+
+def divide_update_status():
+    path = divide_selected_file.get("path")
+    if not path:
+        divide_status_label.configure(text="No file selected.", text_color=("gray45", "gray60"))
+        divide_mode_label.configure(text="Detected mode: —")
+        return
+    if divide_selected_file.get("excel_ok"):
+        mode = (
+            "Multiple games"
+            if divide_selected_file.get("multiple_games")
+            else "Single game"
+        )
+        divide_status_label.configure(
+            text=f"Valid file ({len(divide_all_casinos)} casino(s)).",
+            text_color=("#1e7a36", "#3dd068"),
+        )
+        divide_mode_label.configure(text=f"Detected mode: {mode}")
+    else:
+        divide_status_label.configure(
+            text=divide_selected_file.get("error") or "Invalid file.",
+            text_color=("#d7263d", "#ff6b6b"),
+        )
+        divide_mode_label.configure(text="Detected mode: —")
+
+
+def divide_update_ft_summary():
+    divide_ft_summary.configure(text=f"• Funds Transfer: {len(divide_ft_selected)}")
+
+
+def divide_update_action_buttons():
+    ok = bool(divide_selected_file.get("excel_ok")) and len(divide_all_casinos) > 0
+    divide_edit_ft_btn.configure(state="normal" if ok else "disabled")
+    can_run = ok and divide_people_entry.get().strip().isdigit()
+    divide_run_btn.configure(state="normal" if can_run else "disabled")
+
+
+def divide_set_casino_list(casinos):
+    divide_all_casinos.clear()
+    divide_all_casinos.extend(casinos)
+    divide_ft_selected.clear()
+    if casinos:
+        prefs = backend.load_payout_preferences()
+        fk = {refunds.clean_casino_key(x) for x in prefs.get("funds_transfer_casinos", [])}
+        for c in casinos:
+            if refunds.clean_casino_key(c) in fk:
+                divide_ft_selected.add(c)
+    divide_update_ft_summary()
+    divide_update_action_buttons()
+
+
+def divide_recheck_excel_file():
+    path = divide_selected_file.get("path")
+    if not path:
+        divide_selected_file["excel_ok"] = False
+        divide_selected_file["multiple_games"] = None
+        divide_selected_file["error"] = None
+        divide_set_casino_list([])
+        divide_update_status()
+        return
+    multiple, err = refunds.detect_payout_mode(path)
+    if err:
+        divide_selected_file["excel_ok"] = False
+        divide_selected_file["multiple_games"] = None
+        divide_selected_file["error"] = err
+        divide_set_casino_list([])
+    else:
+        divide_selected_file["excel_ok"] = True
+        divide_selected_file["multiple_games"] = multiple
+        divide_selected_file["error"] = None
+        casinos = refunds.scanCasinos(path, require_transaction_ids=multiple)
+        divide_set_casino_list(casinos)
+    divide_update_status()
+    divide_update_action_buttons()
+
+
+def divide_browse():
+    path = filedialog.askopenfilename(
+        title="Select refunds xlsx",
+        filetypes=[("Excel files", "*.xlsx"), ("All files", "*.*")],
+    )
+    if not path:
+        return
+    divide_selected_file["path"] = path
+    divide_set_file_entry_text(path)
+    divide_recheck_excel_file()
+
+
+def divide_open_ft_edit_dialog():
+    if not divide_all_casinos or not divide_selected_file.get("excel_ok"):
+        return
+    win = ctk.CTkToplevel(root)
+    win.title("Funds transfer list")
+    win.geometry("480x480")
+    win.transient(root)
+    win.grab_set()
+
+    scroll = ctk.CTkScrollableFrame(win, height=360)
+    scroll.pack(fill="both", expand=True, padx=12, pady=(12, 8))
+    ctk.CTkLabel(
+        scroll,
+        text="Mark casinos that are funds transfer (split evenly with normal casinos).",
+        wraplength=440,
+        justify="left",
+        anchor="w",
+        font=ctk.CTkFont(size=12),
+    ).pack(anchor="w", pady=(0, 8))
+
+    grid = ctk.CTkFrame(scroll, fg_color="transparent")
+    grid.pack(fill="both", expand=True)
+    grid.grid_columnconfigure(0, weight=1)
+    ctk.CTkLabel(grid, text="Casino", font=ctk.CTkFont(weight="bold")).grid(
+        row=0, column=0, sticky="w", padx=(4, 8), pady=(0, 6)
+    )
+    ctk.CTkLabel(grid, text="Funds transfer", font=ctk.CTkFont(weight="bold")).grid(
+        row=0, column=1, padx=8, pady=(0, 6)
+    )
+
+    ft_vars = {}
+    for row_idx, c in enumerate(divide_all_casinos, start=1):
+        ctk.CTkLabel(grid, text=c, anchor="w").grid(
+            row=row_idx, column=0, sticky="ew", padx=(4, 8), pady=2
+        )
+        fv = ctk.BooleanVar(value=c in divide_ft_selected)
+        ft_vars[c] = fv
+        ctk.CTkCheckBox(grid, text="", variable=fv, width=24).grid(
+            row=row_idx, column=1, padx=8, pady=2
+        )
+
+    btns = ctk.CTkFrame(win, fg_color="transparent")
+    btns.pack(fill="x", padx=12, pady=(0, 12))
+
+    def save_ft():
+        divide_ft_selected.clear()
+        for c, var in ft_vars.items():
+            if var.get():
+                divide_ft_selected.add(c)
+        prefs = backend.load_payout_preferences()
+        backend.save_payout_preferences(
+            sorted(divide_ft_selected),
+            prefs.get("transaction_ids_casinos", []),
+        )
+        divide_update_ft_summary()
+        win.destroy()
+
+    ctk.CTkButton(btns, text="Save", width=100, command=save_ft).pack(side="left", padx=(0, 8))
+    ctk.CTkButton(btns, text="Cancel", width=100, command=win.destroy).pack(side="left")
+
+
+def divide_run():
+    path = divide_selected_file.get("path")
+    if not path or not divide_selected_file.get("excel_ok"):
+        messagebox.showerror("Divide Refunds", "Select a valid xlsx file first.")
+        return
+    raw = divide_people_entry.get().strip()
+    if not raw.isdigit() or int(raw) < 1:
+        messagebox.showerror("Divide Refunds", "Enter how many people to divide for (1 or more).")
+        return
+    try:
+        result = refunds.divide_refunds(
+            path,
+            int(raw),
+            sorted(divide_ft_selected),
+        )
+    except ValueError as e:
+        messagebox.showerror("Divide Refunds", str(e))
+        return
+    except Exception as e:
+        logger.exception("divide_refunds failed: %s", e)
+        messagebox.showerror("Divide Refunds", f"Failed to divide: {e}")
+        return
+
+    mode = "Multiple games" if result["multiple_games"] else "Single game"
+    lines = [
+        f"Mode: {mode}",
+        f"Normal casinos: {result['normal_total']}",
+        f"Funds transfer casinos: {result['ft_total']}",
+        f"Saved {len(result['paths'])} file(s) to:",
+        result["output_dir"],
+        "",
+    ]
+    for i, info in enumerate(result["counts_per_file"], start=1):
+        lines.append(
+            f"Part {i}: {info['total']} casino(s) "
+            f"({info['normal']} normal, {info['ft']} FT)"
+        )
+    messagebox.showinfo("Divide Refunds", "\n".join(lines))
+
+
+ctk.CTkButton(divide_browse_row, text="Browse", width=100, command=divide_browse).pack(
+    side="left"
+)
+
+divide_status_label = ctk.CTkLabel(
+    divide_scroll,
+    text="No file selected.",
+    font=ctk.CTkFont(size=12),
+    text_color=("gray45", "gray60"),
+    wraplength=360,
+    justify="left",
+    anchor="w",
+)
+divide_status_label.pack(anchor="w", pady=(8, 2), fill="x")
+
+divide_mode_label = ctk.CTkLabel(
+    divide_scroll,
+    text="Detected mode: —",
+    font=ctk.CTkFont(size=12),
+    anchor="w",
+)
+divide_mode_label.pack(anchor="w", pady=(0, 8))
+
+ctk.CTkLabel(
+    divide_scroll,
+    text="Divide for how many people?",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="w", pady=(5, 2))
+divide_people_entry = ctk.CTkEntry(divide_scroll, width=80)
+divide_people_entry.pack(anchor="w", pady=2)
+divide_people_entry.insert(0, "2")
+
+
+def _divide_on_people_change(*_):
+    divide_update_action_buttons()
+
+
+divide_people_entry.bind("<KeyRelease>", _divide_on_people_change)
+
+divide_ft_frame = ctk.CTkFrame(divide_scroll, fg_color="transparent")
+divide_ft_frame.pack(fill="x", pady=(10, 8))
+ctk.CTkLabel(
+    divide_ft_frame,
+    text="Funds transfer casinos:",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="w")
+divide_ft_summary = ctk.CTkLabel(
+    divide_ft_frame,
+    text="• Funds Transfer: 0",
+    justify="left",
+    anchor="w",
+)
+divide_ft_summary.pack(anchor="w", padx=(10, 0))
+divide_edit_ft_btn = ctk.CTkButton(
+    divide_ft_frame,
+    text="Edit list",
+    corner_radius=20,
+    width=120,
+    state="disabled",
+    command=divide_open_ft_edit_dialog,
+)
+divide_edit_ft_btn.pack(anchor="w", pady=(8, 0))
 
 
 # ------------------ DIVIDE REFUNDS SCREEN ------------------ #
