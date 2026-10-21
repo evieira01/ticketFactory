@@ -14,6 +14,7 @@ import csv
 import logging
 import time
 from typing import Callable, List, Optional
+import mimetypes
 
 from windows_tz import WINDOWS_TZ_TO_IANA
 
@@ -737,6 +738,101 @@ def get_shift(dt_utc):
 
 
 # -----------HELPERS------------
+
+def add_image_to_issue(issue_key, image_path):
+    """Attach a local image file to an existing Jira issue.
+
+    Returns the list of attachment dicts from Jira on success, or None on failure.
+    """
+    logger.info("Request to add image %s to issue %s", image_path, issue_key)
+
+    # --- Validate input before touching the network ---
+    if not os.path.isfile(image_path):
+        logger.error("Image file not found: %s", image_path)
+        return None
+
+    file_size = os.path.getsize(image_path)
+    if file_size == 0:
+        logger.error("Image file is empty: %s", image_path)
+        return None
+
+    filename = os.path.basename(image_path)
+    mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    logger.debug("Preparing upload: name=%s mime=%s size=%d bytes", filename, mime, file_size)
+
+    url = f"{JIRA_BASE_URL}/rest/api/2/issue/{issue_key}/attachments"
+
+    try:
+        headers = {
+            "Authorization": f"Bearer {str(getPat()).strip()}",
+            "Accept": "application/json",
+            "X-Atlassian-Token": "no-check",  # required; don't set Content-Type
+        }
+
+        with open(image_path, "rb") as f:
+            resp = requests.post(
+                url,
+                headers=headers,
+                files={"file": (filename, f, mime)},
+                timeout=(5, 60),  # (connect, read) - uploads can be slow
+            )
+
+        resp.raise_for_status()
+
+        attachments = resp.json()
+        logger.info(
+            "Attached %s to %s (attachment id: %s)",
+            filename,
+            issue_key,
+            attachments[0].get("id") if attachments else "unknown",
+        )
+        return attachments
+
+    except requests.exceptions.HTTPError:
+        status = resp.status_code
+        # Truncate body so logs don't explode on HTML error pages
+        body = resp.text[:500]
+        if status == 401:
+            logger.error("Auth failed (401) attaching to %s - check the PAT", issue_key)
+        elif status == 403:
+            logger.error(
+                "Forbidden (403) attaching to %s - missing 'Create Attachments' "
+                "permission or X-Atlassian-Token header issue. Body: %s",
+                issue_key, body,
+            )
+        elif status == 404:
+            logger.error(
+                "Issue %s not found or not visible to this user (404). Body: %s",
+                issue_key, body,
+            )
+        elif status == 413:
+            logger.error(
+                "File too large (413) for %s (%d bytes) - exceeds Jira attachment limit",
+                filename, file_size,
+            )
+        else:
+            logger.error(
+                "HTTP %s attaching %s to %s. Body: %s",
+                status, filename, issue_key, body,
+            )
+        return None
+
+    except requests.exceptions.Timeout:
+        logger.error("Timeout attaching %s to %s", filename, issue_key)
+        return None
+
+    except requests.exceptions.ConnectionError:
+        logger.exception("Connection error attaching %s to %s", filename, issue_key)
+        return None
+
+    except ValueError:
+        # resp.json() failed even though the status was OK
+        logger.exception("Jira returned a non-JSON response for %s on %s", filename, issue_key)
+        return None
+
+    except Exception:
+        logger.exception("Unexpected error attaching %s to %s", filename, issue_key)
+        return None
 
 
 def mute_request(table, floor, formatted_datetime, shift, studioCode):
