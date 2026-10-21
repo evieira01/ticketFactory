@@ -1822,8 +1822,8 @@ def game_create_ticket():
         "issue_type": issue_type,
         "images": images,
     }
-    print(payload)
     logger.info("Game create ticket inputs: %s", payload)
+    backend.gameIssue("1208", start_time, end_time, "testID", 0, "testStamp")
 
     # Clear all besides start and end time
     game_issue_var.set(GAME_ISSUE_TYPES[0])
