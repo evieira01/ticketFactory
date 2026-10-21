@@ -2,18 +2,13 @@ import requests
 import csv
 import logging
 import os
-import re
 import time
-from html.parser import HTMLParser
-from html import unescape
 
 logger = logging.getLogger(__name__)
 logger.debug("FETCH_TABLES module loaded")
 
 # --- Configuration ---
 BASE_URL       = "https://jira.evolution.com"
-HELPDESK_BASE  = "https://helpdesk.evolution.com"
-HELPDESK_GP_URL = f"{HELPDESK_BASE}/ticket/add?type=SHUFFLE_BY_SH"
 FACTORY_FOLDER = f"{os.path.expanduser('~/Documents')}/factory"
 
 # --- Attribute IDs ---
