@@ -29,9 +29,16 @@ function extensionAlive() {
   }
 }
 
+/** @type {ReturnType<typeof setInterval>|null} */
+let flushTimer = null;
+
 function markDead(reason) {
   if (dead) return;
   dead = true;
+  if (flushTimer != null) {
+    clearInterval(flushTimer);
+    flushTimer = null;
+  }
   console.warn(
     "[tfassist] Extension context gone (" +
       reason +
@@ -592,9 +599,56 @@ safeStorageGet(["profileId"], (result) => {
 const BRIDGE = "http://127.0.0.1:8765";
 let bridgeFlushBusy = false;
 
+function storageGetAsync(keys) {
+  return new Promise((resolve) => {
+    if (!extensionAlive()) {
+      resolve(null);
+      return;
+    }
+    try {
+      chrome.storage.local.get(keys, (r) => {
+        if (chrome.runtime.lastError) {
+          const msg = chrome.runtime.lastError.message || "";
+          if (/context invalidated/i.test(msg)) markDead("flush storage.get");
+          resolve(null);
+          return;
+        }
+        resolve(r || {});
+      });
+    } catch (e) {
+      markDead("flush storage.get throw");
+      resolve(null);
+    }
+  });
+}
+
+function storageSetAsync(obj) {
+  return new Promise((resolve) => {
+    if (!extensionAlive()) {
+      resolve(false);
+      return;
+    }
+    try {
+      chrome.storage.local.set(obj, () => {
+        if (chrome.runtime.lastError) {
+          const msg = chrome.runtime.lastError.message || "";
+          if (/context invalidated/i.test(msg)) markDead("flush storage.set");
+          resolve(false);
+          return;
+        }
+        resolve(true);
+      });
+    } catch (e) {
+      markDead("flush storage.set throw");
+      resolve(false);
+    }
+  });
+}
+
 async function flushPendingToBridge() {
   if (dead || bridgeFlushBusy) return;
   if (window !== window.top) return; // one flusher per tab
+  if (!extensionAlive()) return;
   bridgeFlushBusy = true;
   try {
     let up = false;
@@ -604,20 +658,23 @@ async function flushPendingToBridge() {
     } catch (e) {
       up = false;
     }
-    if (!up) return;
+    if (!up || dead) return;
 
-    const result = await new Promise((resolve) => {
-      chrome.storage.local.get(["signals", "syncedSignalIds", "pendingRemovals"], (r) =>
-        resolve(r || {})
-      );
-    });
-    if (chrome.runtime.lastError) return;
+    const result = await storageGetAsync([
+      "signals",
+      "syncedSignalIds",
+      "pendingRemovals",
+    ]);
+    if (!result || dead) return;
 
     const synced = new Set((result.syncedSignalIds || []).map(String));
-    const pendingRm = Array.isArray(result.pendingRemovals) ? result.pendingRemovals.slice() : [];
+    const pendingRm = Array.isArray(result.pendingRemovals)
+      ? result.pendingRemovals.slice()
+      : [];
     const stillRm = [];
 
     for (const id of pendingRm) {
+      if (dead) return;
       try {
         const res = await fetch(`${BRIDGE}/remove`, {
           method: "POST",
@@ -634,6 +691,7 @@ async function flushPendingToBridge() {
     const signals = Array.isArray(result.signals) ? result.signals : [];
     let pushed = 0;
     for (const signal of signals) {
+      if (dead) return;
       if (!signal || !signal.id) continue;
       const sid = String(signal.id);
       if (synced.has(sid) || stillRm.includes(sid)) continue;
@@ -658,26 +716,34 @@ async function flushPendingToBridge() {
       }
     }
 
-    await new Promise((resolve) => {
-      chrome.storage.local.set(
-        { syncedSignalIds: [...synced], pendingRemovals: stillRm },
-        () => resolve()
-      );
-    });
+    if (!dead) {
+      await storageSetAsync({
+        syncedSignalIds: [...synced],
+        pendingRemovals: stillRm,
+      });
+    }
 
     if (pushed) log("Pushed", pushed, "signal(s) to Ticket Factory bridge");
+  } catch (e) {
+    if (e && /context invalidated/i.test(String(e.message || e))) {
+      markDead("flush");
+    }
   } finally {
     bridgeFlushBusy = false;
   }
 }
 
+function scheduleFlush() {
+  void flushPendingToBridge().catch(() => {});
+}
+
 if (window === window.top) {
-  setInterval(flushPendingToBridge, 3000);
+  flushTimer = setInterval(scheduleFlush, 3000);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") flushPendingToBridge();
+    if (document.visibilityState === "visible") scheduleFlush();
   });
   // First try shortly after load (covers “TF just opened”)
-  setTimeout(flushPendingToBridge, 1500);
+  setTimeout(scheduleFlush, 1500);
 }
 
 log("TAKE listeners + MutationObserver ready");
