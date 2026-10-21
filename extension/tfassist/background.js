@@ -104,6 +104,19 @@ browser.storage.local.get(["signals"], (result) => {
 browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || !message.type) return;
 
+  if (message.type === "signalCaptured") {
+    writeSignalFile(message.signal)
+      .then((downloadId) => {
+        console.log("[tfassist] inbox write ok", downloadId, message.signal && message.signal.id);
+        sendResponse({ ok: true, downloadId });
+      })
+      .catch((err) => {
+        console.error("[tfassist] inbox write failed", err);
+        sendResponse({ ok: false, error: String(err) });
+      });
+    return true;
+  }
+
   if (message.type === "removeSignal") {
     removeSignalBridge(message.id)
       .then(() => sendResponse({ ok: true }))
