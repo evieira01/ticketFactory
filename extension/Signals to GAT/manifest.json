@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Signal to GAT",
+  "version": "1.1",
+  "description": "Capture TAKE signals and send them to Ticket Factory inbox.",
+  "permissions": ["storage", "tabs", "downloads"],
+  "icons": {
+    "128": "icon.png"
+  },
+  "host_permissions": [
+    "https://livecasino.evolutiongaming.com/*",
+    "https://livecasino-internal.evolutiongaming.com/*",
+    "https://livecasino.evo-games.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://livecasino.evolutiongaming.com/*",
+        "https://livecasino-internal.evolutiongaming.com/*",
+        "https://livecasino.evo-games.com/*"
+      ],
+      "js": ["content.js"]
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Signal to GAT"
+  }
+}

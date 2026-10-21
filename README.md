@@ -70,7 +70,19 @@ Use this to create individual cleaning tickets for multiple tables at once.
 
 ---
 
-## 4. Important Notes & Troubleshooting
+## 4. Signal to GAT extension (Chrome)
+
+The unpacked extension in `extension/Signals to GAT` captures **TAKE** on live-casino backoffice and lists signals in a Ticket Factory–style popup.
+
+* **Load in Chrome:** `chrome://extensions` → Developer mode → Load unpacked → select `extension/Signals to GAT`.
+* **Bridge:** each TAKE writes `Downloads\TicketFactoryInbox\signal_<gameId>.json`. Ticket Factory polls that folder and lists signals on the **Signals** screen (table, signal name, time — game id is kept but not shown).
+* **Use in Payouts** fills table number, game ID, and best-effort game timestamp. **Remove** (in the app or the extension) deletes only that signal’s data/files.
+* Lists are sorted by the signal’s own timestamp (`time` from backoffice), newest first.
+* Ticket Factory does not need to be running at TAKE time; files wait in the inbox until the app is opened.
+
+---
+
+## 5. Important Notes & Troubleshooting
 
 * **Validation**: If a table number is not recognized, it will stay in the list after you click an action button so you can fix it.
 * **Success Confirmation**: A short sound and a "Tickets created successfully" popup appear when all requested tickets for that action were sent without timeout (Daily Cleaning only shows this when every selected table succeeded).

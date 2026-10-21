@@ -14,6 +14,7 @@ import backend
 import descriptioncopy
 import fetch
 import kibana
+import extension_bridge
 
 logger = logging.getLogger(__name__)
 logger.debug("UI module loaded")
@@ -80,6 +81,7 @@ payouts_frame = ctk.CTkFrame(root, fg_color="transparent")
 divide_refunds_frame = ctk.CTkFrame(root, fg_color="transparent")
 kibana_frame = ctk.CTkFrame(root, fg_color="transparent")
 description_copy_frame = ctk.CTkFrame(root, fg_color="transparent")
+signals_frame = ctk.CTkFrame(root, fg_color="transparent")
 
 menu_frame.pack(expand=True, fill="both")
 
@@ -385,13 +387,18 @@ def update_pat_button():
     threading.Thread(target=work, daemon=True).start()
 
 
-def show_menu():
+def _hide_all_screens():
     menu_frame.pack_forget()
     downtime_frame.pack_forget()
     payouts_frame.pack_forget()
     divide_refunds_frame.pack_forget()
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
+    signals_frame.pack_forget()
+
+
+def show_menu():
+    _hide_all_screens()
     menu_frame.pack(expand=True, fill="both")
     root.geometry(f"400x{_MENU_HEIGHT}")
     menu_refresh_shift_label()
@@ -399,54 +406,42 @@ def show_menu():
 
 
 def show_downtimes():
-    menu_frame.pack_forget()
-    payouts_frame.pack_forget()
-    divide_refunds_frame.pack_forget()
-    kibana_frame.pack_forget()
-    description_copy_frame.pack_forget()
+    _hide_all_screens()
     downtime_frame.pack(expand=True, fill="both")
     on_tab_change()
 
 
 def show_payouts():
-    menu_frame.pack_forget()
-    downtime_frame.pack_forget()
-    divide_refunds_frame.pack_forget()
-    kibana_frame.pack_forget()
-    description_copy_frame.pack_forget()
+    _hide_all_screens()
     payouts_frame.pack(expand=True, fill="both")
     root.geometry("420x700")
     payouts_start_casinos_refresh()
 
 
 def show_divide_refunds():
-    menu_frame.pack_forget()
-    downtime_frame.pack_forget()
-    payouts_frame.pack_forget()
-    kibana_frame.pack_forget()
-    description_copy_frame.pack_forget()
+    _hide_all_screens()
     divide_refunds_frame.pack(expand=True, fill="both")
     root.geometry("420x440")
 
 
 def show_kibana_filters():
-    menu_frame.pack_forget()
-    downtime_frame.pack_forget()
-    payouts_frame.pack_forget()
-    divide_refunds_frame.pack_forget()
-    description_copy_frame.pack_forget()
+    _hide_all_screens()
     kibana_frame.pack(expand=True, fill="both")
     kibana_ui.apply_geometry()
 
 
 def show_description_copy():
-    menu_frame.pack_forget()
-    downtime_frame.pack_forget()
-    payouts_frame.pack_forget()
-    divide_refunds_frame.pack_forget()
-    kibana_frame.pack_forget()
+    _hide_all_screens()
     description_copy_frame.pack(expand=True, fill="both")
     root.geometry("700x460")
+
+
+def show_signals():
+    logger.info("Button pressed: Signals")
+    _hide_all_screens()
+    signals_frame.pack(expand=True, fill="both")
+    root.geometry("420x520")
+    signals_refresh_list()
 
 
 back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
@@ -1554,8 +1549,25 @@ menu_subtitle.pack(pady=(0, 6))
 
 ctk.CTkButton(menu_content, text="Payouts", command=show_payouts, **_MENU_BTN).pack(pady=6)
 ctk.CTkButton(menu_content, text="Maintenance", command=show_downtimes, **_MENU_BTN).pack(pady=6)
-ctk.CTkButton(menu_content, text="Kibana", command=show_kibana_filters, **_MENU_BTN).pack(pady=6)
-ctk.CTkButton(menu_content, text="Description copy", command=show_description_copy, **_MENU_BTN).pack(pady=6)
+ctk.CTkButton(menu_content, text="Signals", command=show_signals, **_MENU_BTN).pack(pady=6)
+
+menu_tools_row = ctk.CTkFrame(menu_content, fg_color="transparent")
+menu_tools_row.pack(pady=6)
+_MENU_BTN_HALF = {"height": 36, "font": ctk.CTkFont(size=14, weight="bold")}
+ctk.CTkButton(
+    menu_tools_row,
+    text="Kibana",
+    command=show_kibana_filters,
+    width=86,
+    **_MENU_BTN_HALF,
+).pack(side="left", padx=(0, 8))
+ctk.CTkButton(
+    menu_tools_row,
+    text="Description copy",
+    command=show_description_copy,
+    width=170,
+    **_MENU_BTN_HALF,
+).pack(side="left")
 
 
 # ------------------ DESCRIPTION COPY SCREEN LAYOUT ------------------ #
@@ -1579,6 +1591,181 @@ descriptioncopy.build_description_copy_ui(description_copy_content, root)
 
 # ------------------ KIBANA FILTERS SCREEN LAYOUT ------------------ #
 kibana_ui = kibana.build_kibana_ui(kibana_frame, root, on_back=show_menu)
+
+
+# ------------------ SIGNALS SCREEN (extension inbox) ------------------ #
+extension_signals = []  # full records incl. game id; list UI shows table/signal/time only
+_extension_poll_after_id = None
+
+signals_outer = ctk.CTkFrame(signals_frame, fg_color="transparent")
+signals_outer.pack(expand=True, fill="both", padx=16, pady=12)
+
+signals_top = ctk.CTkFrame(signals_outer, fg_color="transparent")
+signals_top.pack(fill="x", pady=(0, 8))
+ctk.CTkLabel(
+    signals_top,
+    text="Signals",
+    font=ctk.CTkFont(size=20, weight="bold"),
+).pack(side="left")
+ctk.CTkButton(signals_top, text="Back", width=80, command=show_menu).pack(side="right")
+
+signals_status_label = ctk.CTkLabel(
+    signals_outer,
+    text="Waiting for TAKE from Signal to GAT…",
+    font=ctk.CTkFont(size=12),
+    text_color=("gray40", "gray60"),
+    anchor="w",
+)
+signals_status_label.pack(anchor="w", pady=(0, 6))
+
+ctk.CTkLabel(
+    signals_outer,
+    text="Table          Signal                         Time",
+    font=ctk.CTkFont(size=11, weight="bold"),
+    text_color=("gray35", "gray65"),
+    anchor="w",
+).pack(anchor="w", pady=(0, 2))
+
+signals_list_frame = ctk.CTkFrame(
+    signals_outer,
+    fg_color=("gray85", "gray25"),
+    corner_radius=6,
+    height=280,
+)
+signals_list_frame.pack(fill="both", expand=True, pady=(0, 10))
+signals_list_frame.pack_propagate(False)
+
+signals_listbox = Listbox(
+    signals_list_frame,
+    font=("Consolas", 10),
+    relief="flat",
+    bg="#3d3d3d",
+    fg="white",
+    selectbackground="#1f6aa5",
+    selectforeground="white",
+    activestyle="none",
+    highlightthickness=0,
+)
+signals_list_scroll = Scrollbar(
+    signals_list_frame,
+    orient="vertical",
+    command=signals_listbox.yview,
+    bg="#2b2b2b",
+    troughcolor="#1a1a1a",
+    activebackground="#1f6aa5",
+)
+signals_listbox.configure(yscrollcommand=signals_list_scroll.set)
+signals_listbox.pack(side="left", fill="both", expand=True, padx=(2, 0), pady=2)
+signals_list_scroll.pack(side="right", fill="y", padx=(0, 2), pady=2)
+
+signals_btns = ctk.CTkFrame(signals_outer, fg_color="transparent")
+signals_btns.pack(fill="x")
+
+
+def _signals_selected():
+    sel = signals_listbox.curselection()
+    if not sel:
+        return None
+    idx = sel[0]
+    if idx < 0 or idx >= len(extension_signals):
+        return None
+    return extension_signals[idx]
+
+
+def _signals_row_text(signal):
+    table = str(signal.get("number") or "—")[:6].ljust(6)
+    name = str(signal.get("name") or "Unknown")[:28].ljust(28)
+    stime = str(signal.get("time") or "—")
+    return f"{table}  {name}  {stime}"
+
+
+def signals_refresh_list():
+    extension_signals[:] = extension_bridge.sort_signals(extension_signals)
+    prev_id = getattr(signals_listbox, "_selected_id", None)
+
+    signals_listbox.delete(0, "end")
+    if not extension_signals:
+        signals_status_label.configure(text="Waiting for TAKE from Signal to GAT…")
+        return
+    signals_status_label.configure(
+        text=f"{len(extension_signals)} signal(s) · select a row"
+    )
+    select_idx = None
+    for i, signal in enumerate(extension_signals):
+        signals_listbox.insert("end", _signals_row_text(signal))
+        if prev_id and str(signal.get("id")) == str(prev_id):
+            select_idx = i
+    if select_idx is not None:
+        signals_listbox.selection_set(select_idx)
+        signals_listbox.see(select_idx)
+
+
+def _signals_remember_selection(event=None):
+    sig = _signals_selected()
+    signals_listbox._selected_id = sig.get("id") if sig else None
+
+
+signals_listbox.bind("<<ListboxSelect>>", _signals_remember_selection)
+
+
+def signals_remove_selected():
+    sig = _signals_selected()
+    if not sig:
+        logger.warning("Signals Remove: nothing selected")
+        return
+    sid = str(sig.get("id") or "").strip()
+    if not sid:
+        return
+    global extension_signals
+    extension_signals = [s for s in extension_signals if str(s.get("id")) != sid]
+    extension_bridge.delete_signal_files(sid)
+    signals_listbox._selected_id = None
+    signals_refresh_list()
+    logger.info("Extension signal removed from UI: id=%s", sid)
+
+
+def signals_use_in_payouts():
+    sig = _signals_selected()
+    if not sig:
+        logger.warning("Signals Use in Payouts: nothing selected")
+        return
+    show_payouts()
+    payouts_apply_extension_signal(sig)
+
+
+def signals_open_gat():
+    sig = _signals_selected()
+    if not sig or not sig.get("id"):
+        logger.warning("Signals Open GAT: nothing selected")
+        return
+    webbrowser.open(
+        f"https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/{sig['id']}"
+    )
+
+
+ctk.CTkButton(
+    signals_btns,
+    text="Remove",
+    width=90,
+    height=34,
+    fg_color=("gray70", "gray35"),
+    hover_color=("gray60", "gray45"),
+    command=signals_remove_selected,
+).pack(side="left", padx=(0, 8))
+ctk.CTkButton(
+    signals_btns,
+    text="Open GAT",
+    width=100,
+    height=34,
+    command=signals_open_gat,
+).pack(side="left", padx=(0, 8))
+ctk.CTkButton(
+    signals_btns,
+    text="Use in Payouts",
+    width=130,
+    height=34,
+    command=signals_use_in_payouts,
+).pack(side="right")
 
 
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #
@@ -2168,6 +2355,85 @@ payouts_edit_lists_btn = ctk.CTkButton(
     command=payouts_open_edit_casinos_dialog,
 )
 payouts_edit_lists_btn.pack(anchor="w", pady=(8, 0))
+
+def _extension_known_ids():
+    return {str(s.get("id")) for s in extension_signals if s.get("id")}
+
+
+def payouts_apply_extension_signal(signal):
+    if not signal:
+        return
+    table = (signal.get("number") or "").strip()
+    game_id = (signal.get("id") or "").strip()
+    ts = extension_bridge.format_payout_timestamp(signal)
+    if table:
+        payouts_table_entry.delete(0, "end")
+        payouts_table_entry.insert(0, table)
+    if game_id:
+        payouts_game_id_entry.delete(0, "end")
+        payouts_game_id_entry.insert(0, game_id)
+    if ts:
+        payouts_game_timestamp_entry.delete(0, "end")
+        payouts_game_timestamp_entry.insert(0, ts)
+    short_id = f"{game_id[:8]}…" if game_id else "—"
+    payouts_status_label.configure(
+        text=f"Status: Applied extension signal #{table or '—'} / {short_id}"
+    )
+    payouts_update_action_buttons()
+    logger.info(
+        "Extension signal applied: table=%s id=%s time=%s",
+        table,
+        game_id,
+        signal.get("time"),
+    )
+
+
+def _extension_poll_tick():
+    global _extension_poll_after_id
+
+    def work():
+        try:
+            result = extension_bridge.poll_inbox(_extension_known_ids())
+        except Exception:
+            logger.exception("Extension inbox poll failed")
+            result = {"added": [], "removed_ids": []}
+
+        def apply():
+            global extension_signals, _extension_poll_after_id
+            changed = False
+            removed = set(result.get("removed_ids") or [])
+            if removed:
+                before = len(extension_signals)
+                extension_signals = [
+                    s for s in extension_signals if str(s.get("id")) not in removed
+                ]
+                changed = changed or len(extension_signals) != before
+            for signal in result.get("added") or []:
+                sid = str(signal.get("id") or "")
+                if not sid:
+                    continue
+                extension_signals = [s for s in extension_signals if str(s.get("id")) != sid]
+                extension_signals.append(signal)
+                changed = True
+            if changed:
+                extension_signals[:] = extension_bridge.sort_signals(extension_signals)[:50]
+                signals_refresh_list()
+            _extension_poll_after_id = root.after(1000, _extension_poll_tick)
+
+        root.after(0, apply)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def start_extension_inbox_poller():
+    extension_bridge.inbox_dir()
+    signals_refresh_list()
+    _extension_poll_tick()
+    logger.info(
+        "Extension inbox poller started (%s)",
+        extension_bridge.inbox_dir(),
+    )
+
 
 # ---------- Input fields ----------
 ctk.CTkLabel(payouts_scroll, text="Table Number", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
@@ -2836,5 +3102,6 @@ divide_edit_ft_btn.pack(anchor="w", pady=(8, 0))
 logger.info("UI initialized")
 update_pat_button()
 tabview.set("Ongoing")
+start_extension_inbox_poller()
 
 root.mainloop()
