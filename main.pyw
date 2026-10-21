@@ -444,6 +444,8 @@ def show_signals():
     signals_frame.pack(expand=True, fill="both")
     root.geometry("420x520")
     signals_refresh_list()
+    # Quick inbox pull shortly after opening (don't wait for the normal 1.5s tick)
+    root.after(500, lambda: _extension_poll_once(reschedule=False))
 
 
 def show_game():
@@ -1988,28 +1990,39 @@ def signals_open_archive_dialog():
     archive_list.pack(side="left", fill="both", expand=True, padx=(2, 0), pady=2)
     archive_scroll.pack(side="right", fill="y", padx=(0, 2), pady=2)
 
+    # Parallel to listbox rows: entry dict or None for day-separator blanks
+    archive_rows = []
+
     def refresh_archive_list():
-        nonlocal entries
+        nonlocal entries, archive_rows
         entries = extension_bridge.list_archive()
         archive_list.delete(0, "end")
+        archive_rows = []
         if not entries:
             archive_list.insert("end", "(empty)")
             return
+        prev_day = None
         for entry in entries:
             archived = str(entry.get("archivedAt") or "")[:19].replace("T", " ")
+            day = archived[:10] if len(archived) >= 10 else archived
+            if prev_day is not None and day != prev_day:
+                archive_list.insert("end", "")
+                archive_rows.append(None)
             archive_list.insert(
                 "end",
                 f"{archived}  {_signals_row_text(entry)}",
             )
+            archive_rows.append(entry)
+            prev_day = day
 
     def _selected_archive_entry():
         sel = archive_list.curselection()
-        if not sel or not entries:
+        if not sel or not archive_rows:
             return None
         idx = sel[0]
-        if idx < 0 or idx >= len(entries):
+        if idx < 0 or idx >= len(archive_rows):
             return None
-        return entries[idx]
+        return archive_rows[idx]
 
     def revert_selected():
         entry = _selected_archive_entry()
@@ -2715,8 +2728,8 @@ def payouts_apply_extension_signal(signal):
 _extension_poll_busy = False
 
 
-def _extension_poll_tick():
-    """Poll inbox on the UI timer — no new thread every second."""
+def _extension_poll_once(reschedule=True):
+    """Poll inbox once. reschedule=True keeps the normal 1.5s loop going."""
     global _extension_poll_after_id, _extension_poll_busy, extension_signals
 
     def schedule_next():
@@ -2724,7 +2737,8 @@ def _extension_poll_tick():
         _extension_poll_after_id = root.after(1500, _extension_poll_tick)
 
     if _extension_poll_busy:
-        schedule_next()
+        if reschedule:
+            schedule_next()
         return
     _extension_poll_busy = True
     try:
@@ -2763,7 +2777,13 @@ def _extension_poll_tick():
             signals_refresh_list()
     finally:
         _extension_poll_busy = False
-        schedule_next()
+        if reschedule:
+            schedule_next()
+
+
+def _extension_poll_tick():
+    """Poll inbox on the UI timer — no new thread every second."""
+    _extension_poll_once(reschedule=True)
 
 
 def start_extension_inbox_poller():
@@ -2786,7 +2806,7 @@ def start_extension_inbox_poller():
         extension_bridge.start_bridge_server()
     except OSError:
         logger.exception(
-            "Extension bridge HTTP server failed to start — tfassist cannot write inbox files"
+            "Extension bridge HTTP server failed to start — TFA cannot write inbox files"
         )
     signals_refresh_list()
     _extension_poll_tick()

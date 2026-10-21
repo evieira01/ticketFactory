@@ -902,7 +902,7 @@ function scheduleFlush() {
 }
 
 if (window === window.top) {
-  flushTimer = setInterval(scheduleFlush, 3000);
+  flushTimer = setInterval(scheduleFlush, 1000);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") scheduleFlush();
   });

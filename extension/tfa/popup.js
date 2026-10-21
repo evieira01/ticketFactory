@@ -4,8 +4,6 @@ const container = document.getElementById("signals-container");
 const statusLine = document.getElementById("status-line");
 const themeBtn = document.getElementById("theme-toggle");
 const clearBtn = document.getElementById("clear-all");
-const openGatBtn = document.getElementById("open-gat");
-const openInboxBtn = document.getElementById("open-inbox");
 const body = document.body;
 
 let selectedId = null;
@@ -132,10 +130,7 @@ function clearAllSignals() {
 
 function openSelectedGat() {
   const sig = selectedSignal();
-  if (!sig || !sig.id) {
-    alert("Select a signal first.");
-    return;
-  }
+  if (!sig || !sig.id) return;
   window.open(
     `https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/${sig.id}`,
     "_blank"
@@ -161,13 +156,6 @@ themeBtn.addEventListener("click", () => {
 });
 
 clearBtn.addEventListener("click", clearAllSignals);
-openGatBtn.addEventListener("click", openSelectedGat);
-openInboxBtn.addEventListener("click", () => {
-  alert(
-    "Ticket Factory reads:\nDocuments\\factory\\inbox\\signal_<id>.json\n\n" +
-      "Keep Ticket Factory running so Ticket Factory Assist can POST to http://127.0.0.1:8765 (no download prompts)."
-  );
-});
 
 browser.storage.local.get(["dark"], (result) => {
   // Default dark like Ticket Factory (CTk dark mode)

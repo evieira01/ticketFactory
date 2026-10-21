@@ -236,39 +236,8 @@
   }
   .row-x:hover { opacity: 1; }
 
-  .actions {
-    padding: 12px 14px 8px;
-    display: grid;
-    grid-template-columns: 1.3fr 1fr;
-    gap: 8px;
-  }
-
-  .btn {
-    font-family: var(--font);
-    font-size: 12px;
-    font-weight: 700;
-    height: 34px;
-    border: none;
-    border-radius: var(--radius);
-    cursor: pointer;
-  }
-  .btn-primary {
-    background: var(--accent);
-    color: #fff;
-  }
-  .btn-primary:hover { background: var(--accent-hover); }
-  .btn-secondary {
-    background: #444;
-    color: #fff;
-  }
-  body.light .btn-secondary {
-    background: #e0e0e0;
-    color: #1a1a1a;
-  }
-  .btn-secondary:hover { background: var(--warn); color: #fff; }
-
   .footnote {
-    padding: 0 14px 12px;
+    padding: 10px 14px 12px;
     font-size: 10px;
     color: var(--muted);
     line-height: 1.35;
@@ -300,13 +269,8 @@
     <div id="signals-container"></div>
   </section>
 
-  <div class="actions">
-    <button class="btn btn-primary" id="open-gat" type="button">Open GAT</button>
-    <button class="btn btn-secondary" id="open-inbox" type="button">Inbox path</button>
-  </div>
-
   <p class="footnote">
-    TAKE is saved in the extension always · synced to Ticket Factory when it is open
+    Double-click a row to open GAT · synced to Ticket Factory when it is open
   </p>
 
   <script src="popup.js"></script>
