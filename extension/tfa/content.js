@@ -759,9 +759,8 @@ safeStorageGet(["profileId"], (result) => {
   }
 });
 
-/* ---- Sync via background WebSocket (no HTTP polling from the page) ---- */
+/* ---- Sync via background / offscreen WebSocket (not in this tab) ---- */
 
-/** Ask background to (re)connect WebSocket / push unsynced. */
 function flushPendingToBridge() {
   if (dead || window !== window.top) return;
   if (!extensionAlive()) return;
@@ -774,15 +773,11 @@ function flushPendingToBridge() {
   }
 }
 
-function scheduleFlush() {
-  flushPendingToBridge();
-}
-
 if (window === window.top) {
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") scheduleFlush();
+    if (document.visibilityState === "visible") flushPendingToBridge();
   });
-  setTimeout(scheduleFlush, 800);
+  setTimeout(flushPendingToBridge, 800);
 }
 
 log("TAKE listeners + MutationObserver ready");

@@ -181,20 +181,40 @@ def build_kibana_ui(parent, root_window, on_back=None):
     time_frame = ctk.CTkFrame(outer, fg_color="transparent")
     time_frame.pack(fill="x", pady=(0, 8))
 
+    def _utc_start_default() -> str:
+        return (datetime.now(timezone.utc) - timedelta(hours=1)).strftime(_UTC_FMT)
+
+    def _make_refresh_btn(parent, command):
+        return ctk.CTkButton(
+            parent,
+            text="↻",
+            width=32,
+            height=28,
+            fg_color="#1f6aa5",
+            hover_color="#144870",
+            font=ctk.CTkFont(size=16, weight="bold"),
+            command=command,
+        )
+
     ctk.CTkLabel(
         time_frame,
         text="Start time (UTC)",
         font=ctk.CTkFont(weight="bold"),
     ).pack(anchor="w", pady=(0, 2))
+    start_row = ctk.CTkFrame(time_frame, fg_color="transparent")
+    start_row.pack(fill="x", pady=(0, 8))
     start_time_entry = ctk.CTkEntry(
-        time_frame,
+        start_row,
         placeholder_text="YYYY-MM-DD HH:MM:SS UTC",
     )
-    start_time_entry.pack(fill="x", pady=(0, 8))
-    start_time_entry.insert(
-        0,
-        (datetime.now(timezone.utc) - timedelta(hours=1)).strftime(_UTC_FMT),
-    )
+    start_time_entry.pack(side="left", fill="x", expand=True)
+    start_time_entry.insert(0, _utc_start_default())
+
+    def _reset_start_time():
+        start_time_entry.delete(0, "end")
+        start_time_entry.insert(0, _utc_start_default())
+
+    _make_refresh_btn(start_row, _reset_start_time).pack(side="left", padx=(6, 0))
 
     end_time_label = ctk.CTkLabel(
         time_frame,
@@ -211,11 +231,13 @@ def build_kibana_ui(parent, root_window, on_back=None):
         variable=end_mode_var,
         width=160,
     ).pack(side="left")
+    end_row = ctk.CTkFrame(time_frame, fg_color="transparent")
+    end_row.pack(fill="x")
     end_time_entry = ctk.CTkEntry(
-        time_frame,
+        end_row,
         placeholder_text="YYYY-MM-DD HH:MM:SS UTC",
     )
-    end_time_entry.pack(fill="x")
+    end_time_entry.pack(side="left", fill="x", expand=True)
 
     def on_end_mode_change(*_):
         if end_mode_var.get() == "NOW":
@@ -235,6 +257,15 @@ def build_kibana_ui(parent, root_window, on_back=None):
             end_time_label.configure(text_color=("gray10", "gray90"))
             if not end_time_entry.get().strip():
                 end_time_entry.insert(0, _utc_now_str())
+
+    def _reset_end_time():
+        # Match open default: current UTC, and use Custom so the field is editable
+        end_mode_var.set("Custom")
+        end_time_entry.configure(state="normal")
+        end_time_entry.delete(0, "end")
+        end_time_entry.insert(0, _utc_now_str())
+
+    _make_refresh_btn(end_row, _reset_end_time).pack(side="left", padx=(6, 0))
 
     def parse_time_range():
         try:

@@ -1,17 +1,11 @@
 if (typeof browser === "undefined") var browser = chrome;
 
-// Ticket Factory local bridge via WebSocket (push clears) + HTTP fallback.
+// HTTP for signal/remove writes. WebSocket lives in offscreen.html (survives SW sleep).
 const BRIDGE = "http://127.0.0.1:8765";
-const WS_URL = "ws://127.0.0.1:8765/ws";
-const RECONNECT_MS = 3000;
+const OFFSCREEN_URL = "offscreen.html";
 
 let signals = [];
 let applyingRemoteRemovals = false;
-let bridgeOnline = false;
-let socket = null;
-let reconnectTimer = null;
-let connectInflight = false;
-const pendingAcks = new Map(); // id -> {resolve, reject, timer}
 
 function updateBadge() {
   const n = Array.isArray(signals) ? signals.length : 0;
@@ -66,32 +60,43 @@ function postBridge(path, payload) {
   });
 }
 
-function wsSend(obj) {
-  if (!socket || socket.readyState !== WebSocket.OPEN) {
-    throw new Error("WebSocket not connected");
+async function ensureOffscreen() {
+  try {
+    if (chrome.offscreen && chrome.offscreen.hasDocument) {
+      if (await chrome.offscreen.hasDocument()) return;
+    } else if (chrome.runtime.getContexts) {
+      const contexts = await chrome.runtime.getContexts({
+        contextTypes: ["OFFSCREEN_DOCUMENT"],
+        documentUrls: [chrome.runtime.getURL(OFFSCREEN_URL)],
+      });
+      if (contexts && contexts.length) return;
+    }
+  } catch (e) {
+    /* fall through and try create */
   }
-  socket.send(JSON.stringify(obj));
+
+  try {
+    await chrome.offscreen.createDocument({
+      url: OFFSCREEN_URL,
+      reasons: ["BLOBS"],
+      justification: "Keep a persistent WebSocket to the local Ticket Factory bridge",
+    });
+  } catch (e) {
+    // Already exists / API unavailable
+    const msg = String((e && e.message) || e || "");
+    if (!/already exists|Only a single offscreen/i.test(msg)) {
+      console.warn("[TFA] offscreen create failed:", msg);
+    }
+  }
 }
 
-function waitAck(id, timeoutMs) {
-  const sid = String(id);
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pendingAcks.delete(sid);
-      reject(new Error("ack timeout"));
-    }, timeoutMs || 5000);
-    pendingAcks.set(sid, { resolve, reject, timer });
-  });
-}
-
-function resolveAck(msg) {
-  const sid = String(msg.id || "");
-  const pending = pendingAcks.get(sid);
-  if (!pending) return;
-  clearTimeout(pending.timer);
-  pendingAcks.delete(sid);
-  if (msg.ok) pending.resolve(msg);
-  else pending.reject(new Error("bridge rejected"));
+async function nudgeOffscreenWs() {
+  await ensureOffscreen();
+  try {
+    await chrome.runtime.sendMessage({ type: "offscreenConnect" });
+  } catch (e) {
+    void chrome.runtime.lastError;
+  }
 }
 
 const writeInflight = new Set();
@@ -103,20 +108,13 @@ async function writeSignalFile(signal) {
   if (synced.has(sid) || writeInflight.has(sid)) return;
   writeInflight.add(sid);
   try {
-    const payload = {
-      type: "signal",
+    await postBridge("/signal", {
       id: signal.id,
       name: signal.name || "Unknown",
       number: signal.number || null,
       time: signal.time || "",
       capturedAt: signal.capturedAt || new Date().toISOString(),
-    };
-    if (socket && socket.readyState === WebSocket.OPEN) {
-      wsSend(payload);
-      await waitAck(sid, 5000);
-    } else {
-      await postBridge("/signal", payload);
-    }
+    });
     await addSyncedId(sid);
   } finally {
     writeInflight.delete(sid);
@@ -126,13 +124,7 @@ async function writeSignalFile(signal) {
 async function removeSignalBridge(id) {
   if (!id) return;
   await removeSyncedId(id);
-  const sid = String(id);
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    wsSend({ type: "remove", id: sid });
-    await waitAck(sid, 5000);
-  } else {
-    await postBridge("/remove", { id: sid });
-  }
+  await postBridge("/remove", { id: String(id) });
 }
 
 async function queuePendingRemoval(id) {
@@ -200,6 +192,24 @@ async function pushUnsyncedSignals() {
   }
 }
 
+async function syncNow() {
+  await nudgeOffscreenWs();
+  await flushPendingRemovals();
+  await pushUnsyncedSignals();
+  // Catch-up if WS was down when TF Cleared
+  try {
+    const res = await fetch(`${BRIDGE}/removals`, { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (data && Array.isArray(data.ids) && data.ids.length) {
+        applyRemoteRemovals(data.ids);
+      }
+    }
+  } catch (e) {
+    /* TF closed */
+  }
+}
+
 function syncInboxFromStorageChange(oldList, newList) {
   if (applyingRemoteRemovals) return;
 
@@ -250,95 +260,6 @@ function applyRemoteRemovals(ids) {
   });
 }
 
-function scheduleReconnect() {
-  if (reconnectTimer) return;
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null;
-    connectWs();
-  }, RECONNECT_MS);
-}
-
-function connectWs() {
-  if (connectInflight) return;
-  if (
-    socket &&
-    (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)
-  ) {
-    return;
-  }
-  connectInflight = true;
-  let ws;
-  try {
-    ws = new WebSocket(WS_URL);
-  } catch (e) {
-    connectInflight = false;
-    bridgeOnline = false;
-    scheduleReconnect();
-    return;
-  }
-  socket = ws;
-
-  ws.onopen = () => {
-    connectInflight = false;
-    bridgeOnline = true;
-    console.log("[TFA] WebSocket connected to Ticket Factory");
-    try {
-      wsSend({ type: "ping" });
-    } catch (e) {
-      /* ignore */
-    }
-    flushPendingRemovals().then(() => pushUnsyncedSignals()).catch(() => {});
-  };
-
-  ws.onmessage = (event) => {
-    let msg;
-    try {
-      msg = JSON.parse(event.data);
-    } catch (e) {
-      return;
-    }
-    if (!msg || typeof msg !== "object") return;
-    const kind = String(msg.type || "");
-    if (kind === "hello") {
-      bridgeOnline = true;
-      return;
-    }
-    if (kind === "remove" && Array.isArray(msg.ids)) {
-      applyRemoteRemovals(msg.ids);
-      return;
-    }
-    if (kind === "signalAck" || kind === "removeAck") {
-      resolveAck(msg);
-      return;
-    }
-    if (kind === "pong") return;
-  };
-
-  ws.onclose = () => {
-    connectInflight = false;
-    bridgeOnline = false;
-    socket = null;
-    scheduleReconnect();
-  };
-
-  ws.onerror = () => {
-    // onclose will schedule reconnect
-    try {
-      ws.close();
-    } catch (e) {
-      /* ignore */
-    }
-  };
-}
-
-async function syncNow() {
-  connectWs();
-  if (bridgeOnline) {
-    await flushPendingRemovals();
-    await pushUnsyncedSignals();
-  }
-}
-
 browser.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.signals) {
     const oldList = changes.signals.oldValue || [];
@@ -357,15 +278,31 @@ browser.storage.local.get(["signals"], (result) => {
 browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || !message.type) return;
 
+  // Offscreen-only / status chatter — ignore in the service worker
+  if (
+    message.type === "offscreenWsOpen" ||
+    message.type === "offscreenWsClose" ||
+    message.type === "offscreenConnect" ||
+    message.type === "offscreenStatus"
+  ) {
+    return;
+  }
+
   if (message.type === "syncNow") {
     syncNow()
-      .then(() => sendResponse({ ok: true, ws: bridgeOnline }))
+      .then(() => sendResponse({ ok: true }))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;
   }
 
+  if (message.type === "tfRemovals") {
+    applyRemoteRemovals(message.ids || []);
+    sendResponse({ ok: true });
+    return;
+  }
+
   if (message.type === "signalCaptured") {
-    connectWs();
+    void nudgeOffscreenWs();
     writeSignalFile(message.signal)
       .then((data) => sendResponse({ ok: true, data }))
       .catch((err) => {
@@ -400,18 +337,20 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 });
 
-// Alarm wakes SW after Chrome parks it; WS reconnects from there
-chrome.alarms.create("tfa-tick", { periodInMinutes: 1 });
+// Rare wake only — live clears/signals go over the offscreen WebSocket
+chrome.alarms.create("tfa-tick", { periodInMinutes: 5 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "tfa-tick" || alarm.name === "tfassist-tick") {
-    connectWs();
+    void syncNow();
   }
 });
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.alarms.create("tfa-tick", { periodInMinutes: 1 });
-  connectWs();
+  chrome.alarms.create("tfa-tick", { periodInMinutes: 5 });
+  void syncNow();
 });
-chrome.runtime.onStartup.addListener(() => connectWs());
+chrome.runtime.onStartup.addListener(() => {
+  void syncNow();
+});
 
-connectWs();
+void syncNow();

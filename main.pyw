@@ -464,63 +464,33 @@ def _now_datetime_str():
     return datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
-def _reset_entry_to_now(entry):
-    entry.delete(0, "end")
-    entry.insert(0, _now_datetime_str())
+def _pack_datetime_entry_with_reset(
+    parent,
+    width=250,
+    pady=(5, 15),
+    anchor="center",
+    now_fn=None,
+    fill=False,
+):
+    """Date/time entry + blue refresh button that resets the field (same as open default)."""
+    value_fn = now_fn or _now_datetime_str
 
+    def _reset(entry=None):
+        target = entry
+        target.delete(0, "end")
+        target.insert(0, value_fn())
 
-def _attach_tooltip(widget, text):
-    """Simple hover tooltip (CTk 5.2 has no built-in CTkToolTip)."""
-    tip = {"win": None}
-
-    def _hide(_event=None):
-        win = tip["win"]
-        tip["win"] = None
-        if win is not None:
-            try:
-                win.destroy()
-            except Exception:
-                pass
-
-    def _show(event=None):
-        if tip["win"] is not None:
-            return
-        win = ctk.CTkToplevel(widget)
-        win.wm_overrideredirect(True)
-        tip["win"] = win
-        try:
-            win.attributes("-topmost", True)
-        except Exception:
-            pass
-        label = ctk.CTkLabel(
-            win,
-            text=text,
-            fg_color=("#2b2b2b", "#2b2b2b"),
-            text_color=("#f0f0f0", "#f0f0f0"),
-            corner_radius=4,
-            font=ctk.CTkFont(size=11),
-        )
-        label.pack(padx=8, pady=4)
-        win.update_idletasks()
-        x = widget.winfo_rootx() + max(
-            0, (widget.winfo_width() - win.winfo_reqwidth()) // 2
-        )
-        y = widget.winfo_rooty() + widget.winfo_height() + 4
-        win.geometry(f"+{x}+{y}")
-        win.bind("<Leave>", _hide)
-        label.bind("<Leave>", _hide)
-
-    widget.bind("<Enter>", _show)
-    widget.bind("<Leave>", _hide)
-
-
-def _pack_datetime_entry_with_reset(parent, width=250, pady=(5, 15)):
-    """Date/time entry + blue refresh button that sets the field to now."""
     row = ctk.CTkFrame(parent, fg_color="transparent")
-    row.pack(anchor="center", pady=pady)
+    if fill:
+        row.pack(fill="x", pady=pady)
+    else:
+        row.pack(anchor=anchor, pady=pady)
     entry = ctk.CTkEntry(row, width=width)
-    entry.insert(0, _now_datetime_str())
-    entry.pack(side="left")
+    entry.insert(0, value_fn())
+    if fill:
+        entry.pack(side="left", fill="x", expand=True)
+    else:
+        entry.pack(side="left")
     btn = ctk.CTkButton(
         row,
         text="↻",
@@ -529,10 +499,9 @@ def _pack_datetime_entry_with_reset(parent, width=250, pady=(5, 15)):
         fg_color="#1f6aa5",
         hover_color="#144870",
         font=ctk.CTkFont(size=16, weight="bold"),
-        command=lambda e=entry: _reset_entry_to_now(e),
+        command=lambda e=entry: _reset(e),
     )
     btn.pack(side="left", padx=(6, 0))
-    _attach_tooltip(btn, "Reset to current date/time")
     return entry
 
 
@@ -1722,18 +1691,18 @@ ctk.CTkLabel(
     text="Start Time (YYYY-MM-DD HH:MM)",
     font=ctk.CTkFont(weight="bold"),
 ).pack(anchor="w", pady=(4, 2))
-game_start_entry = ctk.CTkEntry(game_outer, width=280)
-game_start_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
-game_start_entry.pack(anchor="w", pady=(0, 10))
+game_start_entry = _pack_datetime_entry_with_reset(
+    game_outer, width=280, pady=(0, 10), anchor="w"
+)
 
 ctk.CTkLabel(
     game_outer,
     text="End Time (YYYY-MM-DD HH:MM)",
     font=ctk.CTkFont(weight="bold"),
 ).pack(anchor="w", pady=(0, 2))
-game_end_entry = ctk.CTkEntry(game_outer, width=280)
-game_end_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
-game_end_entry.pack(anchor="w", pady=(0, 10))
+game_end_entry = _pack_datetime_entry_with_reset(
+    game_outer, width=280, pady=(0, 10), anchor="w"
+)
 
 ctk.CTkLabel(game_outer, text="Issue type", font=ctk.CTkFont(weight="bold")).pack(
     anchor="w", pady=(0, 2)

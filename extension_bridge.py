@@ -372,11 +372,27 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         except OSError:
             return
 
+        import socket as _socket
+
         sock = self.connection
+        try:
+            sock.setsockopt(_socket.SOL_SOCKET, _socket.SO_KEEPALIVE, 1)
+            sock.settimeout(None)
+        except OSError:
+            pass
+
         client = _WsClient(sock)
         with _ws_lock:
+            # One live TFA client is enough — drop stale duplicates from old SW sessions
+            stale = [c for c in _ws_clients if c is not client]
+            _ws_clients.clear()
             _ws_clients.add(client)
-        logger.info("TFA WebSocket connected (%s client(s))", len(_ws_clients))
+        for old in stale:
+            try:
+                old.sock.close()
+            except OSError:
+                pass
+        logger.debug("TFA WebSocket connected (%s client(s))", len(_ws_clients))
 
         try:
             pending = drain_extension_removals()
@@ -424,7 +440,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 sock.close()
             except OSError:
                 pass
-            logger.info("TFA WebSocket disconnected (%s client(s))", len(_ws_clients))
+            logger.debug("TFA WebSocket disconnected (%s client(s))", len(_ws_clients))
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
