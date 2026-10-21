@@ -1049,6 +1049,57 @@ def close_request(table, floor, formatted_datetime, shift, tableName, studioCode
             logger.error("Network error in close_request for table %s: %s", table, e)
             return -1
 
+def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, tableName, description, studioCode, studioName):
+    logger.info("New issue_request for table %s", table)
+    tableNameFormated = tableName.split("-", 1)[0]
+    with WORKER_SEMAPHORE:
+        date_only = startTime[:10]
+        shift_date = get_shift_date(_utc_dt_from_jira_string(startTime)).isoformat()
+        match issue_type:
+            case 0: type_code = "92759"  # Sensor malfunction TOP
+            case 1: type_code = "93285"  # Sensor malfunction BOTTOM
+            case 2: type_code = "93286"  # Puck stuck
+            case 3: type_code = "93273"  # Puck fell
+            case 4: type_code = "93260"  # Puck not delivered to GH
+            case 5: type_code = "0" #Elevator stopped working
+            case _:
+                logger.error("Invalid issue type: %s", dt_type)
+                return -1
+
+        payload = {
+            "fields": {
+                "project": {"id": "45030"},
+                "issuetype": {"id": "36"},
+                "summary": "Table incident",
+                "priority": {"id": "3"},
+                "customfield_64796": {"id": "92709"},
+                "customfield_64862": {"id": "93202"},
+                "customfield_64801": [{"id": "92737"}],
+                "customfield_18186": [{"id": type_code}],
+                "customfield_51948": studioName,
+                "customfield_65442": tableNameFormated,
+                "customfield_54048": [gameID],
+                "customfield_54540": [{"key": "BODATA-1345079"}],
+                "customfield_64651": [{"key": studioCode}],
+                "customfield_64652": [{"key": floor}],
+                "customfield_64653": [{"key": table}],
+                "customfield_64242": {"id": "91583"},
+                "customfield_64244": {"id": "91588"},
+                "customfield_18156": date_only,
+                "customfield_17258": {"id": "17706"},
+                "customfield_12763": [{"id": "30602"}],
+                "customfield_64644": startTime,
+                "customfield_64645": endTime,
+                "customfield_22051": {"id": shift},
+                "customfield_16861": shift_date,
+                "description": description
+            }
+        }
+        if gameID.strip():
+            payload["fields"]["customfield_64243"] = {"id": "91586"}
+
+        return _safe_post_issue(payload, "dt_request")
+
 def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableName, description, studioCode, studioName):
     logger.info("New DT_REQUEST for table %s", table)
     tableNameFormated = tableName.split("-", 1)[0]
@@ -1188,7 +1239,6 @@ def cleaning(tables, startTime, endTime, on_table_done=None):
         )
     return _run_parallel_table_jobs(jobs, on_table_done=on_table_done)
 
-
 def mute(tables, startTime, on_table_done=None):
     """Create mute tickets; returns {"errors": [...], "timeouts": [...]}."""
     if not tables:
@@ -1268,6 +1318,48 @@ def close(tables, startTime, on_table_done=None):
             )
         )
     return _run_parallel_table_jobs(jobs, on_table_done=on_table_done)
+
+def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp):
+    """Create one gameIssue ticket; returns 0 / -1 / -2."""
+    dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
+    dtB = datetime.strptime(endTime, "%Y-%m-%d %H:%M")
+    dtA_utc = dtA.replace(tzinfo=timezone.utc)
+    dtB_utc = dtB.replace(tzinfo=timezone.utc)
+    formattedA = dtA_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+    formattedB = dtB_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+    logger.info("Request to game issue table %s at %s", table, formattedA)
+    currentTable, currentGF, studioCode = getTable(table)
+    studioName = getStudioName(studioCode)
+    if currentTable == -1:
+        logger.warning("Table %s not found, ignoring", table)
+        return -1
+    tableName = getTableName(table)
+    shift = get_shift(dtA_utc)
+    result_box = {"rc": -1}
+
+    def run():
+        result_box["rc"] = issue_request(
+            currentTable,
+            currentGF,
+            formattedA,
+            formattedB,
+            gameID,
+            shift,
+            issue_type,
+            tableName,
+            description,
+            studioCode,
+            studioName,
+        )
+
+    thread = threading.Thread(target=run, daemon=True)
+    logger.debug("Spawning thread for dt (type %s) on table %s", dt_type, table)
+    thread.start()
+    thread.join(timeout=_TABLE_JOB_JOIN_TIMEOUT_S)
+    if thread.is_alive():
+        logger.error("dt did not finish within %ss for table %s", _TABLE_JOB_JOIN_TIMEOUT_S, table)
+        return -2
+    return int(result_box.get("rc", -1))
 
 
 def dt(table, startTime, endTime, gameID, dt_type, description=""):

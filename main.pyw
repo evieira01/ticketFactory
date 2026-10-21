@@ -1626,13 +1626,8 @@ kibana_ui = kibana.build_kibana_ui(kibana_frame, root, on_back=show_menu)
 GAME_ISSUE_TYPES = [
     "Sensor malfunction TOP",
     "Sensor malfunction BOTTOM",
-    "Dice on edge",
-    "Dice recognition",
     "Puck stuck",
     "Puck fell",
-    "Dice out of shaker",
-    "Ball back into bulb",
-    "No ball",
     "Puck not delivered to GH",
     "Elevator stopped working",
 ]
