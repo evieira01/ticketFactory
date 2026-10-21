@@ -2497,46 +2497,54 @@ def payouts_apply_extension_signal(signal):
     )
 
 
+_extension_poll_busy = False
+
+
 def _extension_poll_tick():
-    global _extension_poll_after_id
+    """Poll inbox on the UI timer — no new thread every second."""
+    global _extension_poll_after_id, _extension_poll_busy, extension_signals
 
-    def work():
-        try:
-            result = extension_bridge.poll_inbox(_extension_known_ids())
-        except Exception:
-            logger.exception("Extension inbox poll failed")
-            result = {"added": [], "removed_ids": []}
+    def schedule_next():
+        global _extension_poll_after_id
+        _extension_poll_after_id = root.after(1500, _extension_poll_tick)
 
-        def apply():
-            global extension_signals, _extension_poll_after_id
-            changed = False
-            removed = set(result.get("removed_ids") or [])
-            if removed:
-                before = len(extension_signals)
-                for s in list(extension_signals):
-                    if str(s.get("id")) in removed:
-                        extension_bridge.archive_signal(s)
-                extension_signals = [
-                    s for s in extension_signals if str(s.get("id")) not in removed
-                ]
-                if removed:
-                    extension_bridge.queue_extension_removal(*removed)
-                changed = changed or len(extension_signals) != before
-            for signal in result.get("added") or []:
-                sid = str(signal.get("id") or "")
-                if not sid:
-                    continue
-                extension_signals = [s for s in extension_signals if str(s.get("id")) != sid]
-                extension_signals.append(signal)
-                changed = True
-            if changed:
-                extension_signals[:] = extension_bridge.sort_signals(extension_signals)[:50]
-                signals_refresh_list()
-            _extension_poll_after_id = root.after(1000, _extension_poll_tick)
+    if _extension_poll_busy:
+        schedule_next()
+        return
+    _extension_poll_busy = True
+    try:
+        result = extension_bridge.poll_inbox(_extension_known_ids())
+    except Exception:
+        logger.exception("Extension inbox poll failed")
+        result = {"added": [], "removed_ids": []}
+        _extension_poll_busy = False
+        schedule_next()
+        return
 
-        root.after(0, apply)
-
-    threading.Thread(target=work, daemon=True).start()
+    changed = False
+    removed = set(result.get("removed_ids") or [])
+    if removed:
+        before = len(extension_signals)
+        for s in list(extension_signals):
+            if str(s.get("id")) in removed:
+                extension_bridge.archive_signal(s)
+        extension_signals = [
+            s for s in extension_signals if str(s.get("id")) not in removed
+        ]
+        extension_bridge.queue_extension_removal(*removed)
+        changed = changed or len(extension_signals) != before
+    for signal in result.get("added") or []:
+        sid = str(signal.get("id") or "")
+        if not sid:
+            continue
+        extension_signals = [s for s in extension_signals if str(s.get("id")) != sid]
+        extension_signals.append(signal)
+        changed = True
+    if changed:
+        extension_signals[:] = extension_bridge.sort_signals(extension_signals)[:50]
+        signals_refresh_list()
+    _extension_poll_busy = False
+    schedule_next()
 
 
 def start_extension_inbox_poller():

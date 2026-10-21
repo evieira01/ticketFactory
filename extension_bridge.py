@@ -14,11 +14,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import threading
+import time
+import uuid
 from datetime import datetime, timedelta
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlparse
@@ -32,10 +35,11 @@ BRIDGE_HOST = "127.0.0.1"
 BRIDGE_PORT = 8765
 ARCHIVE_KEEP_DAYS = 3
 
-_http_server: Optional[ThreadingHTTPServer] = None
+_http_server: Optional[HTTPServer] = None
 _http_thread: Optional[threading.Thread] = None
 _extension_removal_queue: List[str] = []
 _removal_lock = threading.Lock()
+_inbox_io_lock = threading.Lock()
 
 
 def inbox_dir() -> Path:
@@ -58,12 +62,27 @@ def bridge_url() -> str:
 
 
 def _write_json_file(path: Path, payload: dict) -> None:
+    """Atomic write with lock + retries (Windows file locking / antivirus)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
-        f.write("\n")
-    tmp.replace(path)
+    body = json.dumps(payload, indent=2) + "\n"
+    with _inbox_io_lock:
+        last_err: Optional[Exception] = None
+        for attempt in range(6):
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+            try:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(body)
+                os.replace(str(tmp), str(path))
+                return
+            except OSError as e:
+                last_err = e
+                try:
+                    if tmp.exists():
+                        tmp.unlink()
+                except OSError:
+                    pass
+                time.sleep(0.05 * (attempt + 1))
+        raise last_err or OSError(f"Failed to write {path}")
 
 
 def write_signal_payload(data: dict) -> Optional[Path]:
@@ -97,8 +116,12 @@ def write_remove_payload(signal_id: str) -> Optional[Path]:
 
 
 class _BridgeHandler(BaseHTTPRequestHandler):
+    # Quiet by default — health/removals poll every few seconds
     def log_message(self, fmt: str, *args) -> None:
-        logger.debug("bridge http: " + fmt, *args)
+        msg = fmt % args if args else fmt
+        if " /health " in msg or " /removals " in msg:
+            return
+        logger.debug("bridge http: %s", msg)
 
     def _send(self, code: int, payload: dict) -> None:
         body = json.dumps(payload).encode("utf-8")
@@ -177,14 +200,15 @@ class _BridgeHandler(BaseHTTPRequestHandler):
 
 
 def start_bridge_server() -> str:
-    """Start localhost inbox writer. Safe to call more than once."""
+    """Start localhost inbox writer on one background thread (no per-request threads)."""
     global _http_server, _http_thread
     inbox_dir()
     if _http_server is not None:
         return bridge_url()
 
     try:
-        server = ThreadingHTTPServer((BRIDGE_HOST, BRIDGE_PORT), _BridgeHandler)
+        # Single-threaded server: avoids WinError 32 from concurrent writes
+        server = HTTPServer((BRIDGE_HOST, BRIDGE_PORT), _BridgeHandler)
     except OSError as e:
         logger.error(
             "Could not bind extension bridge on %s:%s: %s",
@@ -310,67 +334,71 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
       "removed_ids": [str],
     }
     """
-    known = set(known_ids or ())
-    root = inbox_dir()
-    added: list[dict] = []
-    removed_ids: list[str] = []
+    with _inbox_io_lock:
+        known = set(known_ids or ())
+        root = inbox_dir()
+        added: list[dict] = []
+        removed_ids: list[str] = []
 
-    for path in sorted(root.glob("remove_*.json")):
-        m = _REMOVE_RE.match(path.name)
-        data = _read_json(path)
-        sid = None
-        if data and data.get("id"):
-            sid = str(data["id"])
-        elif m:
-            sid = m.group(1)
-        if sid:
-            removed_ids.append(sid)
-            delete_signal_files(sid)
-        else:
-            _safe_unlink(path)
+        for path in sorted(root.glob("remove_*.json")):
+            m = _REMOVE_RE.match(path.name)
+            data = _read_json(path)
+            sid = None
+            if data and data.get("id"):
+                sid = str(data["id"])
+            elif m:
+                sid = m.group(1)
+            if sid:
+                removed_ids.append(sid)
+                delete_signal_files(sid)
+            else:
+                _safe_unlink(path)
 
-    for path in sorted(root.glob("signal_*.json")):
-        m = _SIGNAL_RE.match(path.name)
-        data = _read_json(path)
-        if not data:
-            _safe_unlink(path)
-            continue
-        sid = str(data.get("id") or (m.group(1) if m else "")).strip()
-        if not sid:
-            _safe_unlink(path)
-            continue
-        if sid in known or sid in removed_ids:
+        for path in sorted(root.glob("signal_*.json")):
+            # Skip our own temp files
+            if ".tmp" in path.name:
+                continue
+            m = _SIGNAL_RE.match(path.name)
+            data = _read_json(path)
+            if not data:
+                _safe_unlink(path)
+                continue
+            sid = str(data.get("id") or (m.group(1) if m else "")).strip()
+            if not sid:
+                _safe_unlink(path)
+                continue
+            if sid in known or sid in removed_ids:
+                dest = processed_dir() / path.name
+                try:
+                    shutil.move(str(path), str(dest))
+                except OSError:
+                    _safe_unlink(path)
+                continue
+            signal = {
+                "id": sid,
+                "name": str(data.get("name") or "Unknown"),
+                "number": str(data["number"]) if data.get("number") not in (None, "") else None,
+                "time": str(data.get("time") or ""),
+                "capturedAt": str(data.get("capturedAt") or ""),
+            }
+            added.append(signal)
+            known.add(sid)
             dest = processed_dir() / path.name
             try:
+                if dest.exists():
+                    dest.unlink()
                 shutil.move(str(path), str(dest))
-            except OSError:
-                _safe_unlink(path)
-            continue
-        signal = {
-            "id": sid,
-            "name": str(data.get("name") or "Unknown"),
-            "number": str(data["number"]) if data.get("number") not in (None, "") else None,
-            "time": str(data.get("time") or ""),
-            "capturedAt": str(data.get("capturedAt") or ""),
-        }
-        added.append(signal)
-        known.add(sid)
-        dest = processed_dir() / path.name
-        try:
-            if dest.exists():
-                dest.unlink()
-            shutil.move(str(path), str(dest))
-        except OSError as e:
-            logger.warning("Could not move %s to processed: %s", path, e)
-        logger.info(
-            "Extension signal ingested: table=%s id=%s name=%s time=%s",
-            signal.get("number"),
-            sid,
-            signal.get("name"),
-            signal.get("time"),
-        )
+            except OSError as e:
+                logger.warning("Could not move %s to processed: %s", path, e)
+            logger.info(
+                "Extension signal ingested: table=%s id=%s name=%s time=%s",
+                signal.get("number"),
+                sid,
+                signal.get("name"),
+                signal.get("time"),
+            )
 
-    return {"added": added, "removed_ids": removed_ids}
+        return {"added": added, "removed_ids": removed_ids}
 
 
 def format_payout_timestamp(signal: dict) -> Optional[str]:

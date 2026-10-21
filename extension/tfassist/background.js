@@ -3,6 +3,7 @@ if (typeof browser === "undefined") var browser = chrome;
 // Ticket Factory local bridge. Signals live in chrome.storage always;
 // files are pushed when the bridge is reachable (TF open).
 const BRIDGE = "http://127.0.0.1:8765";
+const POLL_MS = 5000;
 
 let signals = [];
 /** When true, storage changes came from TF sync — don't POST /remove back. */
@@ -10,6 +11,9 @@ let applyingRemoteRemovals = false;
 let bridgeOnline = false;
 /** After offline capture / failed writes, push full storage once TF is back. */
 let needsFullPush = true;
+/** Ids successfully written this session — avoid re-POSTing every poll. */
+const pushedIds = new Set();
+let tickBusy = false;
 
 function updateBadge() {
   const n = Array.isArray(signals) ? signals.length : 0;
@@ -39,11 +43,15 @@ function writeSignalFile(signal) {
     number: signal.number || null,
     time: signal.time || "",
     capturedAt: signal.capturedAt || new Date().toISOString(),
+  }).then((data) => {
+    pushedIds.add(String(signal.id));
+    return data;
   });
 }
 
 function removeSignalBridge(id) {
   if (!id) return Promise.resolve();
+  pushedIds.delete(String(id));
   return postBridge("/remove", { id });
 }
 
@@ -92,13 +100,12 @@ function flushPendingRemovals() {
 
 function pushAllStoredSignals() {
   return new Promise((resolve) => {
-    // Only broadcast what is still in the popup — deleted ids are skipped
     browser.storage.local.get(["signals", "pendingRemovals"], async (result) => {
       const skip = new Set(
         (Array.isArray(result.pendingRemovals) ? result.pendingRemovals : []).map(String)
       );
       const list = (Array.isArray(result.signals) ? result.signals : []).filter(
-        (s) => s && s.id && !skip.has(String(s.id))
+        (s) => s && s.id && !skip.has(String(s.id)) && !pushedIds.has(String(s.id))
       );
       let failed = false;
       for (const signal of list) {
@@ -110,7 +117,7 @@ function pushAllStoredSignals() {
       }
       if (failed) needsFullPush = true;
       else if (list.length) {
-        console.log("[tfassist] broadcast", list.length, "signal(s) to Ticket Factory");
+        console.log("[tfassist] broadcast", list.length, "new signal(s) to Ticket Factory");
       }
       resolve();
     });
@@ -131,10 +138,10 @@ async function checkBridgeAndBroadcast() {
 
   if (!up) {
     needsFullPush = true;
+    pushedIds.clear();
     return;
   }
 
-  // Removals first (deleted in extension while TF was closed), then push survivors
   await flushPendingRemovals();
 
   if (cameOnline || needsFullPush) {
@@ -161,7 +168,6 @@ function syncInboxFromStorageChange(oldList, newList) {
   }
   for (const id of prevById.keys()) {
     if (!nextById.has(id)) {
-      // Never broadcast this id again; tell TF to drop it if it was already sent
       queuePendingRemoval(id);
       removeSignalBridge(id)
         .then(() => clearPendingRemoval(id))
@@ -173,6 +179,7 @@ function syncInboxFromStorageChange(oldList, newList) {
 function applyRemoteRemovals(ids) {
   if (!ids || !ids.length) return;
   const removeSet = new Set(ids.map(String));
+  ids.forEach((id) => pushedIds.delete(String(id)));
   applyingRemoteRemovals = true;
   browser.storage.local.get(["signals"], (result) => {
     const current = result.signals || [];
@@ -203,6 +210,17 @@ function pollTicketFactoryRemovals() {
     .catch(() => {});
 }
 
+async function tick() {
+  if (tickBusy) return;
+  tickBusy = true;
+  try {
+    await checkBridgeAndBroadcast();
+    pollTicketFactoryRemovals();
+  } finally {
+    tickBusy = false;
+  }
+}
+
 browser.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.signals) {
     const oldList = changes.signals.oldValue || [];
@@ -223,7 +241,6 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || !message.type) return;
 
   if (message.type === "signalCaptured") {
-    // Always stored by content script first; try bridge now, retry when TF opens
     writeSignalFile(message.signal)
       .then((data) => sendResponse({ ok: true, data }))
       .catch((err) => {
@@ -258,7 +275,5 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 });
 
-setInterval(() => {
-  checkBridgeAndBroadcast().then(() => pollTicketFactoryRemovals());
-}, 2000);
-checkBridgeAndBroadcast();
+setInterval(tick, POLL_MS);
+tick();
