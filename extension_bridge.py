@@ -34,6 +34,8 @@ ARCHIVE_KEEP_DAYS = 3
 
 _http_server: Optional[ThreadingHTTPServer] = None
 _http_thread: Optional[threading.Thread] = None
+_extension_removal_queue: List[str] = []
+_removal_lock = threading.Lock()
 
 
 def inbox_dir() -> Path:
@@ -139,6 +141,11 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "port": BRIDGE_PORT,
                 },
             )
+            return
+        if path == "/removals":
+            # Extension polls this so TF Clear/Archive stays in sync with popup storage
+            ids = drain_extension_removals()
+            self._send(200, {"ok": True, "ids": ids})
             return
         self._send(404, {"ok": False, "error": "not found"})
 
@@ -516,3 +523,34 @@ def restore_from_archive(signal_id: str) -> Optional[dict]:
         restored["assigneeId"] = found["assigneeId"]
     logger.info("Signal restored from archive: id=%s", sid)
     return restored
+
+
+def delete_from_archive(signal_id: str) -> bool:
+    """Permanently delete one archived signal."""
+    sid = str(signal_id or "").strip()
+    if not sid:
+        return False
+    entries = _read_archive_entries()
+    kept = [e for e in entries if str(e.get("id")) != sid]
+    if len(kept) == len(entries):
+        return False
+    _write_archive_entries(kept)
+    delete_signal_files(sid)
+    logger.info("Signal permanently deleted from archive: id=%s", sid)
+    return True
+
+
+def queue_extension_removal(*signal_ids: str) -> None:
+    """Tell tfassist popup/storage to drop these ids (polled via GET /removals)."""
+    with _removal_lock:
+        for raw in signal_ids:
+            sid = str(raw or "").strip()
+            if sid and sid not in _extension_removal_queue:
+                _extension_removal_queue.append(sid)
+
+
+def drain_extension_removals() -> List[str]:
+    with _removal_lock:
+        ids = list(_extension_removal_queue)
+        _extension_removal_queue.clear()
+        return ids

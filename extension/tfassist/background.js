@@ -4,6 +4,8 @@ if (typeof browser === "undefined") var browser = chrome;
 const BRIDGE = "http://127.0.0.1:8765";
 
 let signals = [];
+/** When true, storage changes came from TF sync — don't POST /remove back. */
+let applyingRemoteRemovals = false;
 
 function updateBadge() {
   const n = Array.isArray(signals) ? signals.length : 0;
@@ -42,6 +44,8 @@ function removeSignalBridge(id) {
 }
 
 function syncInboxFromStorageChange(oldList, newList) {
+  if (applyingRemoteRemovals) return;
+
   const prev = Array.isArray(oldList) ? oldList : [];
   const next = Array.isArray(newList) ? newList : [];
   const prevById = new Map(prev.filter((s) => s && s.id).map((s) => [s.id, s]));
@@ -59,6 +63,40 @@ function syncInboxFromStorageChange(oldList, newList) {
       removeSignalBridge(id).catch(() => {});
     }
   }
+}
+
+function applyRemoteRemovals(ids) {
+  if (!ids || !ids.length) return;
+  const removeSet = new Set(ids.map(String));
+  applyingRemoteRemovals = true;
+  browser.storage.local.get(["signals"], (result) => {
+    const current = result.signals || [];
+    const next = current.filter((s) => s && !removeSet.has(String(s.id)));
+    if (next.length === current.length) {
+      applyingRemoteRemovals = false;
+      return;
+    }
+    browser.storage.local.set({ signals: next }, () => {
+      signals = next;
+      updateBadge();
+      applyingRemoteRemovals = false;
+      console.log("[tfassist] synced removals from Ticket Factory:", ids);
+    });
+  });
+}
+
+function pollTicketFactoryRemovals() {
+  fetch(`${BRIDGE}/removals`)
+    .then(async (res) => {
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      if (data && Array.isArray(data.ids) && data.ids.length) {
+        applyRemoteRemovals(data.ids);
+      }
+    })
+    .catch(() => {
+      /* Ticket Factory not running */
+    });
 }
 
 browser.storage.onChanged.addListener((changes, area) => {
@@ -101,3 +139,7 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 });
+
+// Keep popup list in sync when Ticket Factory Clears / archives
+setInterval(pollTicketFactoryRemovals, 2000);
+pollTicketFactoryRemovals();

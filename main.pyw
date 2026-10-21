@@ -1686,11 +1686,11 @@ def signals_refresh_list():
     signals_listbox.delete(0, "end")
     if not extension_signals:
         signals_status_label.configure(
-            text="Waiting for assigned signals… · Archive (empty selection) opens restore list"
+            text="No signals · Clear archives all · Archive opens restore/delete"
         )
         return
     signals_status_label.configure(
-        text=f"{len(extension_signals)} signal(s) · double-click GAT · Archive selected (or open restore)"
+        text=f"{len(extension_signals)} signal(s) · double-click opens GAT"
     )
     select_idx = None
     for i, signal in enumerate(extension_signals):
@@ -1710,38 +1710,49 @@ def _signals_remember_selection(event=None):
 signals_listbox.bind("<<ListboxSelect>>", _signals_remember_selection)
 
 
-def signals_archive_selected():
-    """Soft-delete: move to archive.jsonl (kept 3 days) so it can be restored."""
-    sig = _signals_selected()
-    if not sig:
-        return False
-    sid = str(sig.get("id") or "").strip()
-    if not sid:
-        return False
+def signals_clear_all():
+    """Move every active signal into archive (kept 3 days) and sync extension popup."""
     global extension_signals
-    extension_bridge.archive_signal(sig)
-    extension_signals = [s for s in extension_signals if str(s.get("id")) != sid]
-    extension_bridge.delete_signal_files(sid)
+    if not extension_signals:
+        return
+    ids = []
+    for sig in list(extension_signals):
+        sid = str(sig.get("id") or "").strip()
+        if not sid:
+            continue
+        extension_bridge.archive_signal(sig)
+        extension_bridge.delete_signal_files(sid)
+        ids.append(sid)
+    if ids:
+        extension_bridge.queue_extension_removal(*ids)
+    extension_signals = []
     signals_listbox._selected_id = None
     signals_refresh_list()
-    logger.info("Extension signal archived from UI: id=%s", sid)
-    return True
+    logger.info("Cleared %s signal(s) into archive", len(ids))
 
 
 def signals_open_archive_dialog():
-    """Show archived signals (last 3 days) with Restore."""
+    """Browse archived signals by date/time — Revert or Delete."""
     entries = extension_bridge.list_archive()
     dialog = ctk.CTkToplevel(root)
     dialog.title("Archive")
-    dialog.geometry("520x360")
+    dialog.geometry("560x400")
     dialog.transient(root)
     dialog.grab_set()
 
     ctk.CTkLabel(
         dialog,
-        text="Archived (kept 3 days) — select a row and Restore",
+        text="Archived signals (newest first)",
         font=ctk.CTkFont(size=13, weight="bold"),
-    ).pack(anchor="w", padx=14, pady=(14, 6))
+    ).pack(anchor="w", padx=14, pady=(14, 4))
+    ctk.CTkLabel(
+        dialog,
+        text="Signals older than 3 days are deleted automatically when Ticket Factory starts.",
+        font=ctk.CTkFont(size=11),
+        text_color=("gray40", "gray60"),
+        wraplength=520,
+        justify="left",
+    ).pack(anchor="w", padx=14, pady=(0, 8))
 
     list_wrap = ctk.CTkFrame(dialog, fg_color=("gray85", "gray25"), corner_radius=6)
     list_wrap.pack(fill="both", expand=True, padx=14, pady=(0, 10))
@@ -1773,18 +1784,23 @@ def signals_open_archive_dialog():
             archived = str(entry.get("archivedAt") or "")[:19].replace("T", " ")
             archive_list.insert(
                 "end",
-                f"{_signals_row_text(entry)}  · archived {archived}",
+                f"{archived}  {_signals_row_text(entry)}",
             )
 
-    def restore_selected():
-        nonlocal entries
+    def _selected_archive_entry():
         sel = archive_list.curselection()
         if not sel or not entries:
-            return
+            return None
         idx = sel[0]
         if idx < 0 or idx >= len(entries):
+            return None
+        return entries[idx]
+
+    def revert_selected():
+        entry = _selected_archive_entry()
+        if not entry:
             return
-        sid = str(entries[idx].get("id") or "")
+        sid = str(entry.get("id") or "")
         restored = extension_bridge.restore_from_archive(sid)
         if not restored:
             return
@@ -1795,24 +1811,40 @@ def signals_open_archive_dialog():
         signals_listbox._selected_id = sid
         signals_refresh_list()
         refresh_archive_list()
-        logger.info("Restored signal from archive: id=%s", sid)
+        logger.info("Reverted signal from archive: id=%s", sid)
+
+    def delete_selected():
+        entry = _selected_archive_entry()
+        if not entry:
+            return
+        sid = str(entry.get("id") or "")
+        if not messagebox.askyesno(
+            "Delete archived signal",
+            "Permanently delete this archived signal? This cannot be undone.",
+            parent=dialog,
+        ):
+            return
+        if extension_bridge.delete_from_archive(sid):
+            extension_bridge.queue_extension_removal(sid)
+            refresh_archive_list()
+            logger.info("Deleted archived signal: id=%s", sid)
 
     btn_row = ctk.CTkFrame(dialog, fg_color="transparent")
     btn_row.pack(fill="x", padx=14, pady=(0, 14))
-    ctk.CTkButton(btn_row, text="Restore", width=100, command=restore_selected).pack(
+    ctk.CTkButton(btn_row, text="Revert", width=100, command=revert_selected).pack(
         side="left", padx=(0, 8)
     )
+    ctk.CTkButton(
+        btn_row,
+        text="Delete",
+        width=100,
+        fg_color="#8B3A3A",
+        hover_color="#6E2E2E",
+        command=delete_selected,
+    ).pack(side="left", padx=(0, 8))
     ctk.CTkButton(btn_row, text="Close", width=80, command=dialog.destroy).pack(side="right")
 
     refresh_archive_list()
-
-
-def signals_archive_button():
-    """One Archive control: archive selection, or open restore list if none selected."""
-    if _signals_selected():
-        signals_archive_selected()
-    else:
-        signals_open_archive_dialog()
 
 
 def signals_open_gat(event=None):
@@ -1829,12 +1861,19 @@ signals_listbox.bind("<Double-Button-1>", signals_open_gat)
 
 ctk.CTkButton(
     signals_btns,
-    text="Archive",
+    text="Clear",
     width=90,
     height=34,
     fg_color=("gray70", "gray35"),
     hover_color=("gray60", "gray45"),
-    command=signals_archive_button,
+    command=signals_clear_all,
+).pack(side="left", padx=(0, 8))
+ctk.CTkButton(
+    signals_btns,
+    text="Archive",
+    width=90,
+    height=34,
+    command=signals_open_archive_dialog,
 ).pack(side="left", padx=(0, 8))
 
 
@@ -2480,6 +2519,8 @@ def _extension_poll_tick():
                 extension_signals = [
                     s for s in extension_signals if str(s.get("id")) not in removed
                 ]
+                if removed:
+                    extension_bridge.queue_extension_removal(*removed)
                 changed = changed or len(extension_signals) != before
             for signal in result.get("added") or []:
                 sid = str(signal.get("id") or "")
