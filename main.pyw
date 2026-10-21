@@ -1708,20 +1708,101 @@ def _signals_remember_selection(event=None):
 signals_listbox.bind("<<ListboxSelect>>", _signals_remember_selection)
 
 
-def signals_remove_selected():
+def signals_archive_selected():
+    """Soft-delete: move to archive.jsonl (kept 3 days) so it can be restored."""
     sig = _signals_selected()
     if not sig:
-        logger.warning("Signals Remove: nothing selected")
+        logger.warning("Signals Archive: nothing selected")
         return
     sid = str(sig.get("id") or "").strip()
     if not sid:
         return
     global extension_signals
+    extension_bridge.archive_signal(sig)
     extension_signals = [s for s in extension_signals if str(s.get("id")) != sid]
     extension_bridge.delete_signal_files(sid)
     signals_listbox._selected_id = None
     signals_refresh_list()
-    logger.info("Extension signal removed from UI: id=%s", sid)
+    logger.info("Extension signal archived from UI: id=%s", sid)
+
+
+def signals_open_archive_dialog():
+    """Show archived signals (last 3 days) with Restore."""
+    entries = extension_bridge.list_archive()
+    dialog = ctk.CTkToplevel(root)
+    dialog.title("Archived signals")
+    dialog.geometry("520x360")
+    dialog.transient(root)
+    dialog.grab_set()
+
+    ctk.CTkLabel(
+        dialog,
+        text="Archived (kept 3 days) — select a row and Restore",
+        font=ctk.CTkFont(size=13, weight="bold"),
+    ).pack(anchor="w", padx=14, pady=(14, 6))
+
+    list_wrap = ctk.CTkFrame(dialog, fg_color=("gray85", "gray25"), corner_radius=6)
+    list_wrap.pack(fill="both", expand=True, padx=14, pady=(0, 10))
+
+    archive_list = Listbox(
+        list_wrap,
+        font=("Consolas", 10),
+        relief="flat",
+        bg="#3d3d3d",
+        fg="white",
+        selectbackground="#1f6aa5",
+        selectforeground="white",
+        activestyle="none",
+        highlightthickness=0,
+    )
+    archive_scroll = Scrollbar(list_wrap, orient="vertical", command=archive_list.yview)
+    archive_list.configure(yscrollcommand=archive_scroll.set)
+    archive_list.pack(side="left", fill="both", expand=True, padx=(2, 0), pady=2)
+    archive_scroll.pack(side="right", fill="y", padx=(0, 2), pady=2)
+
+    def refresh_archive_list():
+        nonlocal entries
+        entries = extension_bridge.list_archive()
+        archive_list.delete(0, "end")
+        if not entries:
+            archive_list.insert("end", "(empty)")
+            return
+        for entry in entries:
+            archived = str(entry.get("archivedAt") or "")[:19].replace("T", " ")
+            archive_list.insert(
+                "end",
+                f"{_signals_row_text(entry)}  · archived {archived}",
+            )
+
+    def restore_selected():
+        nonlocal entries
+        sel = archive_list.curselection()
+        if not sel or not entries:
+            return
+        idx = sel[0]
+        if idx < 0 or idx >= len(entries):
+            return
+        sid = str(entries[idx].get("id") or "")
+        restored = extension_bridge.restore_from_archive(sid)
+        if not restored:
+            return
+        global extension_signals
+        extension_signals = [s for s in extension_signals if str(s.get("id")) != sid]
+        extension_signals.append(restored)
+        extension_signals[:] = extension_bridge.sort_signals(extension_signals)[:50]
+        signals_listbox._selected_id = sid
+        signals_refresh_list()
+        refresh_archive_list()
+        logger.info("Restored signal from archive: id=%s", sid)
+
+    btn_row = ctk.CTkFrame(dialog, fg_color="transparent")
+    btn_row.pack(fill="x", padx=14, pady=(0, 14))
+    ctk.CTkButton(btn_row, text="Restore", width=100, command=restore_selected).pack(
+        side="left", padx=(0, 8)
+    )
+    ctk.CTkButton(btn_row, text="Close", width=80, command=dialog.destroy).pack(side="right")
+
+    refresh_archive_list()
 
 
 def signals_use_in_payouts():
@@ -1745,12 +1826,21 @@ def signals_open_gat():
 
 ctk.CTkButton(
     signals_btns,
-    text="Remove",
+    text="Archive",
     width=90,
     height=34,
     fg_color=("gray70", "gray35"),
     hover_color=("gray60", "gray45"),
-    command=signals_remove_selected,
+    command=signals_archive_selected,
+).pack(side="left", padx=(0, 8))
+ctk.CTkButton(
+    signals_btns,
+    text="Archived…",
+    width=100,
+    height=34,
+    fg_color=("gray70", "gray35"),
+    hover_color=("gray60", "gray45"),
+    command=signals_open_archive_dialog,
 ).pack(side="left", padx=(0, 8))
 ctk.CTkButton(
     signals_btns,
@@ -2404,6 +2494,9 @@ def _extension_poll_tick():
             removed = set(result.get("removed_ids") or [])
             if removed:
                 before = len(extension_signals)
+                for s in list(extension_signals):
+                    if str(s.get("id")) in removed:
+                        extension_bridge.archive_signal(s)
                 extension_signals = [
                     s for s in extension_signals if str(s.get("id")) not in removed
                 ]
@@ -2427,11 +2520,25 @@ def _extension_poll_tick():
 
 def start_extension_inbox_poller():
     extension_bridge.inbox_dir()
+    try:
+        purged = extension_bridge.purge_archive()
+        if purged:
+            logger.info("Startup archive purge removed %s old entr(y/ies)", purged)
+    except Exception:
+        logger.exception("Archive purge failed")
+    try:
+        extension_bridge.start_bridge_server()
+    except OSError:
+        logger.exception(
+            "Extension bridge HTTP server failed to start — tfassist cannot write inbox files"
+        )
     signals_refresh_list()
     _extension_poll_tick()
     logger.info(
-        "Extension inbox poller started (%s)",
+        "Extension inbox poller started (%s) bridge=%s archive=%s",
         extension_bridge.inbox_dir(),
+        extension_bridge.bridge_url(),
+        extension_bridge.archive_path(),
     )
 
 

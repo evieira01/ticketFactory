@@ -1,8 +1,7 @@
 if (typeof browser === "undefined") var browser = chrome;
 
-// Relative to Chrome's Downloads folder. On Windows, Ticket Factory creates a
-// junction so Downloads/factory/inbox -> Documents/factory/inbox.
-const INBOX_DIR = "factory/inbox";
+// Ticket Factory writes files under Documents/factory/inbox via this local bridge.
+const BRIDGE = "http://127.0.0.1:8765";
 
 let signals = [];
 
@@ -12,41 +11,23 @@ function updateBadge() {
   browser.action.setBadgeBackgroundColor({ color: "#1f6aa5" });
 }
 
-function downloadJson(filename, payload) {
-  const body = JSON.stringify(payload, null, 2);
-  const url = "data:application/json;charset=utf-8," + encodeURIComponent(body);
-  return browser.downloads.download({
-    url,
-    filename: `${INBOX_DIR}/${filename}`,
-    conflictAction: "overwrite",
-    saveAs: false,
+function postBridge(path, payload) {
+  return fetch(`${BRIDGE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }).then(async (res) => {
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      throw new Error((data && data.error) || `bridge HTTP ${res.status}`);
+    }
+    return data;
   });
-}
-
-function eraseInboxFile(filename) {
-  const want = filename.toLowerCase();
-  return browser.downloads
-    .search({})
-    .then((items) => {
-      const matches = (items || []).filter((item) => {
-        const f = (item.filename || "").toLowerCase().replace(/\//g, "\\");
-        return f.endsWith("\\" + want) || f.endsWith("/" + want) || f.endsWith(want);
-      });
-      return Promise.all(
-        matches.map((item) =>
-          browser.downloads
-            .removeFile(item.id)
-            .catch(() => {})
-            .then(() => browser.downloads.erase({ id: item.id }).catch(() => {}))
-        )
-      );
-    })
-    .catch(() => {});
 }
 
 function writeSignalFile(signal) {
   if (!signal || !signal.id) return Promise.resolve();
-  return downloadJson(`signal_${signal.id}.json`, {
+  return postBridge("/signal", {
     id: signal.id,
     name: signal.name || "Unknown",
     number: signal.number || null,
@@ -57,15 +38,7 @@ function writeSignalFile(signal) {
 
 function removeSignalBridge(id) {
   if (!id) return Promise.resolve();
-  return eraseInboxFile(`signal_${id}.json`)
-    .catch(() => {})
-    .then(() =>
-      downloadJson(`remove_${id}.json`, {
-        id,
-        action: "remove",
-        removedAt: new Date().toISOString(),
-      })
-    );
+  return postBridge("/remove", { id });
 }
 
 function syncInboxFromStorageChange(oldList, newList) {
@@ -76,7 +49,9 @@ function syncInboxFromStorageChange(oldList, newList) {
 
   for (const [id, signal] of nextById) {
     if (!prevById.has(id)) {
-      writeSignalFile(signal).catch(() => {});
+      writeSignalFile(signal).catch((err) => {
+        console.warn("[tfassist] bridge write failed (is Ticket Factory running?)", err);
+      });
     }
   }
   for (const id of prevById.keys()) {
@@ -106,14 +81,8 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.type === "signalCaptured") {
     writeSignalFile(message.signal)
-      .then((downloadId) => {
-        console.log("[tfassist] inbox write ok", downloadId, message.signal && message.signal.id);
-        sendResponse({ ok: true, downloadId });
-      })
-      .catch((err) => {
-        console.error("[tfassist] inbox write failed", err);
-        sendResponse({ ok: false, error: String(err) });
-      });
+      .then((data) => sendResponse({ ok: true, data }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;
   }
 

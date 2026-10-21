@@ -161,7 +161,10 @@ themeBtn.addEventListener("click", () => {
 clearBtn.addEventListener("click", clearAllSignals);
 openGatBtn.addEventListener("click", openSelectedGat);
 openInboxBtn.addEventListener("click", () => {
-  alert("Ticket Factory reads:\nDocuments\\factory\\inbox\\signal_<id>.json");
+  alert(
+    "Ticket Factory reads:\nDocuments\\factory\\inbox\\signal_<id>.json\n\n" +
+      "Keep Ticket Factory running so tfassist can POST to http://127.0.0.1:8765 (no download prompts)."
+  );
 });
 
 browser.storage.local.get(["dark"], (result) => {

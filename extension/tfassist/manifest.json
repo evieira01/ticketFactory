@@ -3,7 +3,7 @@
   "name": "tfassist",
   "version": "0.1",
   "description": "Ticket Factory assistant — capture TAKE signals into the TF inbox.",
-  "permissions": ["storage", "tabs", "downloads"],
+  "permissions": ["storage", "tabs"],
   "icons": {
     "16": "icon.png",
     "48": "icon.png",
@@ -14,7 +14,8 @@
     "https://livecasino-internal.evolutiongaming.com/*",
     "https://livecasino.evo-games.com/*",
     "https://*.evolutiongaming.com/*",
-    "https://*.evo-games.com/*"
+    "https://*.evo-games.com/*",
+    "http://127.0.0.1:8765/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -28,8 +29,22 @@
         "https://*.evolutiongaming.com/*",
         "https://*.evo-games.com/*"
       ],
+      "js": ["page_hook.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://livecasino.evolutiongaming.com/*",
+        "https://livecasino-internal.evolutiongaming.com/*",
+        "https://livecasino.evo-games.com/*",
+        "https://*.evolutiongaming.com/*",
+        "https://*.evo-games.com/*"
+      ],
       "js": ["content.js"],
-      "run_at": "document_idle",
+      "run_at": "document_start",
       "all_frames": true,
       "match_about_blank": true
     }

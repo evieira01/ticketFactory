@@ -1,6 +1,7 @@
 if (typeof browser === "undefined") var browser = chrome;
 
 const DEBUG = true;
+const PAGE_SOURCE = "tfassist-page";
 
 function log(...args) {
   if (DEBUG) console.log("[tfassist]", ...args);
@@ -12,11 +13,17 @@ function error(...args) {
   if (DEBUG) console.error("[tfassist]", ...args);
 }
 
-log("Script initialized", location.href);
+log("v0.1 ready — saving only tickets assigned to your profile id", location.href);
 
-// Add Signal names exactly as they appear! Pay attention to capital letters.
-// Example: "Mistake",  <-- the "," is not optional at the end ! - except for last signal
+function extensionAlive() {
+  try {
+    return Boolean(chrome.runtime && chrome.runtime.id);
+  } catch (e) {
+    return false;
+  }
+}
 
+// Same ignore list as Signal to GAT
 const IGNORED_EVENTS = [
   "CHANGE",
   "SHOE",
@@ -24,70 +31,12 @@ const IGNORED_EVENTS = [
   "SCHEDULE_MISMATCH",
 ];
 
-const capturedIds = new Set();
-const processedButtons = new WeakSet();
-
-function buttonLabel(btn) {
-  return (btn.textContent || "").replace(/\s+/g, " ").trim().toUpperCase();
-}
-
-function isTakeButton(btn) {
-  if (!btn || btn.tagName !== "BUTTON") return false;
-  const id = btn.id || "";
-  if (!id.startsWith("process-ticket-button")) return false;
-  return buttonLabel(btn) === "TAKE";
-}
-
-function captureSignal(signalDiv) {
-  if (!signalDiv) return null;
-
-  const idMatch = signalDiv.innerText.match(/\b[a-f0-9]{24}\b/i);
-  if (!idMatch) {
-    warn("No Game ID found in signal");
-    return null;
-  }
-
-  const id = idMatch[0];
-
-  const signalNameDiv = signalDiv.querySelector('[data-type="signal-name"]');
-  let name = "Unknown";
-
-  if (signalNameDiv) {
-    const textParts = [];
-    signalNameDiv.childNodes.forEach((node) => {
-      if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) {
-        textParts.push(node.textContent.trim());
-      }
-    });
-    if (textParts.length) name = textParts.join(" ");
-  }
-
-  const createdtime =
-    signalDiv.querySelector('[data-type="signal-created-at"]')?.textContent.trim() ||
-    document.querySelector('[data-type="signal-created-at"]')?.textContent.trim();
-  const time = createdtime;
-
-  const numberDiv = signalDiv.querySelector('[data-type="table-nr"]');
-  let number = null;
-  if (numberDiv) {
-    const numMatch = numberDiv.textContent.match(/\b\d{3,4}\b/i);
-    if (numMatch) number = numMatch[0];
-  }
-
-  log("Captured signal:", { id, name, number, time });
-  return { id, name, number, time };
-}
-
-function findSignalContainer(startEl) {
-  let el = startEl;
-  while (el && el !== document.documentElement) {
-    if (el.querySelector && el.querySelector('[data-type="signal-name"]')) {
-      return el;
-    }
-    el = el.parentElement;
-  }
-  return null;
-}
+/** @type {string|null} */
+let myUserId = null;
+/** @type {Map<string, object>} */
+const ticketsById = new Map();
+const savedGameIds = new Set();
+const savedTicketIds = new Set();
 
 function isIgnoredSignal(signalName) {
   if (!signalName) return false;
@@ -96,112 +45,196 @@ function isIgnoredSignal(signalName) {
   );
 }
 
-function saveSignal(data) {
-  browser.storage.local.get(["signals"], (result) => {
-    if (browser.runtime.lastError) {
-      error("Storage GET error:", browser.runtime.lastError);
-      return;
-    }
-
-    const signals = result.signals || [];
-    signals.push(data);
-
-    browser.storage.local.set({ signals }, () => {
-      if (browser.runtime.lastError) {
-        error("Storage SET error:", browser.runtime.lastError);
-        return;
-      }
-      log("Signal saved. Total:", signals.length);
-      // Ask background to write Documents/factory/inbox (via Downloads junction)
-      try {
-        browser.runtime.sendMessage({ type: "signalCaptured", signal: data }, () => {
-          void browser.runtime.lastError;
-        });
-      } catch (e) {
-        warn("sendMessage failed:", e);
-      }
-    });
-  });
+function formatTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
 }
 
-function handleTakeButton(btn) {
-  if (!btn) return;
-
-  // Do not bail on btn.disabled — React often disables TAKE on the same click
-  // before a bubble listener runs. Capture-phase pointerdown still sees it as TAKE.
-  if (buttonLabel(btn) !== "TAKE") return;
-
-  const signalDiv = findSignalContainer(btn);
-  if (!signalDiv) {
-    warn("Signal container not found");
+function saveSignal(data) {
+  if (!extensionAlive()) {
+    error("Extension context invalidated — close this tab and reopen after reloading tfassist.");
     return;
   }
 
-  const data = captureSignal(signalDiv);
-  if (!data) return;
+  try {
+    browser.storage.local.get(["signals"], (result) => {
+      if (browser.runtime.lastError) {
+        error("Storage GET error:", browser.runtime.lastError);
+        return;
+      }
 
-  if (isIgnoredSignal(data.name)) {
-    log("Signal ignored by configuration:", data.name);
+      const signals = (result.signals || []).filter((s) => s && s.id !== data.id);
+      signals.push(data);
+
+      browser.storage.local.set({ signals }, () => {
+        if (browser.runtime.lastError) {
+          error("Storage SET error:", browser.runtime.lastError);
+          return;
+        }
+        log("Signal saved (assigned to you). Total:", signals.length, data);
+        try {
+          browser.runtime.sendMessage({ type: "signalCaptured", signal: data }, () => {
+            void browser.runtime.lastError;
+          });
+        } catch (e) {
+          warn("sendMessage failed:", e);
+        }
+      });
+    });
+  } catch (e) {
+    error("Extension context invalidated — close this tab and reopen the backoffice.", e);
+  }
+}
+
+function rememberProfile(profile) {
+  if (!profile || !profile.id) return;
+  myUserId = String(profile.id);
+  log("Profile id:", myUserId, profile.fullName || profile.screenName || profile.email || "");
+  try {
+    browser.storage.local.set({
+      profileId: myUserId,
+      profileName: profile.fullName || profile.screenName || "",
+    });
+  } catch (e) {
+    /* ignore */
+  }
+  // Retry any tickets already marked assigned-to-me before profile arrived
+  for (const [ticketId, entry] of ticketsById) {
+    if (entry.assignedToMe) tryFlushTicket(ticketId);
+  }
+}
+
+function storeCreated(msg) {
+  const args = msg && msg.args;
+  if (!args || !args.ticketId) return;
+
+  const ticketId = String(args.ticketId);
+  const table = args.table || {};
+  const signal = args.signal || {};
+  const attrs = args.attributes || {};
+  const gameId = attrs.gameId ? String(attrs.gameId) : "";
+
+  const prev = ticketsById.get(ticketId) || {};
+  ticketsById.set(ticketId, {
+    ...prev,
+    ticketId,
+    gameId: gameId || prev.gameId || "",
+    name: signal.name || prev.name || "Unknown",
+    number: table.number != null ? String(table.number) : prev.number || null,
+    createdAt: args.createdAt || prev.createdAt || "",
+    tableName: table.name || prev.tableName || "",
+  });
+
+  log("Ticket created:", ticketId, "gameId=", gameId, "signal=", signal.name);
+  tryFlushTicket(ticketId);
+}
+
+function storeAssigned(msg) {
+  const args = msg && msg.args;
+  if (!args || !args.ticketId) return;
+
+  const ticketId = String(args.ticketId);
+  const assignees = Array.isArray(args.assignees) ? args.assignees : [];
+  const assigneeIds = assignees.map((a) => (a && a.id != null ? String(a.id) : "")).filter(Boolean);
+
+  const assignedToMe = Boolean(myUserId && assigneeIds.includes(myUserId));
+
+  const prev = ticketsById.get(ticketId) || { ticketId };
+  ticketsById.set(ticketId, {
+    ...prev,
+    assignedAt: args.assignedAt || prev.assignedAt || "",
+    assigneeIds,
+    assignedToMe: assignedToMe || prev.assignedToMe || false,
+  });
+
+  if (!myUserId) {
+    warn("ticket.assigned before profile loaded — will retry when profile arrives", ticketId, assigneeIds);
     return;
   }
 
-  if (capturedIds.has(data.id)) {
-    log("Duplicate signal skipped:", data.id);
+  if (!assignedToMe) {
+    log(
+      "Skip ticket (not assigned to you):",
+      ticketId,
+      "assignees=",
+      assigneeIds,
+      "me=",
+      myUserId
+    );
     return;
   }
 
-  capturedIds.add(data.id);
+  log("Ticket assigned to you:", ticketId, assignees.map((a) => a.name).join(", "));
+  tryFlushTicket(ticketId);
+}
+
+function tryFlushTicket(ticketId) {
+  const entry = ticketsById.get(ticketId);
+  if (!entry || !entry.assignedToMe) return;
+  if (!myUserId) return;
+
+  if (!entry.gameId) {
+    warn("Assigned to you but no gameId yet for ticket", ticketId, "— waiting for ticket.created");
+    return;
+  }
+
+  if (savedTicketIds.has(ticketId) || savedGameIds.has(entry.gameId)) {
+    log("Already saved:", ticketId, entry.gameId);
+    return;
+  }
+
+  if (isIgnoredSignal(entry.name)) {
+    log("Signal ignored by configuration:", entry.name);
+    return;
+  }
+
+  const data = {
+    id: entry.gameId,
+    name: entry.name || "Unknown",
+    number: entry.number || null,
+    time: formatTime(entry.createdAt || entry.assignedAt),
+    ticketId,
+    assigneeId: myUserId,
+    capturedAt: new Date().toISOString(),
+  };
+
+  savedTicketIds.add(ticketId);
+  savedGameIds.add(entry.gameId);
   saveSignal(data);
 }
 
-function resolveTakeButton(event) {
-  const path = typeof event.composedPath === "function" ? event.composedPath() : [];
-  for (const node of path) {
-    if (isTakeButton(node)) return node;
+window.addEventListener("message", (event) => {
+  if (event.source !== window) return;
+  const msg = event.data;
+  if (!msg || msg.source !== PAGE_SOURCE) return;
+
+  if (msg.kind === "hookReady") {
+    log("Page WebSocket hook ready", msg.data && msg.data.href);
+    return;
   }
-  const t = event.target;
-  const el = t && t.nodeType === 1 ? t : t && t.parentElement;
-  const btn = el && el.closest ? el.closest("button") : null;
-  return isTakeButton(btn) ? btn : null;
-}
-
-function onPossibleTake(event) {
-  const btn = resolveTakeButton(event);
-  if (!btn) return;
-  log("TAKE via", event.type);
-  handleTakeButton(btn);
-}
-
-// Capture phase: fire before React disables / replaces the button
-document.addEventListener("pointerdown", onPossibleTake, true);
-document.addEventListener("click", onPossibleTake, true);
-
-// Same as Signal to GAT: also attach direct listeners when buttons appear
-function scanForButtons(root = document) {
-  const buttons = root.querySelectorAll('button[id^="process-ticket-button"]');
-  buttons.forEach((btn) => {
-    if (processedButtons.has(btn)) return;
-    if (buttonLabel(btn) !== "TAKE") return;
-    processedButtons.add(btn);
-    btn.addEventListener("click", () => handleTakeButton(btn));
-    log("Listener attached to TAKE button", btn.id);
-  });
-}
-
-scanForButtons();
-
-const observer = new MutationObserver((mutations) => {
-  for (const mutation of mutations) {
-    mutation.addedNodes.forEach((node) => {
-      if (!(node instanceof HTMLElement)) return;
-      scanForButtons(node);
-    });
+  if (msg.kind === "profile") {
+    rememberProfile(msg.data);
+    return;
+  }
+  if (msg.kind === "ticketCreated") {
+    storeCreated(msg.data);
+    return;
+  }
+  if (msg.kind === "ticketAssigned") {
+    storeAssigned(msg.data);
+    return;
   }
 });
 
-observer.observe(document.documentElement, {
-  childList: true,
-  subtree: true,
+// Restore profile id if we already saw it this browser session
+browser.storage.local.get(["profileId"], (result) => {
+  if (result.profileId) {
+    myUserId = String(result.profileId);
+    log("Restored profile id from storage:", myUserId);
+  }
 });
-
-log("MutationObserver + capture listeners ready");

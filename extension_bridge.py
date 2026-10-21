@@ -4,81 +4,214 @@ Inbox: ~/Documents/factory/inbox/
   signal_<gameId>.json  — new captures
   remove_<gameId>.json  — per-signal delete tombstones
   processed/            — ingested signal files
+  archive.jsonl         — soft-deleted signals (kept 3 days for restore)
 
-Chrome extensions can only auto-download under Downloads/, so on Windows we
-also create a directory junction:
-  ~/Downloads/factory/inbox  ->  ~/Documents/factory/inbox
+The extension POSTs to a localhost HTTP server (started with Ticket Factory).
+No Chrome downloads — files are written directly under Documents/factory/inbox.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import shutil
-import subprocess
-from datetime import datetime
+import threading
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
+from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
 _SIGNAL_RE = re.compile(r"^signal_(.+)\.json$", re.IGNORECASE)
 _REMOVE_RE = re.compile(r"^remove_(.+)\.json$", re.IGNORECASE)
 
+BRIDGE_HOST = "127.0.0.1"
+BRIDGE_PORT = 8765
+ARCHIVE_KEEP_DAYS = 3
 
-def _downloads_inbox_link() -> Path:
-    return Path.home() / "Downloads" / "factory" / "inbox"
-
-
-def _ensure_downloads_junction(target: Path) -> None:
-    """Let chrome.downloads write into Documents via Downloads/factory/inbox."""
-    if os.name != "nt":
-        return
-    link = _downloads_inbox_link()
-    try:
-        if link.exists():
-            try:
-                if link.resolve() == target.resolve():
-                    return
-            except OSError:
-                pass
-            logger.warning(
-                "Downloads junction skipped; %s already exists and does not point at %s",
-                link,
-                target,
-            )
-            return
-        link.parent.mkdir(parents=True, exist_ok=True)
-        result = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode == 0:
-            logger.info("Created Downloads junction %s -> %s", link, target)
-        else:
-            logger.warning(
-                "Could not create Downloads junction (%s): %s",
-                result.returncode,
-                (result.stderr or result.stdout or "").strip(),
-            )
-    except OSError as e:
-        logger.warning("Could not create Downloads junction: %s", e)
+_http_server: Optional[ThreadingHTTPServer] = None
+_http_thread: Optional[threading.Thread] = None
 
 
 def inbox_dir() -> Path:
     target = Path.home() / "Documents" / "factory" / "inbox"
     target.mkdir(parents=True, exist_ok=True)
     (target / "processed").mkdir(parents=True, exist_ok=True)
-    _ensure_downloads_junction(target)
     return target
+
+
+def archive_path() -> Path:
+    return inbox_dir() / "archive.jsonl"
 
 
 def processed_dir() -> Path:
     return inbox_dir() / "processed"
+
+
+def bridge_url() -> str:
+    return f"http://{BRIDGE_HOST}:{BRIDGE_PORT}"
+
+
+def _write_json_file(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+        f.write("\n")
+    tmp.replace(path)
+
+
+def write_signal_payload(data: dict) -> Optional[Path]:
+    sid = str((data or {}).get("id") or "").strip()
+    if not sid:
+        return None
+    payload = {
+        "id": sid,
+        "name": str(data.get("name") or "Unknown"),
+        "number": data.get("number"),
+        "time": str(data.get("time") or ""),
+        "capturedAt": str(data.get("capturedAt") or datetime.now().isoformat()),
+    }
+    path = inbox_dir() / f"signal_{sid}.json"
+    _write_json_file(path, payload)
+    logger.info("Inbox signal written: %s", path)
+    return path
+
+
+def write_remove_payload(signal_id: str) -> Optional[Path]:
+    sid = str(signal_id or "").strip()
+    if not sid:
+        return None
+    path = inbox_dir() / f"remove_{sid}.json"
+    _write_json_file(
+        path,
+        {"id": sid, "action": "remove", "removedAt": datetime.now().isoformat()},
+    )
+    logger.info("Inbox remove written: %s", path)
+    return path
+
+
+class _BridgeHandler(BaseHTTPRequestHandler):
+    def log_message(self, fmt: str, *args) -> None:
+        logger.debug("bridge http: " + fmt, *args)
+
+    def _send(self, code: int, payload: dict) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self) -> Optional[dict]:
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            length = 0
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        try:
+            data = json.loads(raw.decode("utf-8") or "{}")
+            return data if isinstance(data, dict) else None
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
+
+    def do_GET(self) -> None:
+        path = urlparse(self.path).path
+        if path in ("/", "/health"):
+            self._send(
+                200,
+                {
+                    "ok": True,
+                    "inbox": str(inbox_dir()),
+                    "port": BRIDGE_PORT,
+                },
+            )
+            return
+        self._send(404, {"ok": False, "error": "not found"})
+
+    def do_POST(self) -> None:
+        path = urlparse(self.path).path
+        data = self._read_json()
+        if data is None:
+            self._send(400, {"ok": False, "error": "invalid json"})
+            return
+
+        if path == "/signal":
+            written = write_signal_payload(data)
+            if not written:
+                self._send(400, {"ok": False, "error": "missing id"})
+                return
+            self._send(200, {"ok": True, "path": str(written)})
+            return
+
+        if path == "/remove":
+            sid = str(data.get("id") or "").strip()
+            written = write_remove_payload(sid)
+            if not written:
+                self._send(400, {"ok": False, "error": "missing id"})
+                return
+            self._send(200, {"ok": True, "path": str(written)})
+            return
+
+        self._send(404, {"ok": False, "error": "not found"})
+
+
+def start_bridge_server() -> str:
+    """Start localhost inbox writer. Safe to call more than once."""
+    global _http_server, _http_thread
+    inbox_dir()
+    if _http_server is not None:
+        return bridge_url()
+
+    try:
+        server = ThreadingHTTPServer((BRIDGE_HOST, BRIDGE_PORT), _BridgeHandler)
+    except OSError as e:
+        logger.error(
+            "Could not bind extension bridge on %s:%s: %s",
+            BRIDGE_HOST,
+            BRIDGE_PORT,
+            e,
+        )
+        raise
+
+    _http_server = server
+    _http_thread = threading.Thread(
+        target=server.serve_forever,
+        name="tf-extension-bridge",
+        daemon=True,
+    )
+    _http_thread.start()
+    logger.info(
+        "Extension bridge listening on %s (inbox=%s)",
+        bridge_url(),
+        inbox_dir(),
+    )
+    return bridge_url()
+
+
+def stop_bridge_server() -> None:
+    global _http_server, _http_thread
+    if _http_server is None:
+        return
+    try:
+        _http_server.shutdown()
+    except Exception:
+        pass
+    _http_server = None
+    _http_thread = None
 
 
 def signal_sort_key(signal: dict) -> Tuple:
@@ -200,7 +333,6 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
             _safe_unlink(path)
             continue
         if sid in known or sid in removed_ids:
-            # Still move/delete so we don't re-read forever
             dest = processed_dir() / path.name
             try:
                 shutil.move(str(path), str(dest))
@@ -242,6 +374,145 @@ def format_payout_timestamp(signal: dict) -> Optional[str]:
     if dt is None:
         return None
     if dt.tzinfo is not None:
-        # normalize display as UTC-looking naive stamp
         dt = dt.replace(tzinfo=None)
     return dt.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def _parse_archived_at(value: Any) -> Optional[datetime]:
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        return parse_signal_time(s)
+
+
+def _read_archive_entries() -> List[dict]:
+    path = archive_path()
+    if not path.is_file():
+        return []
+    entries: list[dict] = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    data = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(data, dict) and data.get("id"):
+                    entries.append(data)
+    except OSError as e:
+        logger.warning("Failed to read archive: %s", e)
+    return entries
+
+
+def _write_archive_entries(entries: List[dict]) -> None:
+    path = archive_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".jsonl.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            for entry in entries:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        tmp.replace(path)
+    except OSError as e:
+        logger.warning("Failed to write archive: %s", e)
+        _safe_unlink(tmp)
+
+
+def purge_archive(keep_days: int = ARCHIVE_KEEP_DAYS) -> int:
+    """Drop archive rows older than keep_days. Returns number removed."""
+    cutoff = datetime.now() - timedelta(days=max(1, int(keep_days)))
+    entries = _read_archive_entries()
+    kept: list[dict] = []
+    removed = 0
+    for entry in entries:
+        archived_at = _parse_archived_at(entry.get("archivedAt"))
+        if archived_at is not None and archived_at < cutoff:
+            removed += 1
+            continue
+        kept.append(entry)
+    if removed:
+        _write_archive_entries(kept)
+        logger.info("Archive purge: removed %s entr(y/ies) older than %s days", removed, keep_days)
+    return removed
+
+
+def list_archive(keep_days: int = ARCHIVE_KEEP_DAYS) -> List[dict]:
+    """Return archived signals (newest first), purging expired rows first."""
+    purge_archive(keep_days)
+    entries = _read_archive_entries()
+
+    def sort_key(entry: dict):
+        dt = _parse_archived_at(entry.get("archivedAt"))
+        return dt.timestamp() if dt else 0.0
+
+    return sorted(entries, key=sort_key, reverse=True)
+
+
+def archive_signal(signal: dict) -> Optional[dict]:
+    """Append a signal to archive.jsonl (soft delete). Replaces older row with same id."""
+    if not signal or not signal.get("id"):
+        return None
+    sid = str(signal["id"]).strip()
+    if not sid:
+        return None
+
+    purge_archive()
+    entries = [e for e in _read_archive_entries() if str(e.get("id")) != sid]
+    entry = {
+        "id": sid,
+        "name": str(signal.get("name") or "Unknown"),
+        "number": signal.get("number"),
+        "time": str(signal.get("time") or ""),
+        "capturedAt": str(signal.get("capturedAt") or ""),
+        "ticketId": signal.get("ticketId"),
+        "assigneeId": signal.get("assigneeId"),
+        "archivedAt": datetime.now().isoformat(timespec="seconds"),
+    }
+    entries.append(entry)
+    _write_archive_entries(entries)
+    logger.info(
+        "Signal archived: table=%s id=%s name=%s",
+        entry.get("number"),
+        sid,
+        entry.get("name"),
+    )
+    return entry
+
+
+def restore_from_archive(signal_id: str) -> Optional[dict]:
+    """Remove one id from archive and return the signal dict (without archivedAt)."""
+    sid = str(signal_id or "").strip()
+    if not sid:
+        return None
+    entries = _read_archive_entries()
+    found: Optional[dict] = None
+    kept: list[dict] = []
+    for entry in entries:
+        if str(entry.get("id")) == sid and found is None:
+            found = entry
+            continue
+        kept.append(entry)
+    if found is None:
+        return None
+    _write_archive_entries(kept)
+    restored = {
+        "id": sid,
+        "name": str(found.get("name") or "Unknown"),
+        "number": str(found["number"]) if found.get("number") not in (None, "") else None,
+        "time": str(found.get("time") or ""),
+        "capturedAt": str(found.get("capturedAt") or ""),
+    }
+    if found.get("ticketId"):
+        restored["ticketId"] = found["ticketId"]
+    if found.get("assigneeId"):
+        restored["assigneeId"] = found["assigneeId"]
+    logger.info("Signal restored from archive: id=%s", sid)
+    return restored
