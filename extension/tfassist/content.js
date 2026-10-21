@@ -75,7 +75,7 @@ function safeStorageGet(keys, cb) {
   }
 }
 
-log("v0.1 ready — saving only tickets assigned to your profile id", location.href);
+log("v0.1 ready — TAKE click + assigned-to-you backup", location.href);
 
 const IGNORED_EVENTS = [
   "CHANGE",
@@ -90,6 +90,7 @@ let myUserId = null;
 const ticketsById = new Map();
 const savedGameIds = new Set();
 const savedTicketIds = new Set();
+const processedButtons = new WeakSet();
 
 function isIgnoredSignal(signalName) {
   if (!signalName) return false;
@@ -108,19 +109,37 @@ function formatTime(iso) {
   return `${hh}:${mm}:${ss}`;
 }
 
-function saveSignal(data) {
+function buttonLabel(btn) {
+  return (btn.textContent || "").replace(/\s+/g, " ").trim().toUpperCase();
+}
+
+function isTakeButton(btn) {
+  if (!btn || btn.tagName !== "BUTTON") return false;
+  const id = btn.id || "";
+  if (!id.startsWith("process-ticket-button")) return false;
+  return buttonLabel(btn) === "TAKE";
+}
+
+function saveSignal(data, source) {
+  if (!data || !data.id) return;
+  if (savedGameIds.has(data.id)) {
+    log("Already saved:", data.id);
+    return;
+  }
   if (!extensionAlive()) {
     markDead("saveSignal");
     return;
   }
 
+  savedGameIds.add(data.id);
+  if (data.ticketId) savedTicketIds.add(String(data.ticketId));
+
   safeStorageGet(["signals"], (result) => {
     if (!extensionAlive()) return;
     const signals = (result.signals || []).filter((s) => s && s.id !== data.id);
     signals.push(data);
-
     safeStorageSet({ signals });
-    log("Signal saved (assigned to you). Total:", signals.length, data);
+    log("Signal saved via", source + ".", "Total:", signals.length, data);
 
     try {
       if (!extensionAlive()) return;
@@ -137,6 +156,138 @@ function saveSignal(data) {
   });
 }
 
+/* ---------------- TAKE click (primary — only YOUR clicks) ---------------- */
+
+function captureSignalFromDom(signalDiv) {
+  if (!signalDiv) return null;
+
+  const idMatch = signalDiv.innerText.match(/\b[a-f0-9]{24}\b/i);
+  if (!idMatch) {
+    warn("No Game ID found in signal");
+    return null;
+  }
+  const id = idMatch[0];
+
+  const signalNameDiv = signalDiv.querySelector('[data-type="signal-name"]');
+  let name = "Unknown";
+  if (signalNameDiv) {
+    const textParts = [];
+    signalNameDiv.childNodes.forEach((node) => {
+      if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) {
+        textParts.push(node.textContent.trim());
+      }
+    });
+    if (textParts.length) name = textParts.join(" ");
+  }
+
+  const time =
+    signalDiv.querySelector('[data-type="signal-created-at"]')?.textContent.trim() ||
+    document.querySelector('[data-type="signal-created-at"]')?.textContent.trim() ||
+    "";
+
+  const numberDiv = signalDiv.querySelector('[data-type="table-nr"]');
+  let number = null;
+  if (numberDiv) {
+    const numMatch = numberDiv.textContent.match(/\b\d{3,4}\b/i);
+    if (numMatch) number = numMatch[0];
+  }
+
+  return {
+    id,
+    name,
+    number,
+    time,
+    capturedAt: new Date().toISOString(),
+  };
+}
+
+function findSignalContainer(startEl) {
+  let el = startEl;
+  while (el && el !== document.documentElement) {
+    if (el.querySelector && el.querySelector('[data-type="signal-name"]')) {
+      return el;
+    }
+    el = el.parentElement;
+  }
+  return null;
+}
+
+function handleTakeButton(btn) {
+  if (dead || !btn) return;
+  if (buttonLabel(btn) !== "TAKE") return;
+
+  const signalDiv = findSignalContainer(btn);
+  if (!signalDiv) {
+    warn("Signal container not found from TAKE");
+    return;
+  }
+
+  const data = captureSignalFromDom(signalDiv);
+  if (!data) return;
+
+  if (isIgnoredSignal(data.name)) {
+    log("Signal ignored by configuration:", data.name);
+    return;
+  }
+
+  log("TAKE click captured:", data);
+  saveSignal(data, "TAKE-click");
+}
+
+function resolveTakeButton(event) {
+  const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+  for (const node of path) {
+    if (isTakeButton(node)) return node;
+  }
+  const t = event.target;
+  const el = t && t.nodeType === 1 ? t : t && t.parentElement;
+  const btn = el && el.closest ? el.closest("button") : null;
+  return isTakeButton(btn) ? btn : null;
+}
+
+function onPossibleTake(event) {
+  if (dead) return;
+  const btn = resolveTakeButton(event);
+  if (!btn) return;
+  log("TAKE via", event.type);
+  handleTakeButton(btn);
+}
+
+document.addEventListener("pointerdown", onPossibleTake, true);
+document.addEventListener("click", onPossibleTake, true);
+
+function scanForButtons(root) {
+  if (dead) return;
+  const scope = root && root.querySelectorAll ? root : document;
+  const buttons = scope.querySelectorAll('button[id^="process-ticket-button"]');
+  buttons.forEach((btn) => {
+    if (processedButtons.has(btn)) return;
+    if (buttonLabel(btn) !== "TAKE") return;
+    processedButtons.add(btn);
+    btn.addEventListener("click", () => handleTakeButton(btn));
+    log("Listener attached to TAKE button", btn.id);
+  });
+}
+
+scanForButtons(document);
+
+const observer = new MutationObserver((mutations) => {
+  if (dead) return;
+  for (const mutation of mutations) {
+    mutation.addedNodes.forEach((node) => {
+      if (!(node instanceof HTMLElement)) return;
+      scanForButtons(node);
+    });
+  }
+});
+
+observer.observe(document.documentElement, {
+  childList: true,
+  subtree: true,
+});
+
+/* ---------------- WS assignment (backup / race check) ---------------- */
+
 function reconcilePendingAssignments() {
   if (!myUserId) return;
   for (const [ticketId, entry] of ticketsById) {
@@ -144,7 +295,6 @@ function reconcilePendingAssignments() {
     if (!ids.includes(myUserId)) continue;
     entry.assignedToMe = true;
     ticketsById.set(ticketId, entry);
-    log("Reconciled assignment after profile:", ticketId);
     tryFlushTicket(ticketId);
   }
 }
@@ -153,15 +303,12 @@ function rememberProfile(profile) {
   if (dead || !profile || !profile.id) return;
   myUserId = String(profile.id);
   log("Profile id:", myUserId, profile.fullName || profile.screenName || profile.email || "");
-
-  // Keep working even if storage is dead — assignment matching only needs myUserId in memory
   if (extensionAlive()) {
     safeStorageSet({
       profileId: myUserId,
       profileName: profile.fullName || profile.screenName || "",
     });
   }
-
   reconcilePendingAssignments();
 }
 
@@ -184,10 +331,7 @@ function storeCreated(msg) {
     name: signal.name || prev.name || "Unknown",
     number: table.number != null ? String(table.number) : prev.number || null,
     createdAt: args.createdAt || prev.createdAt || "",
-    tableName: table.name || prev.tableName || "",
   });
-
-  log("Ticket created:", ticketId, "gameId=", gameId, "signal=", signal.name);
   tryFlushTicket(ticketId);
 }
 
@@ -199,7 +343,6 @@ function storeAssigned(msg) {
   const ticketId = String(args.ticketId);
   const assignees = Array.isArray(args.assignees) ? args.assignees : [];
   const assigneeIds = assignees.map((a) => (a && a.id != null ? String(a.id) : "")).filter(Boolean);
-
   const assignedToMe = Boolean(myUserId && assigneeIds.includes(myUserId));
 
   const prev = ticketsById.get(ticketId) || { ticketId };
@@ -210,70 +353,29 @@ function storeAssigned(msg) {
     assignedToMe: assignedToMe || prev.assignedToMe || false,
   });
 
-  if (!myUserId) {
-    log(
-      "ticket.assigned before profile — cached assignees, will match when profile arrives",
-      ticketId,
-      assigneeIds
-    );
-    return;
-  }
-
-  if (!assignedToMe) {
-    log(
-      "Skip ticket (not assigned to you):",
-      ticketId,
-      "assignees=",
-      assigneeIds,
-      "me=",
-      myUserId
-    );
-    return;
-  }
-
-  log("Ticket assigned to you:", ticketId, assignees.map((a) => a.name).join(", "));
+  if (!myUserId || !assignedToMe) return;
+  log("Ticket assigned to you (WS):", ticketId);
   tryFlushTicket(ticketId);
 }
 
 function tryFlushTicket(ticketId) {
   if (dead) return;
   const entry = ticketsById.get(ticketId);
-  if (!entry || !entry.assignedToMe) return;
-  if (!myUserId) return;
+  if (!entry || !entry.assignedToMe || !myUserId || !entry.gameId) return;
+  if (isIgnoredSignal(entry.name)) return;
 
-  if (!entry.gameId) {
-    warn("Assigned to you but no gameId yet for ticket", ticketId, "— waiting for ticket.created");
-    return;
-  }
-
-  if (savedTicketIds.has(ticketId) || savedGameIds.has(entry.gameId)) {
-    log("Already saved:", ticketId, entry.gameId);
-    return;
-  }
-
-  if (isIgnoredSignal(entry.name)) {
-    log("Signal ignored by configuration:", entry.name);
-    return;
-  }
-
-  if (!extensionAlive()) {
-    markDead("tryFlushTicket");
-    return;
-  }
-
-  const data = {
-    id: entry.gameId,
-    name: entry.name || "Unknown",
-    number: entry.number || null,
-    time: formatTime(entry.createdAt || entry.assignedAt),
-    ticketId,
-    assigneeId: myUserId,
-    capturedAt: new Date().toISOString(),
-  };
-
-  savedTicketIds.add(ticketId);
-  savedGameIds.add(entry.gameId);
-  saveSignal(data);
+  saveSignal(
+    {
+      id: entry.gameId,
+      name: entry.name || "Unknown",
+      number: entry.number || null,
+      time: formatTime(entry.createdAt || entry.assignedAt),
+      ticketId,
+      assigneeId: myUserId,
+      capturedAt: new Date().toISOString(),
+    },
+    "WS-assigned"
+  );
 }
 
 window.addEventListener("message", (event) => {
@@ -281,15 +383,13 @@ window.addEventListener("message", (event) => {
   if (event.source !== window) return;
   const msg = event.data;
   if (!msg || msg.source !== PAGE_SOURCE) return;
-
-  // If extension was reloaded, stop handling page events quietly
   if (!extensionAlive()) {
     markDead("message handler");
     return;
   }
 
   if (msg.kind === "hookReady") {
-    log("Page WebSocket hook ready", msg.data && msg.data.href);
+    log("Page hook ready", msg.data && msg.data.href);
     return;
   }
   if (msg.kind === "profile") {
@@ -302,7 +402,6 @@ window.addEventListener("message", (event) => {
   }
   if (msg.kind === "ticketAssigned") {
     storeAssigned(msg.data);
-    return;
   }
 });
 
@@ -313,3 +412,5 @@ safeStorageGet(["profileId"], (result) => {
     reconcilePendingAssignments();
   }
 });
+
+log("TAKE listeners + MutationObserver ready");
