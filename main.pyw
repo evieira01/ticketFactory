@@ -1815,15 +1815,6 @@ def signals_archive_button():
         signals_open_archive_dialog()
 
 
-def signals_use_in_payouts():
-    sig = _signals_selected()
-    if not sig:
-        logger.warning("Signals Use in Payouts: nothing selected")
-        return
-    show_payouts()
-    payouts_apply_extension_signal(sig)
-
-
 def signals_open_gat(event=None):
     sig = _signals_selected()
     if not sig or not sig.get("id"):
@@ -1845,13 +1836,6 @@ ctk.CTkButton(
     hover_color=("gray60", "gray45"),
     command=signals_archive_button,
 ).pack(side="left", padx=(0, 8))
-ctk.CTkButton(
-    signals_btns,
-    text="Use in Payouts",
-    width=130,
-    height=34,
-    command=signals_use_in_payouts,
-).pack(side="right")
 
 
 # ------------------ PAYOUTS SCREEN LAYOUT ------------------ #

@@ -137,6 +137,18 @@ function saveSignal(data) {
   });
 }
 
+function reconcilePendingAssignments() {
+  if (!myUserId) return;
+  for (const [ticketId, entry] of ticketsById) {
+    const ids = Array.isArray(entry.assigneeIds) ? entry.assigneeIds : [];
+    if (!ids.includes(myUserId)) continue;
+    entry.assignedToMe = true;
+    ticketsById.set(ticketId, entry);
+    log("Reconciled assignment after profile:", ticketId);
+    tryFlushTicket(ticketId);
+  }
+}
+
 function rememberProfile(profile) {
   if (dead || !profile || !profile.id) return;
   myUserId = String(profile.id);
@@ -150,9 +162,7 @@ function rememberProfile(profile) {
     });
   }
 
-  for (const [ticketId, entry] of ticketsById) {
-    if (entry.assignedToMe) tryFlushTicket(ticketId);
-  }
+  reconcilePendingAssignments();
 }
 
 function storeCreated(msg) {
@@ -201,7 +211,11 @@ function storeAssigned(msg) {
   });
 
   if (!myUserId) {
-    warn("ticket.assigned before profile loaded — will retry when profile arrives", ticketId, assigneeIds);
+    log(
+      "ticket.assigned before profile — cached assignees, will match when profile arrives",
+      ticketId,
+      assigneeIds
+    );
     return;
   }
 
@@ -296,5 +310,6 @@ safeStorageGet(["profileId"], (result) => {
   if (result.profileId) {
     myUserId = String(result.profileId);
     log("Restored profile id from storage:", myUserId);
+    reconcilePendingAssignments();
   }
 });
