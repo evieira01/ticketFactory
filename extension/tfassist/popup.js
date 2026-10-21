@@ -125,7 +125,7 @@ function removeSignal(id) {
 }
 
 function clearAllSignals() {
-  if (!confirm("Clear all signals from tfassist and Ticket Factory inbox?")) return;
+  if (!confirm("Clear all signals from tfassist? They will not be sent to Ticket Factory.")) return;
   selectedId = null;
   browser.storage.local.set({ signals: [] }, loadSignals);
 }
