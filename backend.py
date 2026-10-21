@@ -1490,6 +1490,29 @@ def save_open_individual_payout_tabs_preference(enabled: bool):
     _write_payout_preferences_merged({"open_individual_payout_tabs": bool(enabled)})
 
 
+def load_signals_preferences():
+    """Signals open mode (GAT|Ticket) and default downtime on signal tickets."""
+    data = _read_payout_preferences_raw()
+    mode = str(data.get("signals_open_mode", "GAT") or "GAT").strip()
+    if mode not in ("GAT", "Ticket"):
+        mode = "GAT"
+    return {
+        "signals_open_mode": mode,
+        "signal_ticket_downtime": bool(data.get("signal_ticket_downtime", False)),
+    }
+
+
+def save_signals_open_mode(mode: str):
+    cleaned = str(mode or "GAT").strip()
+    if cleaned not in ("GAT", "Ticket"):
+        cleaned = "GAT"
+    _write_payout_preferences_merged({"signals_open_mode": cleaned})
+
+
+def save_signal_ticket_downtime_preference(enabled: bool):
+    _write_payout_preferences_merged({"signal_ticket_downtime": bool(enabled)})
+
+
 def load_studio_locations():
     """Studio picks from preferences.txt: list of {"name", "bodata_key"}."""
     data = _read_payout_preferences_raw()

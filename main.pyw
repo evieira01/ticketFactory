@@ -1,5 +1,6 @@
 import customtkinter as ctk
-from tkinter import Listbox, Scrollbar, filedialog, messagebox
+from tkinter import Frame as TkFrame, Label as TkLabel, Listbox, Scrollbar, filedialog, messagebox
+from tkinter import ttk
 from datetime import datetime
 import os
 import sys
@@ -83,6 +84,7 @@ kibana_frame = ctk.CTkFrame(root, fg_color="transparent")
 description_copy_frame = ctk.CTkFrame(root, fg_color="transparent")
 signals_frame = ctk.CTkFrame(root, fg_color="transparent")
 game_frame = ctk.CTkFrame(root, fg_color="transparent")
+signal_ticket_frame = ctk.CTkFrame(root, fg_color="transparent")
 
 menu_frame.pack(expand=True, fill="both")
 
@@ -397,6 +399,7 @@ def _hide_all_screens():
     description_copy_frame.pack_forget()
     signals_frame.pack_forget()
     game_frame.pack_forget()
+    signal_ticket_frame.pack_forget()
 
 
 def show_menu():
@@ -453,6 +456,18 @@ def show_game():
     _hide_all_screens()
     game_frame.pack(expand=True, fill="both")
     root.geometry("420x560")
+
+
+def show_signal_ticket(sig=None):
+    """Open ticket form for a signal (Ticket mode)."""
+    logger.info(
+        "Button pressed: Signal Ticket (id=%s)",
+        (sig or {}).get("id") if isinstance(sig, dict) else None,
+    )
+    _hide_all_screens()
+    signal_ticket_frame.pack(expand=True, fill="both")
+    _signal_ticket_load(sig)
+    _signal_ticket_apply_geometry()
 
 
 back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
@@ -1434,7 +1449,7 @@ def menu_refresh_shift_label():
         backend.reset_local_timezone_cache()
         info = backend.get_shift_display()
         menu_shift_label.configure(
-            text=f"Shift date: {info['date']} ({info['name']}) ·"
+            text=f"Local Time: {info['date']} ({info['name']}) ·"
         )
         saved = backend.load_shift_timezone()
         combo_val = saved if saved else "PC time"
@@ -1841,6 +1856,303 @@ ctk.CTkButton(
 ).pack(anchor="w", pady=(4, 0))
 
 
+# ------------------ SIGNAL TICKET SCREEN (from Signals → Ticket mode) ------------------ #
+_signals_prefs = backend.load_signals_preferences()
+signals_mode_var = ctk.StringVar(value=_signals_prefs.get("signals_open_mode", "GAT"))
+signal_ticket_downtime_var = ctk.BooleanVar(
+    value=bool(_signals_prefs.get("signal_ticket_downtime", False))
+)
+
+_signal_ticket_ctx = {"signal": None}
+signal_ticket_image_paths = []
+
+signal_ticket_header = ctk.CTkFrame(signal_ticket_frame, fg_color="transparent")
+signal_ticket_header.pack(fill="x", padx=16, pady=(12, 0))
+ctk.CTkLabel(
+    signal_ticket_header,
+    text="Ticket",
+    font=ctk.CTkFont(size=20, weight="bold"),
+).pack(side="left")
+ctk.CTkButton(
+    signal_ticket_header,
+    text="Back",
+    width=80,
+    command=show_signals,
+).pack(side="right")
+
+signal_ticket_outer = ctk.CTkScrollableFrame(
+    signal_ticket_frame, fg_color="transparent"
+)
+signal_ticket_outer.pack(expand=True, fill="both", padx=16, pady=(8, 12))
+
+signal_ticket_row1 = ctk.CTkFrame(signal_ticket_outer, fg_color="transparent")
+signal_ticket_row1.pack(fill="x", pady=(0, 8))
+signal_ticket_row1.grid_columnconfigure(0, weight=1)
+signal_ticket_row1.grid_columnconfigure(1, weight=1)
+
+ctk.CTkLabel(
+    signal_ticket_row1, text="Table number", font=ctk.CTkFont(weight="bold")
+).grid(row=0, column=0, sticky="w", padx=(0, 6))
+ctk.CTkLabel(
+    signal_ticket_row1, text="Game Type", font=ctk.CTkFont(weight="bold")
+).grid(row=0, column=1, sticky="w", padx=(6, 0))
+
+signal_ticket_table_entry = ctk.CTkEntry(signal_ticket_row1, width=160)
+signal_ticket_table_entry.grid(row=1, column=0, sticky="ew", padx=(0, 6), pady=(2, 0))
+signal_ticket_table_entry.configure(state="disabled")
+
+signal_ticket_game_type_entry = ctk.CTkEntry(signal_ticket_row1, width=160)
+signal_ticket_game_type_entry.grid(row=1, column=1, sticky="ew", padx=(6, 0), pady=(2, 0))
+signal_ticket_game_type_entry.configure(state="disabled")
+
+ctk.CTkLabel(
+    signal_ticket_outer, text="Table name", font=ctk.CTkFont(weight="bold")
+).pack(anchor="w", pady=(0, 2))
+signal_ticket_name_entry = ctk.CTkEntry(signal_ticket_outer, width=280)
+signal_ticket_name_entry.pack(anchor="w", pady=(0, 10))
+signal_ticket_name_entry.configure(state="disabled")
+
+
+def _signal_ticket_set_readonly(entry, value):
+    entry.configure(state="normal")
+    entry.delete(0, "end")
+    entry.insert(0, value if value is not None else "")
+    entry.configure(state="disabled")
+
+
+def _signal_ticket_readonly_get(entry):
+    entry.configure(state="normal")
+    value = entry.get().strip()
+    entry.configure(state="disabled")
+    return value
+
+
+def _signal_ticket_apply_geometry():
+    root.geometry("420x620")
+
+
+def _signal_ticket_sync_downtime_visibility():
+    if signal_ticket_downtime_var.get():
+        signal_ticket_downtime_fields.pack(
+            fill="x", pady=(0, 6), before=signal_ticket_lower
+        )
+    else:
+        signal_ticket_downtime_fields.pack_forget()
+
+
+def _signal_ticket_on_downtime_toggle():
+    enabled = bool(signal_ticket_downtime_var.get())
+    backend.save_signal_ticket_downtime_preference(enabled)
+    _signal_ticket_sync_downtime_visibility()
+    _signal_ticket_apply_geometry()
+
+
+signal_ticket_downtime_cb = ctk.CTkCheckBox(
+    signal_ticket_outer,
+    text="Downtime",
+    variable=signal_ticket_downtime_var,
+    command=_signal_ticket_on_downtime_toggle,
+)
+signal_ticket_downtime_cb.pack(anchor="w", pady=(0, 6))
+
+signal_ticket_downtime_fields = ctk.CTkFrame(signal_ticket_outer, fg_color="transparent")
+ctk.CTkLabel(
+    signal_ticket_downtime_fields,
+    text="Start Time (YYYY-MM-DD HH:MM)",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="w", pady=(0, 2))
+signal_ticket_start_entry = _pack_datetime_entry_with_reset(
+    signal_ticket_downtime_fields, width=280, pady=(0, 8), anchor="w"
+)
+ctk.CTkLabel(
+    signal_ticket_downtime_fields,
+    text="End Time (YYYY-MM-DD HH:MM)",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="w", pady=(0, 2))
+signal_ticket_end_entry = _pack_datetime_entry_with_reset(
+    signal_ticket_downtime_fields, width=280, pady=(0, 8), anchor="w"
+)
+
+signal_ticket_lower = ctk.CTkFrame(signal_ticket_outer, fg_color="transparent")
+signal_ticket_lower.pack(fill="x")
+
+ctk.CTkLabel(
+    signal_ticket_lower, text="Issue type", font=ctk.CTkFont(weight="bold")
+).pack(anchor="w", pady=(0, 2))
+signal_ticket_issue_var = ctk.StringVar(value=GAME_ISSUE_TYPES[0])
+signal_ticket_issue_menu = ctk.CTkOptionMenu(
+    signal_ticket_lower,
+    width=280,
+    variable=signal_ticket_issue_var,
+    values=GAME_ISSUE_TYPES,
+)
+signal_ticket_issue_menu.pack(anchor="w", pady=(0, 10))
+
+ctk.CTkLabel(signal_ticket_lower, text="Images", font=ctk.CTkFont(weight="bold")).pack(
+    anchor="w", pady=(0, 2)
+)
+signal_ticket_drop_zone = ctk.CTkFrame(
+    signal_ticket_lower,
+    fg_color=("gray85", "gray25"),
+    corner_radius=8,
+    border_width=1,
+    border_color=("gray65", "gray40"),
+    height=110,
+)
+signal_ticket_drop_zone.pack(fill="x", pady=(0, 6))
+signal_ticket_drop_zone.pack_propagate(False)
+
+signal_ticket_drop_hint = ctk.CTkLabel(
+    signal_ticket_drop_zone,
+    text="Drop images here\nor click to browse",
+    font=ctk.CTkFont(size=12),
+    text_color=("gray40", "gray60"),
+    justify="center",
+)
+signal_ticket_drop_hint.pack(expand=True)
+
+signal_ticket_paths_box = ctk.CTkTextbox(
+    signal_ticket_lower,
+    width=380,
+    height=80,
+    font=ctk.CTkFont(family="Consolas", size=11),
+)
+signal_ticket_paths_box.pack(fill="x", pady=(0, 10))
+signal_ticket_paths_box.insert("1.0", "(no images)")
+signal_ticket_paths_box.configure(state="disabled")
+
+
+def _signal_ticket_refresh_paths_display():
+    signal_ticket_paths_box.configure(state="normal")
+    signal_ticket_paths_box.delete("1.0", "end")
+    if not signal_ticket_image_paths:
+        signal_ticket_paths_box.insert("1.0", "(no images)")
+    else:
+        signal_ticket_paths_box.insert("1.0", "\n".join(signal_ticket_image_paths))
+    signal_ticket_paths_box.configure(state="disabled")
+
+
+def _signal_ticket_add_image_paths(paths):
+    added = 0
+    for raw in paths or []:
+        if isinstance(raw, (bytes, bytearray)):
+            try:
+                raw = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                raw = raw.decode("mbcs", errors="replace")
+        path = os.path.abspath(str(raw).strip().strip('"'))
+        if not path or not os.path.isfile(path):
+            continue
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff"}:
+            continue
+        if path not in signal_ticket_image_paths:
+            signal_ticket_image_paths.append(path)
+            logger.info("Signal ticket image added: %s", path)
+            added += 1
+    if added:
+        _signal_ticket_refresh_paths_display()
+
+
+def _signal_ticket_browse_images(event=None):
+    paths = filedialog.askopenfilenames(
+        parent=root,
+        title="Select images",
+        filetypes=[
+            ("Images", "*.png *.jpg *.jpeg *.gif *.bmp *.webp *.tif *.tiff"),
+            ("All files", "*.*"),
+        ],
+    )
+    if paths:
+        _signal_ticket_add_image_paths(paths)
+
+
+def _signal_ticket_on_drop(files):
+    _signal_ticket_add_image_paths(files)
+
+
+signal_ticket_drop_zone.bind("<Button-1>", _signal_ticket_browse_images)
+signal_ticket_drop_hint.bind("<Button-1>", _signal_ticket_browse_images)
+
+try:
+    import windnd
+
+    windnd.hook_dropfiles(signal_ticket_drop_zone, func=_signal_ticket_on_drop)
+    windnd.hook_dropfiles(signal_ticket_paths_box, func=_signal_ticket_on_drop)
+except Exception:
+    signal_ticket_drop_hint.configure(
+        text="Click to browse images\n(drag-drop needs: pip install windnd)"
+    )
+
+
+def _signal_ticket_load(sig):
+    """Fill readonly table fields from signal + tables.csv; reset form extras."""
+    _signal_ticket_ctx["signal"] = sig if isinstance(sig, dict) else None
+    table_num = ""
+    table_name = "—"
+    if isinstance(sig, dict):
+        table_num = str(sig.get("number") or "").strip()
+        if table_num:
+            looked = backend.getTableName(table_num)
+            if looked != -1 and looked:
+                table_name = str(looked)
+            else:
+                table_name = "(not in tables.csv)"
+        else:
+            table_name = "(no table on signal)"
+    _signal_ticket_set_readonly(signal_ticket_table_entry, table_num or "—")
+    _signal_ticket_set_readonly(signal_ticket_name_entry, table_name)
+    _signal_ticket_set_readonly(signal_ticket_game_type_entry, "—")
+    signal_ticket_issue_var.set(GAME_ISSUE_TYPES[0])
+    signal_ticket_image_paths.clear()
+    _signal_ticket_refresh_paths_display()
+    signal_ticket_start_entry.delete(0, "end")
+    signal_ticket_start_entry.insert(0, _now_datetime_str())
+    signal_ticket_end_entry.delete(0, "end")
+    signal_ticket_end_entry.insert(0, _now_datetime_str())
+    prefs = backend.load_signals_preferences()
+    signal_ticket_downtime_var.set(bool(prefs.get("signal_ticket_downtime", False)))
+    _signal_ticket_sync_downtime_visibility()
+
+
+def signal_ticket_create():
+    logger.info("Button pressed: Create Ticket (Signal)")
+    sig = _signal_ticket_ctx.get("signal") or {}
+    table = str(sig.get("number") or "").strip()
+    game_id = str(sig.get("id") or "").strip()
+    include_dt = bool(signal_ticket_downtime_var.get())
+    payload = {
+        "table": table,
+        "table_name": _signal_ticket_readonly_get(signal_ticket_name_entry),
+        "game_id": game_id,
+        "game_type": _signal_ticket_readonly_get(signal_ticket_game_type_entry),
+        "downtime": include_dt,
+        "start_time": signal_ticket_start_entry.get().strip() if include_dt else None,
+        "end_time": signal_ticket_end_entry.get().strip() if include_dt else None,
+        "issue_type": signal_ticket_issue_var.get(),
+        "images": list(signal_ticket_image_paths),
+        "signal_name": sig.get("name"),
+        "signal_time": sig.get("time"),
+    }
+    logger.info("Signal ticket create inputs: %s", payload)
+    # Jira create + Game Type wiring comes later
+    signal_ticket_issue_var.set(GAME_ISSUE_TYPES[0])
+    signal_ticket_image_paths.clear()
+    _signal_ticket_refresh_paths_display()
+
+
+ctk.CTkButton(
+    signal_ticket_lower,
+    text="Create Ticket",
+    width=160,
+    height=36,
+    font=ctk.CTkFont(size=14, weight="bold"),
+    command=signal_ticket_create,
+).pack(anchor="w", pady=(4, 0))
+
+_signal_ticket_sync_downtime_visibility()
+
+
 # ------------------ SIGNALS SCREEN (extension inbox) ------------------ #
 extension_signals = []  # full records incl. game id; list UI shows table/signal/time only
 _extension_poll_after_id = None
@@ -1850,29 +2162,90 @@ signals_outer.pack(expand=True, fill="both", padx=16, pady=12)
 
 signals_top = ctk.CTkFrame(signals_outer, fg_color="transparent")
 signals_top.pack(fill="x", pady=(0, 8))
+
+_signals_bar_h = 32
 ctk.CTkLabel(
     signals_top,
     text="Signals",
     font=ctk.CTkFont(size=20, weight="bold"),
-).pack(side="left")
-ctk.CTkButton(signals_top, text="Back", width=80, command=show_menu).pack(side="right")
+    height=_signals_bar_h,
+).pack(side="left", anchor="center")
 
-signals_status_label = ctk.CTkLabel(
-    signals_outer,
-    text="Waiting for TAKE from Signal to GAT…",
-    font=ctk.CTkFont(size=12),
-    text_color=("gray40", "gray60"),
-    anchor="w",
+signals_top_right = ctk.CTkFrame(signals_top, fg_color="transparent")
+signals_top_right.pack(side="right", anchor="center")
+
+
+def _signals_mode_changed(value=None):
+    mode = (value or signals_mode_var.get() or "GAT").strip()
+    if mode not in ("GAT", "Ticket"):
+        mode = "GAT"
+        signals_mode_var.set(mode)
+    backend.save_signals_open_mode(mode)
+
+
+signals_mode_toggle = ctk.CTkSegmentedButton(
+    signals_top_right,
+    values=["GAT", "Ticket"],
+    variable=signals_mode_var,
+    width=148,
+    height=_signals_bar_h,
+    command=_signals_mode_changed,
 )
-signals_status_label.pack(anchor="w", pady=(0, 6))
+signals_mode_toggle.pack(side="left", padx=(0, 8), anchor="center")
+ctk.CTkButton(
+    signals_top_right,
+    text="Back",
+    width=80,
+    height=_signals_bar_h,
+    command=show_menu,
+).pack(side="left", anchor="center")
 
-ctk.CTkLabel(
-    signals_outer,
-    text="Table          Signal                         Time",
-    font=ctk.CTkFont(size=11, weight="bold"),
-    text_color=("gray35", "gray65"),
+# Pixel columns shared by header (outside box) and Treeview (inside)
+_SIGNALS_W_TABLE = 70
+_SIGNALS_W_SIGNAL = 220
+_SIGNALS_W_TIME = 90
+
+
+def _signals_row_text(signal):
+    """Archive dialog still uses a monospace Listbox."""
+    table = str(signal.get("number") or "—")[:6].ljust(6)
+    name = str(signal.get("name") or "Unknown")[:28].ljust(28)
+    stime = str(signal.get("time") or "—")
+    return f"{table}  {name}  {stime}"
+
+
+_signals_header = TkFrame(signals_outer, bg="#1a1a1a", height=20)
+_signals_header.pack(fill="x", padx=(4, 22), pady=(0, 2))
+_signals_header.pack_propagate(False)
+TkLabel(
+    _signals_header,
+    text="Table",
+    font=("Segoe UI", 10, "bold"),
+    fg="#9a9a9a",
+    bg="#1a1a1a",
     anchor="w",
-).pack(anchor="w", pady=(0, 2))
+).place(x=0, y=0, width=_SIGNALS_W_TABLE, height=20)
+TkLabel(
+    _signals_header,
+    text="Signal",
+    font=("Segoe UI", 10, "bold"),
+    fg="#9a9a9a",
+    bg="#1a1a1a",
+    anchor="w",
+).place(x=_SIGNALS_W_TABLE, y=0, width=_SIGNALS_W_SIGNAL, height=20)
+TkLabel(
+    _signals_header,
+    text="Time",
+    font=("Segoe UI", 10, "bold"),
+    fg="#9a9a9a",
+    bg="#1a1a1a",
+    anchor="w",
+).place(
+    x=_SIGNALS_W_TABLE + _SIGNALS_W_SIGNAL,
+    y=0,
+    width=_SIGNALS_W_TIME,
+    height=20,
+)
 
 signals_list_frame = ctk.CTkFrame(
     signals_outer,
@@ -1883,17 +2256,40 @@ signals_list_frame = ctk.CTkFrame(
 signals_list_frame.pack(fill="both", expand=True, pady=(0, 10))
 signals_list_frame.pack_propagate(False)
 
-signals_listbox = Listbox(
-    signals_list_frame,
-    font=("Consolas", 10),
-    relief="flat",
-    bg="#3d3d3d",
-    fg="white",
-    selectbackground="#1f6aa5",
-    selectforeground="white",
-    activestyle="none",
-    highlightthickness=0,
+_signals_style = ttk.Style()
+try:
+    _signals_style.theme_use("clam")
+except Exception:
+    pass
+_signals_style.configure(
+    "Signals.Treeview",
+    background="#3d3d3d",
+    foreground="white",
+    fieldbackground="#3d3d3d",
+    borderwidth=0,
+    font=("Segoe UI", 10),
+    rowheight=24,
 )
+_signals_style.map(
+    "Signals.Treeview",
+    background=[("selected", "#1f6aa5")],
+    foreground=[("selected", "white")],
+)
+_signals_style.layout("Signals.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+
+signals_listbox = ttk.Treeview(
+    signals_list_frame,
+    columns=("table", "signal", "time"),
+    show="",
+    selectmode="browse",
+    style="Signals.Treeview",
+)
+signals_listbox.column("table", width=_SIGNALS_W_TABLE, minwidth=50, stretch=False, anchor="w")
+signals_listbox.column(
+    "signal", width=_SIGNALS_W_SIGNAL, minwidth=80, stretch=False, anchor="w"
+)
+signals_listbox.column("time", width=_SIGNALS_W_TIME, minwidth=70, stretch=False, anchor="w")
+
 signals_list_scroll = Scrollbar(
     signals_list_frame,
     orient="vertical",
@@ -1911,20 +2307,14 @@ signals_btns.pack(fill="x")
 
 
 def _signals_selected():
-    sel = signals_listbox.curselection()
+    sel = signals_listbox.selection()
     if not sel:
         return None
-    idx = sel[0]
-    if idx < 0 or idx >= len(extension_signals):
-        return None
-    return extension_signals[idx]
-
-
-def _signals_row_text(signal):
-    table = str(signal.get("number") or "—")[:6].ljust(6)
-    name = str(signal.get("name") or "Unknown")[:28].ljust(28)
-    stime = str(signal.get("time") or "—")
-    return f"{table}  {name}  {stime}"
+    sid = str(sel[0])
+    for s in extension_signals:
+        if str(s.get("id")) == sid:
+            return s
+    return None
 
 
 def signals_refresh_list():
@@ -1935,23 +2325,28 @@ def signals_refresh_list():
         logger.exception("Failed to persist active signals")
     prev_id = getattr(signals_listbox, "_selected_id", None)
 
-    signals_listbox.delete(0, "end")
-    if not extension_signals:
-        signals_status_label.configure(
-            text="No signals · Clear archives all · Archive opens restore/delete"
+    for item in signals_listbox.get_children():
+        signals_listbox.delete(item)
+    select_sid = None
+    for signal in extension_signals:
+        sid = str(signal.get("id") or "")
+        if not sid:
+            continue
+        signals_listbox.insert(
+            "",
+            "end",
+            iid=sid,
+            values=(
+                str(signal.get("number") or "—"),
+                str(signal.get("name") or "Unknown"),
+                str(signal.get("time") or "—"),
+            ),
         )
-        return
-    signals_status_label.configure(
-        text=f"{len(extension_signals)} signal(s) · double-click opens GAT"
-    )
-    select_idx = None
-    for i, signal in enumerate(extension_signals):
-        signals_listbox.insert("end", _signals_row_text(signal))
-        if prev_id and str(signal.get("id")) == str(prev_id):
-            select_idx = i
-    if select_idx is not None:
-        signals_listbox.selection_set(select_idx)
-        signals_listbox.see(select_idx)
+        if prev_id and sid == str(prev_id):
+            select_sid = sid
+    if select_sid:
+        signals_listbox.selection_set(select_sid)
+        signals_listbox.see(select_sid)
 
 
 def _signals_remember_selection(event=None):
@@ -1959,7 +2354,7 @@ def _signals_remember_selection(event=None):
     signals_listbox._selected_id = sig.get("id") if sig else None
 
 
-signals_listbox.bind("<<ListboxSelect>>", _signals_remember_selection)
+signals_listbox.bind("<<TreeviewSelect>>", _signals_remember_selection)
 
 
 def signals_clear_all():
@@ -2111,17 +2506,41 @@ def signals_open_archive_dialog():
     refresh_archive_list()
 
 
-def signals_open_gat(event=None):
+def signals_archive_one(sig):
+    """Move one active signal to archive and sync TFA."""
+    global extension_signals
+    if not sig:
+        return
+    sid = str(sig.get("id") or "").strip()
+    if not sid:
+        return
+    extension_bridge.archive_signal(sig)
+    extension_bridge.delete_signal_files(sid)
+    extension_bridge.queue_extension_removal(sid)
+    extension_signals = [s for s in extension_signals if str(s.get("id")) != sid]
+    if getattr(signals_listbox, "_selected_id", None) == sid:
+        signals_listbox._selected_id = None
+    signals_refresh_list()
+    logger.info("Archived signal from Signals list: id=%s", sid)
+
+
+def signals_on_double_click(event=None):
     sig = _signals_selected()
     if not sig or not sig.get("id"):
-        logger.warning("Signals Open GAT: nothing selected")
+        logger.warning("Signals double-click: nothing selected")
+        return
+    mode = (signals_mode_var.get() or "GAT").strip()
+    if mode == "Ticket":
+        logger.info("Signals Ticket mode → Signal Ticket (id=%s)", sig.get("id"))
+        show_signal_ticket(sig)
         return
     webbrowser.open(
         f"https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/{sig['id']}"
     )
+    signals_archive_one(sig)
 
 
-signals_listbox.bind("<Double-Button-1>", signals_open_gat)
+signals_listbox.bind("<Double-Button-1>", signals_on_double_click)
 
 ctk.CTkButton(
     signals_btns,
@@ -2434,20 +2853,29 @@ def payouts_set_file_entry_text(filepath):
 def payouts_refresh_mode_fields():
     multiple = payouts_require_transaction_ids()
     if multiple:
-        payouts_game_timestamp_label.configure(text="First Game Time Stamp")
         payouts_game_id_label.configure(text="First Game ID")
-        payouts_second_game_timestamp_label.pack(anchor="w", pady=(5, 2), before=payouts_game_id_label)
-        payouts_second_game_timestamp_entry.pack(fill="x", pady=2, before=payouts_game_id_label)
-        payouts_second_game_id_label.pack(anchor="w", pady=(5, 2), before=payouts_name_label)
-        payouts_second_game_id_entry.pack(fill="x", pady=2, before=payouts_name_label)
+        payouts_game_timestamp_label.configure(text="First Game Time Stamp")
+        # Order: First ID → Last ID → First timestamp → Last timestamp → name
+        payouts_second_game_id_label.pack(
+            anchor="w", pady=(5, 2), before=payouts_game_timestamp_label
+        )
+        payouts_second_game_id_entry.pack(
+            fill="x", pady=2, before=payouts_game_timestamp_label
+        )
+        payouts_second_game_timestamp_label.pack(
+            anchor="w", pady=(5, 2), before=payouts_name_label
+        )
+        payouts_second_game_timestamp_entry.pack(
+            fill="x", pady=2, before=payouts_name_label
+        )
         payouts_single_mode_note_label.pack_forget()
     else:
-        payouts_game_timestamp_label.configure(text="Game time stamp")
         payouts_game_id_label.configure(text="Game ID")
-        payouts_second_game_timestamp_label.pack_forget()
-        payouts_second_game_timestamp_entry.pack_forget()
+        payouts_game_timestamp_label.configure(text="Game time stamp")
         payouts_second_game_id_label.pack_forget()
         payouts_second_game_id_entry.pack_forget()
+        payouts_second_game_timestamp_label.pack_forget()
+        payouts_second_game_timestamp_entry.pack_forget()
         payouts_single_mode_note_label.pack(anchor="w", pady=(8, 0))
 
 
@@ -2855,21 +3283,10 @@ def start_extension_inbox_poller():
 
 
 # ---------- Input fields ----------
+# Order: Table → Game ID(s) → Game time stamp(s) → name…
 ctk.CTkLabel(payouts_scroll, text="Table Number", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
 payouts_table_entry = ctk.CTkEntry(payouts_scroll)
 payouts_table_entry.pack(fill="x", pady=2)
-
-payouts_game_timestamp_label = ctk.CTkLabel(
-    payouts_scroll, text="Game time stamp", font=ctk.CTkFont(weight="bold")
-)
-payouts_game_timestamp_label.pack(anchor="w", pady=(5, 2))
-payouts_game_timestamp_entry = ctk.CTkEntry(payouts_scroll)
-payouts_game_timestamp_entry.pack(fill="x", pady=2)
-
-payouts_second_game_timestamp_label = ctk.CTkLabel(
-    payouts_scroll, text="Last Game Time Stamp", font=ctk.CTkFont(weight="bold")
-)
-payouts_second_game_timestamp_entry = ctk.CTkEntry(payouts_scroll)
 
 payouts_game_id_label = ctk.CTkLabel(
     payouts_scroll, text="Game ID", font=ctk.CTkFont(weight="bold")
@@ -2882,6 +3299,18 @@ payouts_second_game_id_label = ctk.CTkLabel(
     payouts_scroll, text="Last Game ID", font=ctk.CTkFont(weight="bold")
 )
 payouts_second_game_id_entry = ctk.CTkEntry(payouts_scroll)
+
+payouts_game_timestamp_label = ctk.CTkLabel(
+    payouts_scroll, text="Game time stamp", font=ctk.CTkFont(weight="bold")
+)
+payouts_game_timestamp_label.pack(anchor="w", pady=(5, 2))
+payouts_game_timestamp_entry = ctk.CTkEntry(payouts_scroll)
+payouts_game_timestamp_entry.pack(fill="x", pady=2)
+
+payouts_second_game_timestamp_label = ctk.CTkLabel(
+    payouts_scroll, text="Last Game Time Stamp", font=ctk.CTkFont(weight="bold")
+)
+payouts_second_game_timestamp_entry = ctk.CTkEntry(payouts_scroll)
 
 payouts_name_label = ctk.CTkLabel(
     payouts_scroll, text="SSS Full Name", font=ctk.CTkFont(weight="bold")
@@ -3169,10 +3598,10 @@ def payouts_continue():
 
 for widget in [
     payouts_table_entry,
-    payouts_game_timestamp_entry,
-    payouts_second_game_timestamp_entry,
     payouts_game_id_entry,
     payouts_second_game_id_entry,
+    payouts_game_timestamp_entry,
+    payouts_second_game_timestamp_entry,
     payouts_name_entry,
     payouts_related_entry,
 ]:
