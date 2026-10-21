@@ -459,6 +459,83 @@ back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
 back_button.pack(side="left", padx=(0, 10))
 
 # ------------------ TABBED INTERFACE (DOWNTIMES SCREEN) ------------------ #
+
+def _now_datetime_str():
+    return datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def _reset_entry_to_now(entry):
+    entry.delete(0, "end")
+    entry.insert(0, _now_datetime_str())
+
+
+def _attach_tooltip(widget, text):
+    """Simple hover tooltip (CTk 5.2 has no built-in CTkToolTip)."""
+    tip = {"win": None}
+
+    def _hide(_event=None):
+        win = tip["win"]
+        tip["win"] = None
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+    def _show(event=None):
+        if tip["win"] is not None:
+            return
+        win = ctk.CTkToplevel(widget)
+        win.wm_overrideredirect(True)
+        tip["win"] = win
+        try:
+            win.attributes("-topmost", True)
+        except Exception:
+            pass
+        label = ctk.CTkLabel(
+            win,
+            text=text,
+            fg_color=("#2b2b2b", "#2b2b2b"),
+            text_color=("#f0f0f0", "#f0f0f0"),
+            corner_radius=4,
+            font=ctk.CTkFont(size=11),
+        )
+        label.pack(padx=8, pady=4)
+        win.update_idletasks()
+        x = widget.winfo_rootx() + max(
+            0, (widget.winfo_width() - win.winfo_reqwidth()) // 2
+        )
+        y = widget.winfo_rooty() + widget.winfo_height() + 4
+        win.geometry(f"+{x}+{y}")
+        win.bind("<Leave>", _hide)
+        label.bind("<Leave>", _hide)
+
+    widget.bind("<Enter>", _show)
+    widget.bind("<Leave>", _hide)
+
+
+def _pack_datetime_entry_with_reset(parent, width=250, pady=(5, 15)):
+    """Date/time entry + blue refresh button that sets the field to now."""
+    row = ctk.CTkFrame(parent, fg_color="transparent")
+    row.pack(anchor="center", pady=pady)
+    entry = ctk.CTkEntry(row, width=width)
+    entry.insert(0, _now_datetime_str())
+    entry.pack(side="left")
+    btn = ctk.CTkButton(
+        row,
+        text="↻",
+        width=32,
+        height=28,
+        fg_color="#1f6aa5",
+        hover_color="#144870",
+        font=ctk.CTkFont(size=16, weight="bold"),
+        command=lambda e=entry: _reset_entry_to_now(e),
+    )
+    btn.pack(side="left", padx=(6, 0))
+    _attach_tooltip(btn, "Reset to current date/time")
+    return entry
+
+
 TAB_SIZES = {
     "Ongoing": "400x600",
     "Downtime": "400x600",
@@ -549,9 +626,7 @@ def add_table(event=None):
 table_entry.bind("<Return>", add_table)
 
 ctk.CTkLabel(main_frame, text="Muted/closed time (YYYY-MM-DD HH:MM)", font=ctk.CTkFont(weight="bold")).pack(anchor="center", pady=(15, 5))
-datetime_entry = ctk.CTkEntry(main_frame, width=250)
-datetime_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
-datetime_entry.pack(pady=(0, 15), anchor="center")
+datetime_entry = _pack_datetime_entry_with_reset(main_frame, width=250, pady=(0, 15))
 
 buttons_frame = ctk.CTkFrame(main_frame, fg_color="transparent")
 buttons_frame.pack(anchor="center", pady=(0, 1))
@@ -893,14 +968,10 @@ table2_entry = ctk.CTkEntry(second_main, width=200)
 table2_entry.pack(pady=(5, 15), anchor="center")
 
 ctk.CTkLabel(second_main, text="Start Time (YYYY-MM-DD HH:MM)", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
-start_time_entry = ctk.CTkEntry(second_main, width=250)
-start_time_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
-start_time_entry.pack(pady=(5, 15), anchor="center")
+start_time_entry = _pack_datetime_entry_with_reset(second_main, width=250, pady=(5, 15))
 
 ctk.CTkLabel(second_main, text="End Time (YYYY-MM-DD HH:MM)", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
-end_time_entry = ctk.CTkEntry(second_main, width=250)
-end_time_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
-end_time_entry.pack(pady=(5, 15), anchor="center")
+end_time_entry = _pack_datetime_entry_with_reset(second_main, width=250, pady=(5, 15))
 
 ctk.CTkLabel(second_main, text="Game ID (Optional)", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
 gameid_entry = ctk.CTkEntry(second_main, width=200)
@@ -1080,14 +1151,14 @@ def add_cleaning_table(event=None):
 cleaning_table_entry.bind("<Return>", add_cleaning_table)
 
 ctk.CTkLabel(cleaning_frame, text="Start Time (YYYY-MM-DD HH:MM)", font=ctk.CTkFont(weight="bold")).pack(anchor="center", pady=(15, 5))
-cleaning_start_time_entry = ctk.CTkEntry(cleaning_frame, width=250)
-cleaning_start_time_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
-cleaning_start_time_entry.pack(pady=(0, 15), anchor="center")
+cleaning_start_time_entry = _pack_datetime_entry_with_reset(
+    cleaning_frame, width=250, pady=(0, 15)
+)
 
 ctk.CTkLabel(cleaning_frame, text="End Time (YYYY-MM-DD HH:MM)", font=ctk.CTkFont(weight="bold")).pack(anchor="center")
-cleaning_end_time_entry = ctk.CTkEntry(cleaning_frame, width=250)
-cleaning_end_time_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
-cleaning_end_time_entry.pack(pady=(5, 20), anchor="center")
+cleaning_end_time_entry = _pack_datetime_entry_with_reset(
+    cleaning_frame, width=250, pady=(5, 20)
+)
 
 
 def create_cleaning(tables_override=None):
@@ -1935,12 +2006,13 @@ def signals_clear_all():
         extension_bridge.archive_signal(sig)
         extension_bridge.delete_signal_files(sid)
         ids.append(sid)
+    # Persist TF→TFA clear immediately (before UI refresh) so it survives TF exit
     if ids:
         extension_bridge.queue_extension_removal(*ids)
     extension_signals = []
     signals_listbox._selected_id = None
     signals_refresh_list()
-    logger.info("Cleared %s signal(s) into archive", len(ids))
+    logger.info("Cleared %s signal(s) into archive (TFA sync queued)", len(ids))
 
 
 def signals_open_archive_dialog():

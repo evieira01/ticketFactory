@@ -15,7 +15,8 @@
     "https://livecasino.evo-games.com/*",
     "https://*.evolutiongaming.com/*",
     "https://*.evo-games.com/*",
-    "http://127.0.0.1:8765/*"
+    "http://127.0.0.1:8765/*",
+    "ws://127.0.0.1:8765/*"
   ],
   "background": {
     "service_worker": "background.js"

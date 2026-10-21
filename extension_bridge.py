@@ -6,24 +6,30 @@ Inbox: ~/Documents/factory/inbox/
   processed/            — ingested signal files
   active_signals.json   — current Signals list (restored on TF launch)
   archive.jsonl         — soft-deleted signals (kept 3 days for restore)
+  tfa_removals.json     — durable TF→TFA clear queue
 
-The extension POSTs to a localhost HTTP server (started with Ticket Factory).
-No Chrome downloads — files are written directly under Documents/factory/inbox.
+Local bridge on 127.0.0.1:8765:
+  HTTP  POST /signal, /remove  (and legacy GET /health, /removals)
+  WS    /ws  — push clears instantly; extension reconnects only when down
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import logging
 import os
 import re
 import shutil
+import struct
 import threading
 import time
 import uuid
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from socketserver import ThreadingMixIn
 from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import urlparse
 
@@ -35,12 +41,116 @@ _REMOVE_RE = re.compile(r"^remove_(.+)\.json$", re.IGNORECASE)
 BRIDGE_HOST = "127.0.0.1"
 BRIDGE_PORT = 8765
 ARCHIVE_KEEP_DAYS = 3
+_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 _http_server: Optional[HTTPServer] = None
 _http_thread: Optional[threading.Thread] = None
 _extension_removal_queue: List[str] = []
 _removal_lock = threading.Lock()
 _inbox_io_lock = threading.Lock()
+_ws_clients: Set[Any] = set()
+_ws_lock = threading.Lock()
+
+
+def _ws_accept_key(sec_key: str) -> str:
+    digest = hashlib.sha1((sec_key + _WS_GUID).encode("utf-8")).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+
+def _ws_send_text(sock, text: str) -> None:
+    payload = text.encode("utf-8")
+    header = bytearray([0x81])
+    n = len(payload)
+    if n < 126:
+        header.append(n)
+    elif n < 65536:
+        header.append(126)
+        header.extend(struct.pack("!H", n))
+    else:
+        header.append(127)
+        header.extend(struct.pack("!Q", n))
+    sock.sendall(bytes(header) + payload)
+
+
+def _ws_recv_text(sock) -> Optional[str]:
+    """Read one text frame. Returns None on close / error."""
+    try:
+        hdr = sock.recv(2)
+        if not hdr or len(hdr) < 2:
+            return None
+        opcode = hdr[0] & 0x0F
+        masked = (hdr[1] & 0x80) != 0
+        length = hdr[1] & 0x7F
+        if length == 126:
+            ext = sock.recv(2)
+            if len(ext) < 2:
+                return None
+            length = struct.unpack("!H", ext)[0]
+        elif length == 127:
+            ext = sock.recv(8)
+            if len(ext) < 8:
+                return None
+            length = struct.unpack("!Q", ext)[0]
+        mask = b""
+        if masked:
+            mask = sock.recv(4)
+            if len(mask) < 4:
+                return None
+        data = b""
+        while len(data) < length:
+            chunk = sock.recv(length - len(data))
+            if not chunk:
+                return None
+            data += chunk
+        if masked:
+            data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        if opcode == 0x8:  # close
+            return None
+        if opcode == 0x9:  # ping → pong
+            # echo pong
+            try:
+                sock.sendall(bytes([0x8A, len(data)]) + data)
+            except OSError:
+                return None
+            return ""
+        if opcode != 0x1:  # only text
+            return ""
+        return data.decode("utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+class _WsClient:
+    __slots__ = ("sock",)
+
+    def __init__(self, sock):
+        self.sock = sock
+
+    def send_dict(self, payload: dict) -> None:
+        _ws_send_text(self.sock, json.dumps(payload))
+
+
+def broadcast_ws(payload: dict) -> int:
+    """Push JSON to all connected TFA clients. Returns number of successful sends."""
+    dead: list = []
+    sent = 0
+    with _ws_lock:
+        clients = list(_ws_clients)
+    for client in clients:
+        try:
+            client.send_dict(payload)
+            sent += 1
+        except OSError:
+            dead.append(client)
+    if dead:
+        with _ws_lock:
+            for client in dead:
+                _ws_clients.discard(client)
+                try:
+                    client.sock.close()
+                except OSError:
+                    pass
+    return sent
 
 
 def inbox_dir() -> Path:
@@ -170,10 +280,10 @@ def write_remove_payload(signal_id: str) -> Optional[Path]:
 
 
 class _BridgeHandler(BaseHTTPRequestHandler):
-    # Quiet by default — health/removals poll every few seconds
+    # Quiet by default — health/removals are legacy; WS is preferred
     def log_message(self, fmt: str, *args) -> None:
         msg = fmt % args if args else fmt
-        if " /health " in msg or " /removals " in msg:
+        if " /health " in msg or " /removals " in msg or " /ws" in msg:
             return
         logger.debug("bridge http: %s", msg)
 
@@ -224,22 +334,97 @@ class _BridgeHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = urlparse(self.path).path
+        if path == "/ws" and self.headers.get("Upgrade", "").lower() == "websocket":
+            self._handle_websocket()
+            return
         if path in ("/", "/health"):
+            with _ws_lock:
+                n_ws = len(_ws_clients)
             self._send(
                 200,
                 {
                     "ok": True,
                     "inbox": str(inbox_dir()),
                     "port": BRIDGE_PORT,
+                    "ws": f"ws://{BRIDGE_HOST}:{BRIDGE_PORT}/ws",
+                    "clients": n_ws,
                 },
             )
             return
         if path == "/removals":
-            # Extension polls this so TF Clear/Archive stays in sync with popup storage
+            # Legacy poll fallback (WS push is preferred)
             ids = drain_extension_removals()
             self._send(200, {"ok": True, "ids": ids})
             return
         self._send(404, {"ok": False, "error": "not found"})
+
+    def _handle_websocket(self) -> None:
+        key = self.headers.get("Sec-WebSocket-Key", "").strip()
+        if not key:
+            self.send_error(400, "Missing Sec-WebSocket-Key")
+            return
+        try:
+            self.send_response(101, "Switching Protocols")
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", _ws_accept_key(key))
+            self.end_headers()
+        except OSError:
+            return
+
+        sock = self.connection
+        client = _WsClient(sock)
+        with _ws_lock:
+            _ws_clients.add(client)
+        logger.info("TFA WebSocket connected (%s client(s))", len(_ws_clients))
+
+        try:
+            pending = drain_extension_removals()
+            client.send_dict({"type": "hello", "ok": True})
+            if pending:
+                client.send_dict({"type": "remove", "ids": pending})
+
+            while True:
+                raw = _ws_recv_text(sock)
+                if raw is None:
+                    break
+                if not raw:
+                    continue
+                try:
+                    msg = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                kind = str(msg.get("type") or "")
+                if kind == "ping":
+                    client.send_dict({"type": "pong"})
+                elif kind == "signal":
+                    written = write_signal_payload(msg)
+                    client.send_dict(
+                        {
+                            "type": "signalAck",
+                            "ok": bool(written),
+                            "id": msg.get("id"),
+                            "path": str(written) if written else None,
+                        }
+                    )
+                elif kind == "remove":
+                    sid = str(msg.get("id") or "").strip()
+                    written = write_remove_payload(sid) if sid else None
+                    client.send_dict(
+                        {"type": "removeAck", "ok": bool(written), "id": sid}
+                    )
+        except OSError:
+            pass
+        finally:
+            with _ws_lock:
+                _ws_clients.discard(client)
+            try:
+                sock.close()
+            except OSError:
+                pass
+            logger.info("TFA WebSocket disconnected (%s client(s))", len(_ws_clients))
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
@@ -268,8 +453,11 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         self._send(404, {"ok": False, "error": "not found"})
 
 
-class _BridgeServer(HTTPServer):
-    """HTTPServer that ignores client disconnects (WinError 10053)."""
+class _BridgeServer(ThreadingMixIn, HTTPServer):
+    """Threaded so WebSocket clients don't block HTTP. File IO uses locks."""
+
+    daemon_threads = True
+    allow_reuse_address = True
 
     def handle_error(self, request, client_address) -> None:
         import sys
@@ -285,14 +473,13 @@ class _BridgeServer(HTTPServer):
 
 
 def start_bridge_server() -> str:
-    """Start localhost inbox writer on one background thread (no per-request threads)."""
+    """Start localhost HTTP + WebSocket bridge on a background thread."""
     global _http_server, _http_thread
     inbox_dir()
     if _http_server is not None:
         return bridge_url()
 
     try:
-        # Single-threaded server: avoids WinError 32 from concurrent writes
         server = _BridgeServer((BRIDGE_HOST, BRIDGE_PORT), _BridgeHandler)
     except OSError as e:
         logger.error(
@@ -311,7 +498,7 @@ def start_bridge_server() -> str:
     )
     _http_thread.start()
     logger.info(
-        "Extension bridge listening on %s (inbox=%s)",
+        "Extension bridge listening on %s (ws=/ws, inbox=%s)",
         bridge_url(),
         inbox_dir(),
     )
@@ -674,17 +861,85 @@ def delete_from_archive(signal_id: str) -> bool:
     return True
 
 
+def tfa_removals_path() -> Path:
+    """Persisted TF→TFA clear queue (survives Ticket Factory exit)."""
+    return inbox_dir() / "tfa_removals.json"
+
+
+def _read_tfa_removals_file() -> List[str]:
+    path = tfa_removals_path()
+    if not path.is_file():
+        return []
+    data = _read_json(path)
+    if not data:
+        return []
+    raw = data.get("ids")
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        sid = str(item or "").strip()
+        if sid and sid not in seen:
+            seen.add(sid)
+            out.append(sid)
+    return out
+
+
+def _write_tfa_removals_file(ids: List[str]) -> None:
+    path = tfa_removals_path()
+    if not ids:
+        _safe_unlink(path)
+        return
+    _write_json_file(path, {"ids": list(ids)})
+
+
 def queue_extension_removal(*signal_ids: str) -> None:
-    """Tell TFA popup/storage to drop these ids (polled via GET /removals)."""
+    """Push clears to TFA over WebSocket; persist so they survive if TFA is offline."""
+    global _extension_removal_queue
+    new_ids: list[str] = []
     with _removal_lock:
+        merged = _read_tfa_removals_file()
+        for sid in _extension_removal_queue:
+            if sid not in merged:
+                merged.append(sid)
         for raw in signal_ids:
             sid = str(raw or "").strip()
-            if sid and sid not in _extension_removal_queue:
-                _extension_removal_queue.append(sid)
+            if sid and sid not in merged:
+                merged.append(sid)
+                new_ids.append(sid)
+        _extension_removal_queue = list(merged)
+        _write_tfa_removals_file(merged)
+
+    if not new_ids:
+        return
+
+    sent = broadcast_ws({"type": "remove", "ids": new_ids})
+    logger.info(
+        "Queued %s id(s) for TFA clear (ws_clients_notified=%s, pending=%s)",
+        len(new_ids),
+        sent,
+        len(new_ids) if sent == 0 else 0,
+    )
+    if sent > 0:
+        # Live TFA got the push — drop from durable queue
+        drop = set(new_ids)
+        with _removal_lock:
+            left = [x for x in _read_tfa_removals_file() if x not in drop]
+            _extension_removal_queue = [
+                x for x in _extension_removal_queue if x not in drop
+            ]
+            _write_tfa_removals_file(left)
 
 
 def drain_extension_removals() -> List[str]:
+    """Return pending TF→TFA removals and clear the durable queue."""
+    global _extension_removal_queue
     with _removal_lock:
-        ids = list(_extension_removal_queue)
-        _extension_removal_queue.clear()
-        return ids
+        merged = _read_tfa_removals_file()
+        for sid in _extension_removal_queue:
+            if sid not in merged:
+                merged.append(sid)
+        _extension_removal_queue = []
+        _write_tfa_removals_file([])
+        return merged

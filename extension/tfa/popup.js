@@ -168,7 +168,11 @@ browser.storage.onChanged.addListener((changes, area) => {
 
 loadSignals();
 
-// Wake SW + push any pending signals to Ticket Factory immediately
-browser.runtime.sendMessage({ type: "syncNow" }, () => {
-  void browser.runtime.lastError;
-});
+function syncNow() {
+  browser.runtime.sendMessage({ type: "syncNow" }, () => {
+    void browser.runtime.lastError;
+  });
+}
+
+// One sync when the popup opens (periodic sync is in content/background)
+syncNow();

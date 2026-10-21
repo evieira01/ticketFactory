@@ -1,14 +1,17 @@
 if (typeof browser === "undefined") var browser = chrome;
 
-// Ticket Factory local bridge. Signals live in chrome.storage always;
-// each id is POSTed once (syncedSignalIds survives service-worker restarts).
+// Ticket Factory local bridge via WebSocket (push clears) + HTTP fallback.
 const BRIDGE = "http://127.0.0.1:8765";
-const POLL_MS = 5000;
+const WS_URL = "ws://127.0.0.1:8765/ws";
+const RECONNECT_MS = 3000;
 
 let signals = [];
 let applyingRemoteRemovals = false;
 let bridgeOnline = false;
-let tickBusy = false;
+let socket = null;
+let reconnectTimer = null;
+let connectInflight = false;
+const pendingAcks = new Map(); // id -> {resolve, reject, timer}
 
 function updateBadge() {
   const n = Array.isArray(signals) ? signals.length : 0;
@@ -63,6 +66,34 @@ function postBridge(path, payload) {
   });
 }
 
+function wsSend(obj) {
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    throw new Error("WebSocket not connected");
+  }
+  socket.send(JSON.stringify(obj));
+}
+
+function waitAck(id, timeoutMs) {
+  const sid = String(id);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingAcks.delete(sid);
+      reject(new Error("ack timeout"));
+    }, timeoutMs || 5000);
+    pendingAcks.set(sid, { resolve, reject, timer });
+  });
+}
+
+function resolveAck(msg) {
+  const sid = String(msg.id || "");
+  const pending = pendingAcks.get(sid);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pendingAcks.delete(sid);
+  if (msg.ok) pending.resolve(msg);
+  else pending.reject(new Error("bridge rejected"));
+}
+
 const writeInflight = new Set();
 
 async function writeSignalFile(signal) {
@@ -72,13 +103,20 @@ async function writeSignalFile(signal) {
   if (synced.has(sid) || writeInflight.has(sid)) return;
   writeInflight.add(sid);
   try {
-    await postBridge("/signal", {
+    const payload = {
+      type: "signal",
       id: signal.id,
       name: signal.name || "Unknown",
       number: signal.number || null,
       time: signal.time || "",
       capturedAt: signal.capturedAt || new Date().toISOString(),
-    });
+    };
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      wsSend(payload);
+      await waitAck(sid, 5000);
+    } else {
+      await postBridge("/signal", payload);
+    }
     await addSyncedId(sid);
   } finally {
     writeInflight.delete(sid);
@@ -88,7 +126,13 @@ async function writeSignalFile(signal) {
 async function removeSignalBridge(id) {
   if (!id) return;
   await removeSyncedId(id);
-  await postBridge("/remove", { id });
+  const sid = String(id);
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    wsSend({ type: "remove", id: sid });
+    await waitAck(sid, 5000);
+  } else {
+    await postBridge("/remove", { id: sid });
+  }
 }
 
 async function queuePendingRemoval(id) {
@@ -156,23 +200,6 @@ async function pushUnsyncedSignals() {
   }
 }
 
-async function checkBridgeAndBroadcast() {
-  let up = false;
-  try {
-    const res = await fetch(`${BRIDGE}/health`);
-    up = res.ok;
-  } catch (e) {
-    up = false;
-  }
-
-  bridgeOnline = up;
-  if (!up) return;
-
-  // Removals first (deleted in extension), then only never-synced survivors
-  await flushPendingRemovals();
-  await pushUnsyncedSignals();
-}
-
 function syncInboxFromStorageChange(oldList, newList) {
   if (applyingRemoteRemovals) return;
 
@@ -223,27 +250,92 @@ function applyRemoteRemovals(ids) {
   });
 }
 
-function pollTicketFactoryRemovals() {
-  if (!bridgeOnline) return;
-  fetch(`${BRIDGE}/removals`)
-    .then(async (res) => {
-      if (!res.ok) return;
-      const data = await res.json().catch(() => ({}));
-      if (data && Array.isArray(data.ids) && data.ids.length) {
-        applyRemoteRemovals(data.ids);
-      }
-    })
-    .catch(() => {});
+function scheduleReconnect() {
+  if (reconnectTimer) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connectWs();
+  }, RECONNECT_MS);
 }
 
-async function tick() {
-  if (tickBusy) return;
-  tickBusy = true;
+function connectWs() {
+  if (connectInflight) return;
+  if (
+    socket &&
+    (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)
+  ) {
+    return;
+  }
+  connectInflight = true;
+  let ws;
   try {
-    await checkBridgeAndBroadcast();
-    pollTicketFactoryRemovals();
-  } finally {
-    tickBusy = false;
+    ws = new WebSocket(WS_URL);
+  } catch (e) {
+    connectInflight = false;
+    bridgeOnline = false;
+    scheduleReconnect();
+    return;
+  }
+  socket = ws;
+
+  ws.onopen = () => {
+    connectInflight = false;
+    bridgeOnline = true;
+    console.log("[TFA] WebSocket connected to Ticket Factory");
+    try {
+      wsSend({ type: "ping" });
+    } catch (e) {
+      /* ignore */
+    }
+    flushPendingRemovals().then(() => pushUnsyncedSignals()).catch(() => {});
+  };
+
+  ws.onmessage = (event) => {
+    let msg;
+    try {
+      msg = JSON.parse(event.data);
+    } catch (e) {
+      return;
+    }
+    if (!msg || typeof msg !== "object") return;
+    const kind = String(msg.type || "");
+    if (kind === "hello") {
+      bridgeOnline = true;
+      return;
+    }
+    if (kind === "remove" && Array.isArray(msg.ids)) {
+      applyRemoteRemovals(msg.ids);
+      return;
+    }
+    if (kind === "signalAck" || kind === "removeAck") {
+      resolveAck(msg);
+      return;
+    }
+    if (kind === "pong") return;
+  };
+
+  ws.onclose = () => {
+    connectInflight = false;
+    bridgeOnline = false;
+    socket = null;
+    scheduleReconnect();
+  };
+
+  ws.onerror = () => {
+    // onclose will schedule reconnect
+    try {
+      ws.close();
+    } catch (e) {
+      /* ignore */
+    }
+  };
+}
+
+async function syncNow() {
+  connectWs();
+  if (bridgeOnline) {
+    await flushPendingRemovals();
+    await pushUnsyncedSignals();
   }
 }
 
@@ -266,13 +358,14 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || !message.type) return;
 
   if (message.type === "syncNow") {
-    tick()
-      .then(() => sendResponse({ ok: true }))
+    syncNow()
+      .then(() => sendResponse({ ok: true, ws: bridgeOnline }))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;
   }
 
   if (message.type === "signalCaptured") {
+    connectWs();
     writeSignalFile(message.signal)
       .then((data) => sendResponse({ ok: true, data }))
       .catch((err) => {
@@ -307,17 +400,18 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 });
 
-// setInterval dies when the SW goes "(inactive)". Alarms wake it again.
+// Alarm wakes SW after Chrome parks it; WS reconnects from there
 chrome.alarms.create("tfa-tick", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === "tfa-tick" || alarm.name === "tfassist-tick") tick();
+  if (alarm.name === "tfa-tick" || alarm.name === "tfassist-tick") {
+    connectWs();
+  }
 });
 
-// Also tick on install/startup and when SW wakes for any reason
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create("tfa-tick", { periodInMinutes: 1 });
-  tick();
+  connectWs();
 });
-chrome.runtime.onStartup.addListener(() => tick());
+chrome.runtime.onStartup.addListener(() => connectWs());
 
-tick();
+connectWs();
