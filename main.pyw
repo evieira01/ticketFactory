@@ -2728,38 +2728,42 @@ def _extension_poll_tick():
         return
     _extension_poll_busy = True
     try:
-        result = extension_bridge.poll_inbox(_extension_known_ids())
-    except Exception:
-        logger.exception("Extension inbox poll failed")
-        result = {"added": [], "removed_ids": []}
+        try:
+            result = extension_bridge.poll_inbox(_extension_known_ids())
+        except Exception:
+            logger.exception("Extension inbox poll failed")
+            result = {"added": [], "removed_ids": []}
+
+        changed = False
+        removed = set(result.get("removed_ids") or [])
+        if removed:
+            before = len(extension_signals)
+            for s in list(extension_signals):
+                if str(s.get("id")) in removed:
+                    extension_bridge.archive_signal(s)
+            extension_signals = [
+                s for s in extension_signals if str(s.get("id")) not in removed
+            ]
+            extension_bridge.queue_extension_removal(*removed)
+            changed = changed or len(extension_signals) != before
+        for signal in result.get("added") or []:
+            sid = str(signal.get("id") or "")
+            if not sid:
+                continue
+            # Don't revive a signal we just tombstoned this tick
+            if sid in removed:
+                continue
+            extension_signals = [
+                s for s in extension_signals if str(s.get("id")) != sid
+            ]
+            extension_signals.append(signal)
+            changed = True
+        if changed:
+            extension_signals[:] = extension_bridge.sort_signals(extension_signals)[:50]
+            signals_refresh_list()
+    finally:
         _extension_poll_busy = False
         schedule_next()
-        return
-
-    changed = False
-    removed = set(result.get("removed_ids") or [])
-    if removed:
-        before = len(extension_signals)
-        for s in list(extension_signals):
-            if str(s.get("id")) in removed:
-                extension_bridge.archive_signal(s)
-        extension_signals = [
-            s for s in extension_signals if str(s.get("id")) not in removed
-        ]
-        extension_bridge.queue_extension_removal(*removed)
-        changed = changed or len(extension_signals) != before
-    for signal in result.get("added") or []:
-        sid = str(signal.get("id") or "")
-        if not sid:
-            continue
-        extension_signals = [s for s in extension_signals if str(s.get("id")) != sid]
-        extension_signals.append(signal)
-        changed = True
-    if changed:
-        extension_signals[:] = extension_bridge.sort_signals(extension_signals)[:50]
-        signals_refresh_list()
-    _extension_poll_busy = False
-    schedule_next()
 
 
 def start_extension_inbox_poller():

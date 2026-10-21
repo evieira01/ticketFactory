@@ -127,6 +127,9 @@ function isTakeButton(btn) {
   return buttonLabel(btn) === "TAKE";
 }
 
+/** Serialize storage writes — parallel get/set was dropping signals on rapid TAKEs. */
+let _saveChain = Promise.resolve();
+
 function saveSignal(data, source) {
   if (!data || !data.id) return;
   if (savedGameIds.has(data.id)) {
@@ -150,53 +153,72 @@ function saveSignal(data, source) {
   savedGameIds.add(data.id);
   if (data.ticketId) savedTicketIds.add(String(data.ticketId));
 
-  try {
-    chrome.storage.local.get(["signals"], (result) => {
-      if (chrome.runtime.lastError) {
-        const msg = chrome.runtime.lastError.message || "";
-        error("Storage GET failed:", msg);
-        if (/context invalidated/i.test(msg)) markDead("storage.get");
-        savedGameIds.delete(data.id);
-        return;
-      }
+  const payload = { ...data };
+  const src = source || "unknown";
 
-      const signals = (result.signals || []).filter((s) => s && s.id !== data.id);
-      signals.push(data);
-
-      chrome.storage.local.set({ signals }, () => {
-        if (chrome.runtime.lastError) {
-          const msg = chrome.runtime.lastError.message || "";
-          error("Storage SET failed:", msg);
-          if (/context invalidated/i.test(msg)) markDead("storage.set");
-          savedGameIds.delete(data.id);
-          return;
-        }
-
-        log("Signal saved via", source + ".", "Total:", signals.length, data);
-
-        // Best-effort: wake SW for badge/bridge. Failure is OK — data is already in storage.
-        try {
-          chrome.runtime.sendMessage({ type: "signalCaptured", signal: data }, () => {
-            void chrome.runtime.lastError;
-          });
-        } catch (e) {
-          /* SW asleep / starting — storage already has the signal */
-        }
-
-        // If TF is already open, push within a second (don't wait for alarm)
-        setTimeout(() => {
+  _saveChain = _saveChain
+    .then(
+      () =>
+        new Promise((resolve) => {
           try {
-            flushPendingToBridge();
+            chrome.storage.local.get(["signals"], (result) => {
+              if (chrome.runtime.lastError) {
+                const msg = chrome.runtime.lastError.message || "";
+                error("Storage GET failed:", msg);
+                if (/context invalidated/i.test(msg)) markDead("storage.get");
+                savedGameIds.delete(payload.id);
+                resolve();
+                return;
+              }
+
+              const signals = (result.signals || []).filter(
+                (s) => s && s.id !== payload.id
+              );
+              signals.push(payload);
+
+              chrome.storage.local.set({ signals }, () => {
+                if (chrome.runtime.lastError) {
+                  const msg = chrome.runtime.lastError.message || "";
+                  error("Storage SET failed:", msg);
+                  if (/context invalidated/i.test(msg)) markDead("storage.set");
+                  savedGameIds.delete(payload.id);
+                  resolve();
+                  return;
+                }
+
+                log("Signal saved via", src + ".", "Total:", signals.length, payload);
+
+                try {
+                  chrome.runtime.sendMessage(
+                    { type: "signalCaptured", signal: payload },
+                    () => {
+                      void chrome.runtime.lastError;
+                    }
+                  );
+                } catch (e) {
+                  /* SW asleep — storage already has the signal */
+                }
+
+                setTimeout(() => {
+                  try {
+                    flushPendingToBridge();
+                  } catch (e) {
+                    /* defined below */
+                  }
+                }, 400);
+                resolve();
+              });
+            });
           } catch (e) {
-            /* defined below */
+            savedGameIds.delete(payload.id);
+            error("saveSignal failed:", e);
+            resolve();
           }
-        }, 400);
-      });
+        })
+    )
+    .catch((e) => {
+      error("saveSignal queue error:", e);
     });
-  } catch (e) {
-    savedGameIds.delete(data.id);
-    error("saveSignal failed:", e);
-  }
 }
 
 /* ---------------- TAKE click (primary — only YOUR clicks) ---------------- */

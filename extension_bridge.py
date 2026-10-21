@@ -446,15 +446,24 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
             m = _SIGNAL_RE.match(path.name)
             data = _read_json(path)
             if not data:
-                _safe_unlink(path)
+                # Leave file for next poll — may be mid-write; only drop empty stubs
+                try:
+                    if path.is_file() and path.stat().st_size == 0:
+                        _safe_unlink(path)
+                except OSError:
+                    pass
                 continue
             sid = str(data.get("id") or (m.group(1) if m else "")).strip()
             if not sid:
                 _safe_unlink(path)
                 continue
-            if sid in known or sid in removed_ids:
+            # Tombstone wins for this poll cycle only
+            if sid in removed_ids:
+                logger.debug("Inbox signal skipped (removed this poll): %s", sid)
                 dest = processed_dir() / path.name
                 try:
+                    if dest.exists():
+                        dest.unlink()
                     shutil.move(str(path), str(dest))
                 except OSError:
                     _safe_unlink(path)
@@ -466,6 +475,9 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
                 "time": str(data.get("time") or ""),
                 "capturedAt": str(data.get("capturedAt") or ""),
             }
+            # Always upsert — never drop a written signal just because id was already known
+            # (known-skip previously caused re-broadcasts to vanish after Clear/restore races)
+            already = sid in known
             added.append(signal)
             known.add(sid)
             dest = processed_dir() / path.name
@@ -475,13 +487,22 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
                 shutil.move(str(path), str(dest))
             except OSError as e:
                 logger.warning("Could not move %s to processed: %s", path, e)
-            logger.info(
-                "Extension signal ingested: table=%s id=%s name=%s time=%s",
-                signal.get("number"),
-                sid,
-                signal.get("name"),
-                signal.get("time"),
-            )
+            if already:
+                logger.info(
+                    "Extension signal refreshed: table=%s id=%s name=%s time=%s",
+                    signal.get("number"),
+                    sid,
+                    signal.get("name"),
+                    signal.get("time"),
+                )
+            else:
+                logger.info(
+                    "Extension signal ingested: table=%s id=%s name=%s time=%s",
+                    signal.get("number"),
+                    sid,
+                    signal.get("name"),
+                    signal.get("time"),
+                )
 
         return {"added": added, "removed_ids": removed_ids}
 
