@@ -89,6 +89,8 @@ def save_active_signals(signals: List[dict]) -> None:
 
 def load_active_signals() -> List[dict]:
     path = active_signals_path()
+    if not path.is_file():
+        return []
     data = _read_json(path)
     if not data:
         return []
@@ -177,14 +179,22 @@ class _BridgeHandler(BaseHTTPRequestHandler):
 
     def _send(self, code: int, payload: dict) -> None:
         body = json.dumps(payload).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.end_headers()
+            self.wfile.write(body)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            # Client (extension) closed early — normal on health polls
+            return
+        except OSError as e:
+            if getattr(e, "winerror", None) in (10053, 10054):
+                return
+            raise
 
     def _read_json(self) -> Optional[dict]:
         try:
@@ -199,11 +209,18 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             return None
 
     def do_OPTIONS(self) -> None:
-        self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.end_headers()
+        try:
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.end_headers()
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            return
+        except OSError as e:
+            if getattr(e, "winerror", None) in (10053, 10054):
+                return
+            raise
 
     def do_GET(self) -> None:
         path = urlparse(self.path).path
@@ -251,6 +268,22 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         self._send(404, {"ok": False, "error": "not found"})
 
 
+class _BridgeServer(HTTPServer):
+    """HTTPServer that ignores client disconnects (WinError 10053)."""
+
+    def handle_error(self, request, client_address) -> None:
+        import sys
+
+        exc = sys.exc_info()[1]
+        if isinstance(
+            exc, (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)
+        ):
+            return
+        if isinstance(exc, OSError) and getattr(exc, "winerror", None) in (10053, 10054):
+            return
+        super().handle_error(request, client_address)
+
+
 def start_bridge_server() -> str:
     """Start localhost inbox writer on one background thread (no per-request threads)."""
     global _http_server, _http_thread
@@ -260,7 +293,7 @@ def start_bridge_server() -> str:
 
     try:
         # Single-threaded server: avoids WinError 32 from concurrent writes
-        server = HTTPServer((BRIDGE_HOST, BRIDGE_PORT), _BridgeHandler)
+        server = _BridgeServer((BRIDGE_HOST, BRIDGE_PORT), _BridgeHandler)
     except OSError as e:
         logger.error(
             "Could not bind extension bridge on %s:%s: %s",
