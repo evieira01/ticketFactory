@@ -78,7 +78,7 @@ Unpacked extension in [`extension/tfassist`](extension/tfassist) captures **TAKE
 * **Bridge:** each TAKE (assigned to your BO profile) POSTs to Ticket Factory’s local bridge (`http://127.0.0.1:8765`), which writes `Documents\factory\inbox\signal_<gameId>.json`. Ticket Factory polls that folder onto the **Signals** screen.
 * **Clear** moves all active signals into `Documents\factory\inbox\archive.jsonl` and syncs the tfassist popup. **Archive** opens a dialog (by date/time) with **Revert** / **Delete**. Rows older than **3 days** are purged when Ticket Factory starts. Double-click a row to open GAT.
 * Lists are sorted by the signal’s own `time` from backoffice, newest first.
-* **Ticket Factory must be running** for inbox files to be written; the popup list still works from extension storage alone.
+* TAKE is always saved in the extension. If Ticket Factory is closed, tfassist keeps them and **broadcasts** to `Documents\factory\inbox` when TF opens (unless you deleted them in the popup first).
 
 ---
 

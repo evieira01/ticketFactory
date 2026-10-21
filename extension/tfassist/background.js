@@ -1,11 +1,15 @@
 if (typeof browser === "undefined") var browser = chrome;
 
-// Ticket Factory writes files under Documents/factory/inbox via this local bridge.
+// Ticket Factory local bridge. Signals live in chrome.storage always;
+// files are pushed when the bridge is reachable (TF open).
 const BRIDGE = "http://127.0.0.1:8765";
 
 let signals = [];
 /** When true, storage changes came from TF sync — don't POST /remove back. */
 let applyingRemoteRemovals = false;
+let bridgeOnline = false;
+/** After offline capture / failed writes, push full storage once TF is back. */
+let needsFullPush = true;
 
 function updateBadge() {
   const n = Array.isArray(signals) ? signals.length : 0;
@@ -43,24 +47,105 @@ function removeSignalBridge(id) {
   return postBridge("/remove", { id });
 }
 
+function queuePendingRemoval(id) {
+  if (!id) return;
+  browser.storage.local.get(["pendingRemovals"], (result) => {
+    const pending = Array.isArray(result.pendingRemovals) ? result.pendingRemovals.slice() : [];
+    const sid = String(id);
+    if (!pending.includes(sid)) pending.push(sid);
+    browser.storage.local.set({ pendingRemovals: pending });
+  });
+}
+
+function flushPendingRemovals() {
+  return new Promise((resolve) => {
+    browser.storage.local.get(["pendingRemovals"], async (result) => {
+      const pending = Array.isArray(result.pendingRemovals) ? result.pendingRemovals : [];
+      if (!pending.length) {
+        resolve();
+        return;
+      }
+      const still = [];
+      for (const id of pending) {
+        try {
+          await removeSignalBridge(id);
+        } catch (e) {
+          still.push(id);
+        }
+      }
+      browser.storage.local.set({ pendingRemovals: still }, () => resolve());
+    });
+  });
+}
+
+function pushAllStoredSignals() {
+  return new Promise((resolve) => {
+    browser.storage.local.get(["signals"], async (result) => {
+      const list = Array.isArray(result.signals) ? result.signals : [];
+      let failed = false;
+      for (const signal of list) {
+        try {
+          await writeSignalFile(signal);
+        } catch (e) {
+          failed = true;
+        }
+      }
+      if (failed) needsFullPush = true;
+      else if (list.length) {
+        console.log("[tfassist] broadcast", list.length, "signal(s) to Ticket Factory");
+      }
+      resolve();
+    });
+  });
+}
+
+async function checkBridgeAndBroadcast() {
+  let up = false;
+  try {
+    const res = await fetch(`${BRIDGE}/health`);
+    up = res.ok;
+  } catch (e) {
+    up = false;
+  }
+
+  const cameOnline = up && !bridgeOnline;
+  bridgeOnline = up;
+
+  if (!up) {
+    needsFullPush = true;
+    return;
+  }
+
+  // Removals first (deleted in extension while TF was closed), then push survivors
+  await flushPendingRemovals();
+
+  if (cameOnline || needsFullPush) {
+    needsFullPush = false;
+    await pushAllStoredSignals();
+  }
+}
+
 function syncInboxFromStorageChange(oldList, newList) {
   if (applyingRemoteRemovals) return;
 
   const prev = Array.isArray(oldList) ? oldList : [];
   const next = Array.isArray(newList) ? newList : [];
-  const prevById = new Map(prev.filter((s) => s && s.id).map((s) => [s.id, s]));
-  const nextById = new Map(next.filter((s) => s && s.id).map((s) => [s.id, s]));
+  const prevById = new Map(prev.filter((s) => s && s.id).map((s) => [String(s.id), s]));
+  const nextById = new Map(next.filter((s) => s && s.id).map((s) => [String(s.id), s]));
 
   for (const [id, signal] of nextById) {
     if (!prevById.has(id)) {
-      writeSignalFile(signal).catch((err) => {
-        console.warn("[tfassist] bridge write failed (is Ticket Factory running?)", err);
+      writeSignalFile(signal).catch(() => {
+        needsFullPush = true;
+        console.warn("[tfassist] TF not reachable — signal kept in extension, will broadcast when TF opens");
       });
     }
   }
   for (const id of prevById.keys()) {
     if (!nextById.has(id)) {
-      removeSignalBridge(id).catch(() => {});
+      removeSignalBridge(id).catch(() => {
+        queuePendingRemoval(id);
+      });
     }
   }
 }
@@ -86,6 +171,7 @@ function applyRemoteRemovals(ids) {
 }
 
 function pollTicketFactoryRemovals() {
+  if (!bridgeOnline) return;
   fetch(`${BRIDGE}/removals`)
     .then(async (res) => {
       if (!res.ok) return;
@@ -94,9 +180,7 @@ function pollTicketFactoryRemovals() {
         applyRemoteRemovals(data.ids);
       }
     })
-    .catch(() => {
-      /* Ticket Factory not running */
-    });
+    .catch(() => {});
 }
 
 browser.storage.onChanged.addListener((changes, area) => {
@@ -112,34 +196,49 @@ browser.storage.onChanged.addListener((changes, area) => {
 browser.storage.local.get(["signals"], (result) => {
   signals = result.signals || [];
   updateBadge();
+  needsFullPush = true;
 });
 
 browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || !message.type) return;
 
   if (message.type === "signalCaptured") {
+    // Always stored by content script first; try bridge now, retry when TF opens
     writeSignalFile(message.signal)
       .then((data) => sendResponse({ ok: true, data }))
-      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+      .catch((err) => {
+        needsFullPush = true;
+        sendResponse({ ok: false, queued: true, error: String(err) });
+      });
     return true;
   }
 
   if (message.type === "removeSignal") {
     removeSignalBridge(message.id)
       .then(() => sendResponse({ ok: true }))
-      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+      .catch((err) => {
+        queuePendingRemoval(message.id);
+        sendResponse({ ok: false, queued: true, error: String(err) });
+      });
     return true;
   }
 
   if (message.type === "clearAllSignals") {
     const ids = Array.isArray(message.ids) ? message.ids : [];
-    Promise.all(ids.map((id) => removeSignalBridge(id)))
+    Promise.all(
+      ids.map((id) =>
+        removeSignalBridge(id).catch(() => {
+          queuePendingRemoval(id);
+        })
+      )
+    )
       .then(() => sendResponse({ ok: true }))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;
   }
 });
 
-// Keep popup list in sync when Ticket Factory Clears / archives
-setInterval(pollTicketFactoryRemovals, 2000);
-pollTicketFactoryRemovals();
+setInterval(() => {
+  checkBridgeAndBroadcast().then(() => pollTicketFactoryRemovals());
+}, 2000);
+checkBridgeAndBroadcast();
