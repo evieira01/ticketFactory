@@ -82,6 +82,7 @@ divide_refunds_frame = ctk.CTkFrame(root, fg_color="transparent")
 kibana_frame = ctk.CTkFrame(root, fg_color="transparent")
 description_copy_frame = ctk.CTkFrame(root, fg_color="transparent")
 signals_frame = ctk.CTkFrame(root, fg_color="transparent")
+game_frame = ctk.CTkFrame(root, fg_color="transparent")
 
 menu_frame.pack(expand=True, fill="both")
 
@@ -395,6 +396,7 @@ def _hide_all_screens():
     kibana_frame.pack_forget()
     description_copy_frame.pack_forget()
     signals_frame.pack_forget()
+    game_frame.pack_forget()
 
 
 def show_menu():
@@ -442,6 +444,13 @@ def show_signals():
     signals_frame.pack(expand=True, fill="both")
     root.geometry("420x520")
     signals_refresh_list()
+
+
+def show_game():
+    logger.info("Button pressed: Game")
+    _hide_all_screens()
+    game_frame.pack(expand=True, fill="both")
+    root.geometry("420x560")
 
 
 back_button = ctk.CTkButton(top_frame, text="Back", width=80, command=show_menu)
@@ -1549,7 +1558,25 @@ menu_subtitle.pack(pady=(0, 6))
 
 ctk.CTkButton(menu_content, text="Payouts", command=show_payouts, **_MENU_BTN).pack(pady=6)
 ctk.CTkButton(menu_content, text="Maintenance", command=show_downtimes, **_MENU_BTN).pack(pady=6)
-ctk.CTkButton(menu_content, text="Signals", command=show_signals, **_MENU_BTN).pack(pady=6)
+
+menu_signals_row = ctk.CTkFrame(menu_content, fg_color="transparent")
+menu_signals_row.pack(pady=6)
+ctk.CTkButton(
+    menu_signals_row,
+    text="Signals",
+    command=show_signals,
+    width=86,
+    height=36,
+    font=ctk.CTkFont(size=14, weight="bold"),
+).pack(side="left", padx=(0, 8))
+ctk.CTkButton(
+    menu_signals_row,
+    text="Game",
+    command=show_game,
+    width=86,
+    height=36,
+    font=ctk.CTkFont(size=14, weight="bold"),
+).pack(side="left")
 
 menu_tools_row = ctk.CTkFrame(menu_content, fg_color="transparent")
 menu_tools_row.pack(pady=6)
@@ -1591,6 +1618,184 @@ descriptioncopy.build_description_copy_ui(description_copy_content, root)
 
 # ------------------ KIBANA FILTERS SCREEN LAYOUT ------------------ #
 kibana_ui = kibana.build_kibana_ui(kibana_frame, root, on_back=show_menu)
+
+
+# ------------------ GAME SCREEN ------------------ #
+GAME_ISSUE_TYPES = [
+    "Visual",
+    "Audio",
+    "Gameplay",
+    "Stuck game",
+    "Other",
+]
+
+game_image_paths = []  # absolute paths from drag-drop / browse
+
+game_outer = ctk.CTkFrame(game_frame, fg_color="transparent")
+game_outer.pack(expand=True, fill="both", padx=16, pady=12)
+
+game_top = ctk.CTkFrame(game_outer, fg_color="transparent")
+game_top.pack(fill="x", pady=(0, 8))
+ctk.CTkLabel(
+    game_top,
+    text="Game",
+    font=ctk.CTkFont(size=20, weight="bold"),
+).pack(side="left")
+ctk.CTkButton(game_top, text="Back", width=80, command=show_menu).pack(side="right")
+
+ctk.CTkLabel(
+    game_outer,
+    text="Start Time (YYYY-MM-DD HH:MM)",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="w", pady=(4, 2))
+game_start_entry = ctk.CTkEntry(game_outer, width=280)
+game_start_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
+game_start_entry.pack(anchor="w", pady=(0, 10))
+
+ctk.CTkLabel(
+    game_outer,
+    text="End Time (YYYY-MM-DD HH:MM)",
+    font=ctk.CTkFont(weight="bold"),
+).pack(anchor="w", pady=(0, 2))
+game_end_entry = ctk.CTkEntry(game_outer, width=280)
+game_end_entry.insert(0, datetime.now().strftime("%Y-%m-%d %H:%M"))
+game_end_entry.pack(anchor="w", pady=(0, 10))
+
+ctk.CTkLabel(game_outer, text="Issue type", font=ctk.CTkFont(weight="bold")).pack(
+    anchor="w", pady=(0, 2)
+)
+game_issue_var = ctk.StringVar(value=GAME_ISSUE_TYPES[0])
+game_issue_menu = ctk.CTkOptionMenu(
+    game_outer,
+    width=280,
+    variable=game_issue_var,
+    values=GAME_ISSUE_TYPES,
+)
+game_issue_menu.pack(anchor="w", pady=(0, 10))
+
+ctk.CTkLabel(game_outer, text="Images", font=ctk.CTkFont(weight="bold")).pack(
+    anchor="w", pady=(0, 2)
+)
+
+game_drop_zone = ctk.CTkFrame(
+    game_outer,
+    fg_color=("gray85", "gray25"),
+    corner_radius=8,
+    border_width=1,
+    border_color=("gray65", "gray40"),
+    height=110,
+)
+game_drop_zone.pack(fill="x", pady=(0, 6))
+game_drop_zone.pack_propagate(False)
+
+game_drop_hint = ctk.CTkLabel(
+    game_drop_zone,
+    text="Drop images here\nor click to browse",
+    font=ctk.CTkFont(size=12),
+    text_color=("gray40", "gray60"),
+    justify="center",
+)
+game_drop_hint.pack(expand=True)
+
+game_paths_box = ctk.CTkTextbox(game_outer, width=380, height=90, font=ctk.CTkFont(family="Consolas", size=11))
+game_paths_box.pack(fill="x", pady=(0, 10))
+game_paths_box.insert("1.0", "(no images)")
+game_paths_box.configure(state="disabled")
+
+
+def _game_refresh_paths_display():
+    game_paths_box.configure(state="normal")
+    game_paths_box.delete("1.0", "end")
+    if not game_image_paths:
+        game_paths_box.insert("1.0", "(no images)")
+    else:
+        game_paths_box.insert("1.0", "\n".join(game_image_paths))
+    game_paths_box.configure(state="disabled")
+
+
+def _game_add_image_paths(paths):
+    """Accept multiple image paths; store absolute paths; print each."""
+    added = 0
+    for raw in paths or []:
+        if isinstance(raw, (bytes, bytearray)):
+            try:
+                raw = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                raw = raw.decode("mbcs", errors="replace")
+        path = os.path.abspath(str(raw).strip().strip('"'))
+        if not path or not os.path.isfile(path):
+            continue
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff"}:
+            continue
+        if path not in game_image_paths:
+            game_image_paths.append(path)
+            print(path)
+            logger.info("Game image added: %s", path)
+            added += 1
+    if added:
+        _game_refresh_paths_display()
+
+
+def _game_browse_images(event=None):
+    paths = filedialog.askopenfilenames(
+        parent=root,
+        title="Select images",
+        filetypes=[
+            ("Images", "*.png *.jpg *.jpeg *.gif *.bmp *.webp *.tif *.tiff"),
+            ("All files", "*.*"),
+        ],
+    )
+    if paths:
+        _game_add_image_paths(paths)
+
+
+def _game_on_drop(files):
+    _game_add_image_paths(files)
+
+
+game_drop_zone.bind("<Button-1>", _game_browse_images)
+game_drop_hint.bind("<Button-1>", _game_browse_images)
+
+try:
+    import windnd
+
+    windnd.hook_dropfiles(game_drop_zone, func=_game_on_drop)
+    windnd.hook_dropfiles(game_paths_box, func=_game_on_drop)
+except Exception:
+    game_drop_hint.configure(text="Click to browse images\n(drag-drop needs: pip install windnd)")
+
+
+def game_create_ticket():
+    logger.info("Button pressed: Create Ticket (Game)")
+    start_time = game_start_entry.get().strip()
+    end_time = game_end_entry.get().strip()
+    issue_type = game_issue_var.get()
+    images = list(game_image_paths)
+
+    payload = {
+        "start_time": start_time,
+        "end_time": end_time,
+        "issue_type": issue_type,
+        "images": images,
+    }
+    print(payload)
+    logger.info("Game create ticket inputs: %s", payload)
+
+    # Clear all besides start and end time
+    game_issue_var.set(GAME_ISSUE_TYPES[0])
+    game_image_paths.clear()
+    _game_refresh_paths_display()
+
+
+ctk.CTkButton(
+    game_outer,
+    text="Create Ticket",
+    width=160,
+    height=36,
+    font=ctk.CTkFont(size=14, weight="bold"),
+    command=game_create_ticket,
+).pack(anchor="w", pady=(4, 0))
 
 
 # ------------------ SIGNALS SCREEN (extension inbox) ------------------ #
