@@ -70,15 +70,15 @@ Use this to create individual cleaning tickets for multiple tables at once.
 
 ---
 
-## 4. Signal to GAT extension (Chrome)
+## 4. tfassist extension (Chrome)
 
-The unpacked extension in `extension/Signals to GAT` captures **TAKE** on live-casino backoffice and lists signals in a Ticket Factory–style popup.
+Unpacked extension in [`extension/tfassist`](extension/tfassist) captures **TAKE** on live-casino backoffice and lists signals in a Ticket Factory–style popup.
 
-* **Load in Chrome:** `chrome://extensions` → Developer mode → Load unpacked → select `extension/Signals to GAT`.
-* **Bridge:** each TAKE writes `Downloads\TicketFactoryInbox\signal_<gameId>.json`. Ticket Factory polls that folder and lists signals on the **Signals** screen (table, signal name, time — game id is kept but not shown).
-* **Use in Payouts** fills table number, game ID, and best-effort game timestamp. **Remove** (in the app or the extension) deletes only that signal’s data/files.
-* Lists are sorted by the signal’s own timestamp (`time` from backoffice), newest first.
-* Ticket Factory does not need to be running at TAKE time; files wait in the inbox until the app is opened.
+* **Load in Chrome:** `chrome://extensions` → Developer mode → **Load unpacked** → select `extension/tfassist` (remove any old “Signal to GAT” load first).
+* **Bridge:** each TAKE saves to extension storage and writes `Downloads\TicketFactoryInbox\signal_<gameId>.json`. Ticket Factory polls that folder and lists signals on the **Signals** screen (table, signal name, time — game id kept but not shown).
+* **Use in Payouts** fills table / game id / timestamp. **Remove** deletes only that signal’s data/files.
+* Lists are sorted by the signal’s own `time` from backoffice, newest first.
+* Ticket Factory does not need to be running at TAKE time; inbox files wait until the app opens.
 
 ---
 

@@ -9,15 +9,8 @@ const body = document.body;
 function parseSignalTime(value) {
   if (!value) return null;
   const s = String(value).trim();
-  const tryFormats = [
-    s,
-    s.replace(" UTC", "").trim() + " UTC",
-  ];
-  for (const candidate of tryFormats) {
-    const d = Date.parse(candidate);
-    if (!Number.isNaN(d)) return d;
-  }
-  // HH:MM:SS or HH:MM today
+  const d = Date.parse(s);
+  if (!Number.isNaN(d)) return d;
   const m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
   if (m) {
     const now = new Date();
@@ -42,7 +35,7 @@ function sortBySignalTime(signals) {
 }
 
 function updateStatus(count) {
-  statusLine.textContent = `${count} signal${count === 1 ? "" : "s"} · TF inbox`;
+  statusLine.textContent = `${count} signal${count === 1 ? "" : "s"} · Ticket Factory inbox`;
 }
 
 function loadSignals() {
@@ -115,7 +108,7 @@ function removeSignal(id) {
 }
 
 function clearAllSignals() {
-  if (!confirm("Delete all signals from the extension and Ticket Factory inbox?")) {
+  if (!confirm("Delete all signals from tfassist and the Ticket Factory inbox?")) {
     return;
   }
   browser.storage.local.get(["signals"], (result) => {
@@ -149,6 +142,10 @@ clearBtn.addEventListener("click", clearAllSignals);
 
 browser.storage.local.get(["dark"], (result) => {
   applyTheme(result.dark === false);
+});
+
+browser.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.signals) loadSignals();
 });
 
 loadSignals();

@@ -5,7 +5,7 @@ const INBOX_DIR = "TicketFactoryInbox";
 let signals = [];
 
 function updateBadge() {
-  const n = signals.length;
+  const n = Array.isArray(signals) ? signals.length : 0;
   browser.action.setBadgeText({ text: n > 0 ? String(n) : "" });
   browser.action.setBadgeBackgroundColor({ color: "#1f6aa5" });
 }
@@ -22,14 +22,13 @@ function downloadJson(filename, payload) {
 }
 
 function eraseInboxFile(filename) {
-  const needle = `${INBOX_DIR}\\${filename}`.toLowerCase();
-  const needleAlt = `${INBOX_DIR}/${filename}`.toLowerCase();
+  const want = filename.toLowerCase();
   return browser.downloads
     .search({})
     .then((items) => {
       const matches = (items || []).filter((item) => {
         const f = (item.filename || "").toLowerCase().replace(/\//g, "\\");
-        return f.endsWith(needle) || f.endsWith(needleAlt.replace(/\//g, "\\"));
+        return f.endsWith("\\" + want) || f.endsWith("/" + want) || f.endsWith(want);
       });
       return Promise.all(
         matches.map((item) =>
@@ -45,20 +44,18 @@ function eraseInboxFile(filename) {
 
 function writeSignalFile(signal) {
   if (!signal || !signal.id) return Promise.resolve();
-  const payload = {
+  return downloadJson(`signal_${signal.id}.json`, {
     id: signal.id,
     name: signal.name || "Unknown",
     number: signal.number || null,
     time: signal.time || "",
     capturedAt: signal.capturedAt || new Date().toISOString(),
-  };
-  return downloadJson(`signal_${signal.id}.json`, payload);
+  });
 }
 
 function removeSignalBridge(id) {
   if (!id) return Promise.resolve();
   return eraseInboxFile(`signal_${id}.json`)
-    .then(() => eraseInboxFile(`processed\\signal_${id}.json`))
     .catch(() => {})
     .then(() =>
       downloadJson(`remove_${id}.json`, {

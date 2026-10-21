@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Signal to GAT",
-  "version": "1.1",
-  "description": "Capture TAKE signals and send them to Ticket Factory inbox.",
+  "name": "tfassist",
+  "version": "1.2.0",
+  "description": "Ticket Factory assistant — capture TAKE signals into the TF inbox.",
   "permissions": ["storage", "tabs", "downloads"],
   "icons": {
     "128": "icon.png"
@@ -22,11 +22,13 @@
         "https://livecasino-internal.evolutiongaming.com/*",
         "https://livecasino.evo-games.com/*"
       ],
-      "js": ["content.js"]
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": true
     }
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Signal to GAT"
+    "default_title": "tfassist"
   }
 }

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Signal to GAT</title>
+<title>tfassist</title>
 <style>
   :root {
     --bg: #212121;
@@ -14,21 +14,16 @@
     --accent-hover: #2a7fc0;
     --danger: #c0392b;
     --radius: 8px;
-    --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+    --font: "Segoe UI", system-ui, sans-serif;
   }
-
   body.light {
     --bg: #ebebeb;
     --panel: #e6e6e6;
     --border: #b0b0b0;
     --text: #1c1c1e;
     --muted: #5c5c5c;
-    --accent: #1f6aa5;
-    --accent-hover: #185a8c;
   }
-
   * { box-sizing: border-box; }
-
   body {
     margin: 0;
     padding: 12px;
@@ -37,7 +32,6 @@
     background: var(--bg);
     color: var(--text);
   }
-
   .header {
     display: flex;
     align-items: flex-start;
@@ -45,83 +39,56 @@
     gap: 8px;
     margin-bottom: 10px;
   }
-
   .title-block h1 {
     margin: 0;
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 700;
   }
-
   .status {
     margin-top: 3px;
     font-size: 11px;
     color: var(--muted);
   }
-
-  .theme-btn {
-    border: 1px solid var(--border);
-    background: transparent;
-    color: var(--text);
-    font-family: var(--font);
-    font-size: 11px;
-    font-weight: 600;
-    padding: 5px 8px;
-    border-radius: var(--radius);
-    cursor: pointer;
-  }
-  .theme-btn:hover { border-color: var(--accent); color: var(--accent); }
-
-  .toolbar {
-    display: flex;
-    gap: 8px;
-    margin-bottom: 10px;
-  }
-
-  .btn {
+  .theme-btn, .btn {
     font-family: var(--font);
     font-size: 12px;
     font-weight: 600;
     border-radius: var(--radius);
-    padding: 7px 12px;
     cursor: pointer;
-    border: none;
   }
-
-  .btn-primary {
-    background: var(--accent);
-    color: #fff;
+  .theme-btn {
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text);
+    padding: 5px 8px;
   }
-  .btn-primary:hover { background: var(--accent-hover); }
-
+  .theme-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .toolbar { display: flex; gap: 8px; margin-bottom: 10px; }
+  .btn { border: none; padding: 7px 12px; }
   .btn-outline {
     background: transparent;
     color: var(--text);
     border: 1px solid var(--border);
   }
   .btn-outline:hover { border-color: var(--accent); }
-
   #signals-container {
     display: flex;
     flex-direction: column;
     gap: 6px;
     max-height: 420px;
     overflow-y: auto;
-    padding-right: 2px;
   }
-
   #signals-container::-webkit-scrollbar { width: 6px; }
   #signals-container::-webkit-scrollbar-thumb {
     background: var(--border);
     border-radius: 4px;
   }
-
   .empty {
     font-size: 12px;
     color: var(--muted);
-    padding: 16px 4px;
+    padding: 18px 4px;
     text-align: center;
   }
-
   .signal-row {
     display: flex;
     align-items: center;
@@ -137,12 +104,7 @@
     transform: translateY(-1px);
     border-color: var(--accent);
   }
-
-  .signal-main {
-    flex: 1;
-    min-width: 0;
-  }
-
+  .signal-main { flex: 1; min-width: 0; }
   .signal-title {
     font-size: 13px;
     font-weight: 600;
@@ -150,13 +112,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-
   .signal-time {
     margin-top: 2px;
     font-size: 11px;
     color: var(--muted);
   }
-
   .remove-btn {
     border: none;
     background: transparent;
@@ -171,7 +131,6 @@
     color: var(--danger);
     background: rgba(192, 57, 43, 0.12);
   }
-
   .hint {
     margin-top: 10px;
     font-size: 10px;
@@ -183,8 +142,8 @@
 <body>
   <div class="header">
     <div class="title-block">
-      <h1>Signal to GAT</h1>
-      <div class="status" id="status-line">0 signals · TF inbox</div>
+      <h1>tfassist</h1>
+      <div class="status" id="status-line">0 signals · Ticket Factory inbox</div>
     </div>
     <button class="theme-btn" id="theme-toggle" type="button">Light</button>
   </div>
@@ -195,8 +154,8 @@
 
   <div id="signals-container"></div>
   <div class="hint">
-    TAKEs write JSON into Downloads\TicketFactoryInbox for Ticket Factory.
-    Load this folder as an unpacked extension in Chrome.
+    TAKE in backoffice saves here and writes Downloads\TicketFactoryInbox for Ticket Factory.
+    Load unpacked: extension/tfassist
   </div>
 
   <script src="popup.js"></script>
