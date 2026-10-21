@@ -1685,10 +1685,12 @@ def signals_refresh_list():
 
     signals_listbox.delete(0, "end")
     if not extension_signals:
-        signals_status_label.configure(text="Waiting for TAKE from Signal to GAT…")
+        signals_status_label.configure(
+            text="Waiting for assigned signals… · Archive (empty selection) opens restore list"
+        )
         return
     signals_status_label.configure(
-        text=f"{len(extension_signals)} signal(s) · select a row"
+        text=f"{len(extension_signals)} signal(s) · double-click GAT · Archive selected (or open restore)"
     )
     select_idx = None
     for i, signal in enumerate(extension_signals):
@@ -1712,11 +1714,10 @@ def signals_archive_selected():
     """Soft-delete: move to archive.jsonl (kept 3 days) so it can be restored."""
     sig = _signals_selected()
     if not sig:
-        logger.warning("Signals Archive: nothing selected")
-        return
+        return False
     sid = str(sig.get("id") or "").strip()
     if not sid:
-        return
+        return False
     global extension_signals
     extension_bridge.archive_signal(sig)
     extension_signals = [s for s in extension_signals if str(s.get("id")) != sid]
@@ -1724,13 +1725,14 @@ def signals_archive_selected():
     signals_listbox._selected_id = None
     signals_refresh_list()
     logger.info("Extension signal archived from UI: id=%s", sid)
+    return True
 
 
 def signals_open_archive_dialog():
     """Show archived signals (last 3 days) with Restore."""
     entries = extension_bridge.list_archive()
     dialog = ctk.CTkToplevel(root)
-    dialog.title("Archived signals")
+    dialog.title("Archive")
     dialog.geometry("520x360")
     dialog.transient(root)
     dialog.grab_set()
@@ -1805,6 +1807,14 @@ def signals_open_archive_dialog():
     refresh_archive_list()
 
 
+def signals_archive_button():
+    """One Archive control: archive selection, or open restore list if none selected."""
+    if _signals_selected():
+        signals_archive_selected()
+    else:
+        signals_open_archive_dialog()
+
+
 def signals_use_in_payouts():
     sig = _signals_selected()
     if not sig:
@@ -1814,7 +1824,7 @@ def signals_use_in_payouts():
     payouts_apply_extension_signal(sig)
 
 
-def signals_open_gat():
+def signals_open_gat(event=None):
     sig = _signals_selected()
     if not sig or not sig.get("id"):
         logger.warning("Signals Open GAT: nothing selected")
@@ -1824,6 +1834,8 @@ def signals_open_gat():
     )
 
 
+signals_listbox.bind("<Double-Button-1>", signals_open_gat)
+
 ctk.CTkButton(
     signals_btns,
     text="Archive",
@@ -1831,23 +1843,7 @@ ctk.CTkButton(
     height=34,
     fg_color=("gray70", "gray35"),
     hover_color=("gray60", "gray45"),
-    command=signals_archive_selected,
-).pack(side="left", padx=(0, 8))
-ctk.CTkButton(
-    signals_btns,
-    text="Archived…",
-    width=100,
-    height=34,
-    fg_color=("gray70", "gray35"),
-    hover_color=("gray60", "gray45"),
-    command=signals_open_archive_dialog,
-).pack(side="left", padx=(0, 8))
-ctk.CTkButton(
-    signals_btns,
-    text="Open GAT",
-    width=100,
-    height=34,
-    command=signals_open_gat,
+    command=signals_archive_button,
 ).pack(side="left", padx=(0, 8))
 ctk.CTkButton(
     signals_btns,

@@ -3,27 +3,80 @@ if (typeof browser === "undefined") var browser = chrome;
 const DEBUG = true;
 const PAGE_SOURCE = "tfassist-page";
 
+let dead = false;
+
 function log(...args) {
-  if (DEBUG) console.log("[tfassist]", ...args);
+  if (DEBUG && !dead) console.log("[tfassist]", ...args);
 }
 function warn(...args) {
-  if (DEBUG) console.warn("[tfassist]", ...args);
+  if (DEBUG && !dead) console.warn("[tfassist]", ...args);
 }
 function error(...args) {
-  if (DEBUG) console.error("[tfassist]", ...args);
+  if (DEBUG && !dead) console.error("[tfassist]", ...args);
 }
 
-log("v0.1 ready — saving only tickets assigned to your profile id", location.href);
-
 function extensionAlive() {
+  if (dead) return false;
   try {
-    return Boolean(chrome.runtime && chrome.runtime.id);
+    if (!chrome.runtime || !chrome.runtime.id) {
+      dead = true;
+      return false;
+    }
+    return true;
   } catch (e) {
+    dead = true;
     return false;
   }
 }
 
-// Same ignore list as Signal to GAT
+function markDead(reason) {
+  if (dead) return;
+  dead = true;
+  console.warn(
+    "[tfassist] Extension context gone (" +
+      reason +
+      "). Close this backoffice tab and open a new one after reloading tfassist."
+  );
+}
+
+function safeStorageSet(obj) {
+  if (!extensionAlive()) return;
+  try {
+    chrome.storage.local.set(obj, () => {
+      if (chrome.runtime.lastError) {
+        const msg = chrome.runtime.lastError.message || "";
+        if (/context invalidated/i.test(msg)) markDead("storage.set");
+      }
+    });
+  } catch (e) {
+    markDead("storage.set throw");
+  }
+}
+
+function safeStorageGet(keys, cb) {
+  if (!extensionAlive()) return;
+  try {
+    chrome.storage.local.get(keys, (result) => {
+      if (chrome.runtime.lastError) {
+        const msg = chrome.runtime.lastError.message || "";
+        if (/context invalidated/i.test(msg)) {
+          markDead("storage.get");
+          return;
+        }
+      }
+      try {
+        cb(result || {});
+      } catch (e) {
+        /* ignore */
+      }
+    });
+  } catch (e) {
+    markDead("storage.get throw");
+  }
+}
+
+log("v0.1 ready — saving only tickets assigned to your profile id", location.href);
+
 const IGNORED_EVENTS = [
   "CHANGE",
   "SHOE",
@@ -57,59 +110,53 @@ function formatTime(iso) {
 
 function saveSignal(data) {
   if (!extensionAlive()) {
-    error("Extension context invalidated — close this tab and reopen after reloading tfassist.");
+    markDead("saveSignal");
     return;
   }
 
-  try {
-    browser.storage.local.get(["signals"], (result) => {
-      if (browser.runtime.lastError) {
-        error("Storage GET error:", browser.runtime.lastError);
-        return;
-      }
+  safeStorageGet(["signals"], (result) => {
+    if (!extensionAlive()) return;
+    const signals = (result.signals || []).filter((s) => s && s.id !== data.id);
+    signals.push(data);
 
-      const signals = (result.signals || []).filter((s) => s && s.id !== data.id);
-      signals.push(data);
+    safeStorageSet({ signals });
+    log("Signal saved (assigned to you). Total:", signals.length, data);
 
-      browser.storage.local.set({ signals }, () => {
-        if (browser.runtime.lastError) {
-          error("Storage SET error:", browser.runtime.lastError);
-          return;
-        }
-        log("Signal saved (assigned to you). Total:", signals.length, data);
-        try {
-          browser.runtime.sendMessage({ type: "signalCaptured", signal: data }, () => {
-            void browser.runtime.lastError;
-          });
-        } catch (e) {
-          warn("sendMessage failed:", e);
+    try {
+      if (!extensionAlive()) return;
+      chrome.runtime.sendMessage({ type: "signalCaptured", signal: data }, () => {
+        if (chrome.runtime.lastError) {
+          const msg = chrome.runtime.lastError.message || "";
+          if (/context invalidated/i.test(msg)) markDead("sendMessage");
+          else warn("Inbox bridge:", msg);
         }
       });
-    });
-  } catch (e) {
-    error("Extension context invalidated — close this tab and reopen the backoffice.", e);
-  }
+    } catch (e) {
+      markDead("sendMessage throw");
+    }
+  });
 }
 
 function rememberProfile(profile) {
-  if (!profile || !profile.id) return;
+  if (dead || !profile || !profile.id) return;
   myUserId = String(profile.id);
   log("Profile id:", myUserId, profile.fullName || profile.screenName || profile.email || "");
-  try {
-    browser.storage.local.set({
+
+  // Keep working even if storage is dead — assignment matching only needs myUserId in memory
+  if (extensionAlive()) {
+    safeStorageSet({
       profileId: myUserId,
       profileName: profile.fullName || profile.screenName || "",
     });
-  } catch (e) {
-    /* ignore */
   }
-  // Retry any tickets already marked assigned-to-me before profile arrived
+
   for (const [ticketId, entry] of ticketsById) {
     if (entry.assignedToMe) tryFlushTicket(ticketId);
   }
 }
 
 function storeCreated(msg) {
+  if (dead) return;
   const args = msg && msg.args;
   if (!args || !args.ticketId) return;
 
@@ -135,6 +182,7 @@ function storeCreated(msg) {
 }
 
 function storeAssigned(msg) {
+  if (dead) return;
   const args = msg && msg.args;
   if (!args || !args.ticketId) return;
 
@@ -174,6 +222,7 @@ function storeAssigned(msg) {
 }
 
 function tryFlushTicket(ticketId) {
+  if (dead) return;
   const entry = ticketsById.get(ticketId);
   if (!entry || !entry.assignedToMe) return;
   if (!myUserId) return;
@@ -193,6 +242,11 @@ function tryFlushTicket(ticketId) {
     return;
   }
 
+  if (!extensionAlive()) {
+    markDead("tryFlushTicket");
+    return;
+  }
+
   const data = {
     id: entry.gameId,
     name: entry.name || "Unknown",
@@ -209,9 +263,16 @@ function tryFlushTicket(ticketId) {
 }
 
 window.addEventListener("message", (event) => {
+  if (dead) return;
   if (event.source !== window) return;
   const msg = event.data;
   if (!msg || msg.source !== PAGE_SOURCE) return;
+
+  // If extension was reloaded, stop handling page events quietly
+  if (!extensionAlive()) {
+    markDead("message handler");
+    return;
+  }
 
   if (msg.kind === "hookReady") {
     log("Page WebSocket hook ready", msg.data && msg.data.href);
@@ -231,8 +292,7 @@ window.addEventListener("message", (event) => {
   }
 });
 
-// Restore profile id if we already saw it this browser session
-browser.storage.local.get(["profileId"], (result) => {
+safeStorageGet(["profileId"], (result) => {
   if (result.profileId) {
     myUserId = String(result.profileId);
     log("Restored profile id from storage:", myUserId);

@@ -76,7 +76,7 @@ Unpacked extension in [`extension/tfassist`](extension/tfassist) captures **TAKE
 
 * **Load in Chrome:** `chrome://extensions` → Developer mode → **Load unpacked** → select `extension/tfassist` (remove any old “Signal to GAT” load first).
 * **Bridge:** each TAKE (assigned to your BO profile) POSTs to Ticket Factory’s local bridge (`http://127.0.0.1:8765`), which writes `Documents\factory\inbox\signal_<gameId>.json`. Ticket Factory polls that folder onto the **Signals** screen.
-* **Archive** soft-deletes into `Documents\factory\inbox\archive.jsonl` (kept **3 days**). **Archived…** restores a row back to the active list. Older archive rows are purged automatically.
+* **Archive** soft-deletes the selected row into `Documents\factory\inbox\archive.jsonl` (kept **3 days**). With nothing selected, Archive opens the restore list. Double-click a row to open GAT.
 * **Use in Payouts** fills table / game id / timestamp.
 * Lists are sorted by the signal’s own `time` from backoffice, newest first.
 * **Ticket Factory must be running** for inbox files to be written; the popup list still works from extension storage alone.
