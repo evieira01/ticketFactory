@@ -3,7 +3,7 @@
   "name": "tfassist",
   "version": "0.1",
   "description": "Ticket Factory assistant — capture TAKE signals into the TF inbox.",
-  "permissions": ["storage", "tabs"],
+  "permissions": ["storage", "tabs", "alarms"],
   "icons": {
     "16": "icon.png",
     "48": "icon.png",

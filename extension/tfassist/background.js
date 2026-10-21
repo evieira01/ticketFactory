@@ -300,5 +300,17 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 });
 
-setInterval(tick, POLL_MS);
+// setInterval dies when the SW goes "(inactive)". Alarms wake it again.
+chrome.alarms.create("tfassist-tick", { periodInMinutes: 1 });
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === "tfassist-tick") tick();
+});
+
+// Also tick on install/startup and when SW wakes for any reason
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.alarms.create("tfassist-tick", { periodInMinutes: 1 });
+  tick();
+});
+chrome.runtime.onStartup.addListener(() => tick());
+
 tick();

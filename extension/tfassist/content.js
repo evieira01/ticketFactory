@@ -126,34 +126,61 @@ function saveSignal(data, source) {
     log("Already saved:", data.id);
     return;
   }
-  if (!extensionAlive()) {
-    markDead("saveSignal");
+
+  // Capture must work even when the service worker shows "(inactive)".
+  // chrome.storage is available to content scripts without a live SW.
+  // Only abort if THIS tab's extension context was invalidated (reload without closing tab).
+  try {
+    if (!chrome.runtime || !chrome.runtime.id) {
+      markDead("saveSignal: no runtime.id — close this tab and reopen after reloading tfassist");
+      return;
+    }
+  } catch (e) {
+    markDead("saveSignal: context invalidated — close this tab and reopen");
     return;
   }
 
   savedGameIds.add(data.id);
   if (data.ticketId) savedTicketIds.add(String(data.ticketId));
 
-  safeStorageGet(["signals"], (result) => {
-    if (!extensionAlive()) return;
-    const signals = (result.signals || []).filter((s) => s && s.id !== data.id);
-    signals.push(data);
-    safeStorageSet({ signals });
-    log("Signal saved via", source + ".", "Total:", signals.length, data);
+  try {
+    chrome.storage.local.get(["signals"], (result) => {
+      if (chrome.runtime.lastError) {
+        const msg = chrome.runtime.lastError.message || "";
+        error("Storage GET failed:", msg);
+        if (/context invalidated/i.test(msg)) markDead("storage.get");
+        savedGameIds.delete(data.id);
+        return;
+      }
 
-    try {
-      if (!extensionAlive()) return;
-      chrome.runtime.sendMessage({ type: "signalCaptured", signal: data }, () => {
+      const signals = (result.signals || []).filter((s) => s && s.id !== data.id);
+      signals.push(data);
+
+      chrome.storage.local.set({ signals }, () => {
         if (chrome.runtime.lastError) {
           const msg = chrome.runtime.lastError.message || "";
-          if (/context invalidated/i.test(msg)) markDead("sendMessage");
-          else warn("Inbox bridge:", msg);
+          error("Storage SET failed:", msg);
+          if (/context invalidated/i.test(msg)) markDead("storage.set");
+          savedGameIds.delete(data.id);
+          return;
+        }
+
+        log("Signal saved via", source + ".", "Total:", signals.length, data);
+
+        // Best-effort: wake SW for badge/bridge. Failure is OK — data is already in storage.
+        try {
+          chrome.runtime.sendMessage({ type: "signalCaptured", signal: data }, () => {
+            void chrome.runtime.lastError;
+          });
+        } catch (e) {
+          /* SW asleep / starting — storage already has the signal */
         }
       });
-    } catch (e) {
-      markDead("sendMessage throw");
-    }
-  });
+    });
+  } catch (e) {
+    savedGameIds.delete(data.id);
+    error("saveSignal failed:", e);
+  }
 }
 
 /* ---------------- TAKE click (primary — only YOUR clicks) ---------------- */
