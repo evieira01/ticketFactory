@@ -1156,7 +1156,7 @@ ctk.CTkLabel(
 ).pack()
 ctk.CTkLabel(
     menu_footer,
-    text="v1.3.3e",
+    text="v1.3.3",
     font=ctk.CTkFont(size=11),
     text_color=_footer_muted,
     justify="center",
