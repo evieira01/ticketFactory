@@ -1886,6 +1886,10 @@ def _signals_row_text(signal):
 
 def signals_refresh_list():
     extension_signals[:] = extension_bridge.sort_signals(extension_signals)
+    try:
+        extension_bridge.save_active_signals(extension_signals)
+    except Exception:
+        logger.exception("Failed to persist active signals")
     prev_id = getattr(signals_listbox, "_selected_id", None)
 
     signals_listbox.delete(0, "end")
@@ -2753,6 +2757,7 @@ def _extension_poll_tick():
 
 
 def start_extension_inbox_poller():
+    global extension_signals
     extension_bridge.inbox_dir()
     try:
         purged = extension_bridge.purge_archive()
@@ -2760,6 +2765,13 @@ def start_extension_inbox_poller():
             logger.info("Startup archive purge removed %s old entr(y/ies)", purged)
     except Exception:
         logger.exception("Archive purge failed")
+    try:
+        restored = extension_bridge.load_active_signals()
+        if restored:
+            extension_signals[:] = restored
+            logger.info("Restored %s active signal(s) from disk", len(restored))
+    except Exception:
+        logger.exception("Failed to restore active signals")
     try:
         extension_bridge.start_bridge_server()
     except OSError:

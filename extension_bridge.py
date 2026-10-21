@@ -4,6 +4,7 @@ Inbox: ~/Documents/factory/inbox/
   signal_<gameId>.json  — new captures
   remove_<gameId>.json  — per-signal delete tombstones
   processed/            — ingested signal files
+  active_signals.json   — current Signals list (restored on TF launch)
   archive.jsonl         — soft-deleted signals (kept 3 days for restore)
 
 The extension POSTs to a localhost HTTP server (started with Ticket Factory).
@@ -53,12 +54,63 @@ def archive_path() -> Path:
     return inbox_dir() / "archive.jsonl"
 
 
+def active_signals_path() -> Path:
+    """Persisted active Signals list (survives Ticket Factory restart)."""
+    return inbox_dir() / "active_signals.json"
+
+
 def processed_dir() -> Path:
     return inbox_dir() / "processed"
 
 
 def bridge_url() -> str:
     return f"http://{BRIDGE_HOST}:{BRIDGE_PORT}"
+
+
+def save_active_signals(signals: List[dict]) -> None:
+    """Write the current Signals screen list so it restores on next launch."""
+    clean: list[dict] = []
+    for s in signals or []:
+        if not s or not s.get("id"):
+            continue
+        clean.append(
+            {
+                "id": str(s["id"]),
+                "name": str(s.get("name") or "Unknown"),
+                "number": s.get("number"),
+                "time": str(s.get("time") or ""),
+                "capturedAt": str(s.get("capturedAt") or ""),
+                "ticketId": s.get("ticketId"),
+                "assigneeId": s.get("assigneeId"),
+            }
+        )
+    _write_json_file(active_signals_path(), {"signals": clean})
+
+
+def load_active_signals() -> List[dict]:
+    path = active_signals_path()
+    data = _read_json(path)
+    if not data:
+        return []
+    raw = data.get("signals")
+    if not isinstance(raw, list):
+        return []
+    out: list[dict] = []
+    for s in raw:
+        if not isinstance(s, dict) or not s.get("id"):
+            continue
+        out.append(
+            {
+                "id": str(s["id"]),
+                "name": str(s.get("name") or "Unknown"),
+                "number": str(s["number"]) if s.get("number") not in (None, "") else None,
+                "time": str(s.get("time") or ""),
+                "capturedAt": str(s.get("capturedAt") or ""),
+                **({"ticketId": s["ticketId"]} if s.get("ticketId") else {}),
+                **({"assigneeId": s["assigneeId"]} if s.get("assigneeId") else {}),
+            }
+        )
+    return sort_signals(out)
 
 
 def _write_json_file(path: Path, payload: dict) -> None:

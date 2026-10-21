@@ -176,3 +176,8 @@ browser.storage.onChanged.addListener((changes, area) => {
 });
 
 loadSignals();
+
+// Wake SW + push any pending signals to Ticket Factory immediately
+browser.runtime.sendMessage({ type: "syncNow" }, () => {
+  void browser.runtime.lastError;
+});

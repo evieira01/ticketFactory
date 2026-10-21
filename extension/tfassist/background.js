@@ -265,6 +265,13 @@ browser.storage.local.get(["signals"], (result) => {
 browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || !message.type) return;
 
+  if (message.type === "syncNow") {
+    tick()
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
   if (message.type === "signalCaptured") {
     writeSignalFile(message.signal)
       .then((data) => sendResponse({ ok: true, data }))

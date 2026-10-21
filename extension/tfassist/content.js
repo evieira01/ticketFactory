@@ -175,6 +175,15 @@ function saveSignal(data, source) {
         } catch (e) {
           /* SW asleep / starting — storage already has the signal */
         }
+
+        // If TF is already open, push within a second (don't wait for alarm)
+        setTimeout(() => {
+          try {
+            flushPendingToBridge();
+          } catch (e) {
+            /* defined below */
+          }
+        }, 400);
       });
     });
   } catch (e) {
@@ -439,5 +448,97 @@ safeStorageGet(["profileId"], (result) => {
     reconcilePendingAssignments();
   }
 });
+
+/* ---- Push to Ticket Factory as soon as the bridge is up (don't wait for SW alarm) ---- */
+const BRIDGE = "http://127.0.0.1:8765";
+let bridgeFlushBusy = false;
+
+async function flushPendingToBridge() {
+  if (dead || bridgeFlushBusy) return;
+  if (window !== window.top) return; // one flusher per tab
+  bridgeFlushBusy = true;
+  try {
+    let up = false;
+    try {
+      const res = await fetch(`${BRIDGE}/health`);
+      up = res.ok;
+    } catch (e) {
+      up = false;
+    }
+    if (!up) return;
+
+    const result = await new Promise((resolve) => {
+      chrome.storage.local.get(["signals", "syncedSignalIds", "pendingRemovals"], (r) =>
+        resolve(r || {})
+      );
+    });
+    if (chrome.runtime.lastError) return;
+
+    const synced = new Set((result.syncedSignalIds || []).map(String));
+    const pendingRm = Array.isArray(result.pendingRemovals) ? result.pendingRemovals.slice() : [];
+    const stillRm = [];
+
+    for (const id of pendingRm) {
+      try {
+        const res = await fetch(`${BRIDGE}/remove`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id }),
+        });
+        if (!res.ok) stillRm.push(id);
+        else synced.delete(String(id));
+      } catch (e) {
+        stillRm.push(id);
+      }
+    }
+
+    const signals = Array.isArray(result.signals) ? result.signals : [];
+    let pushed = 0;
+    for (const signal of signals) {
+      if (!signal || !signal.id) continue;
+      const sid = String(signal.id);
+      if (synced.has(sid) || stillRm.includes(sid)) continue;
+      try {
+        const res = await fetch(`${BRIDGE}/signal`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: signal.id,
+            name: signal.name || "Unknown",
+            number: signal.number || null,
+            time: signal.time || "",
+            capturedAt: signal.capturedAt || new Date().toISOString(),
+          }),
+        });
+        if (res.ok) {
+          synced.add(sid);
+          pushed += 1;
+        }
+      } catch (e) {
+        /* TF closed again */
+      }
+    }
+
+    await new Promise((resolve) => {
+      chrome.storage.local.set(
+        { syncedSignalIds: [...synced], pendingRemovals: stillRm },
+        () => resolve()
+      );
+    });
+
+    if (pushed) log("Pushed", pushed, "signal(s) to Ticket Factory bridge");
+  } finally {
+    bridgeFlushBusy = false;
+  }
+}
+
+if (window === window.top) {
+  setInterval(flushPendingToBridge, 3000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") flushPendingToBridge();
+  });
+  // First try shortly after load (covers “TF just opened”)
+  setTimeout(flushPendingToBridge, 1500);
+}
 
 log("TAKE listeners + MutationObserver ready");
