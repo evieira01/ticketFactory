@@ -57,6 +57,18 @@ function queuePendingRemoval(id) {
   });
 }
 
+function clearPendingRemoval(id) {
+  if (!id) return;
+  browser.storage.local.get(["pendingRemovals"], (result) => {
+    const pending = Array.isArray(result.pendingRemovals) ? result.pendingRemovals : [];
+    const sid = String(id);
+    const next = pending.filter((x) => String(x) !== sid);
+    if (next.length !== pending.length) {
+      browser.storage.local.set({ pendingRemovals: next });
+    }
+  });
+}
+
 function flushPendingRemovals() {
   return new Promise((resolve) => {
     browser.storage.local.get(["pendingRemovals"], async (result) => {
@@ -80,8 +92,14 @@ function flushPendingRemovals() {
 
 function pushAllStoredSignals() {
   return new Promise((resolve) => {
-    browser.storage.local.get(["signals"], async (result) => {
-      const list = Array.isArray(result.signals) ? result.signals : [];
+    // Only broadcast what is still in the popup — deleted ids are skipped
+    browser.storage.local.get(["signals", "pendingRemovals"], async (result) => {
+      const skip = new Set(
+        (Array.isArray(result.pendingRemovals) ? result.pendingRemovals : []).map(String)
+      );
+      const list = (Array.isArray(result.signals) ? result.signals : []).filter(
+        (s) => s && s.id && !skip.has(String(s.id))
+      );
       let failed = false;
       for (const signal of list) {
         try {
@@ -143,9 +161,11 @@ function syncInboxFromStorageChange(oldList, newList) {
   }
   for (const id of prevById.keys()) {
     if (!nextById.has(id)) {
-      removeSignalBridge(id).catch(() => {
-        queuePendingRemoval(id);
-      });
+      // Never broadcast this id again; tell TF to drop it if it was already sent
+      queuePendingRemoval(id);
+      removeSignalBridge(id)
+        .then(() => clearPendingRemoval(id))
+        .catch(() => {});
     }
   }
 }
