@@ -1063,36 +1063,33 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
             case 4: type_code = "93260"  # Puck not delivered to GH
             case 5: type_code = "0" #Elevator stopped working
             case _:
-                logger.error("Invalid issue type: %s", dt_type)
+                logger.error("Invalid issue type: %s", issue_type)
                 return -1
 
         payload = {
             "fields": {
                 "project": {"id": "45030"},
-                "issuetype": {"id": "36"},
+                "issuetype": {"id": "18202"},
                 "summary": "Table incident",
                 "priority": {"id": "3"},
-                "customfield_64796": {"id": "92709"},
-                "customfield_64862": {"id": "93202"},
-                "customfield_64801": [{"id": "92737"}],
-                "customfield_18186": [{"id": type_code}],
+
+                "customfield_54540": [{"key": "BODATA-1345079"}], #BO env
+                "customfield_64241": [{"key": table}], #Affected table
                 "customfield_51948": studioName,
-                "customfield_65442": tableNameFormated,
-                "customfield_54048": [gameID],
-                "customfield_54540": [{"key": "BODATA-1345079"}],
-                "customfield_64651": [{"key": studioCode}],
-                "customfield_64652": [{"key": floor}],
-                "customfield_64653": [{"key": table}],
-                "customfield_64242": {"id": "91583"},
-                "customfield_64244": {"id": "91588"},
-                "customfield_18156": date_only,
-                "customfield_17258": {"id": "17706"},
-                "customfield_12763": [{"id": "30602"}],
-                "customfield_64644": startTime,
-                "customfield_64645": endTime,
-                "customfield_22051": {"id": shift},
-                "customfield_16861": shift_date,
-                "description": description
+
+                "customfield_31580": {"id": "72887"}, #Game incident -> Pachinko bonus round
+                "customfield_64750": {"id": "92428"}, #What happened with pachinko? -> Sensor malfuction
+                "customfield_64773": [{"id": "92637"}], #Affected component -> bottom sensor
+                "customfield_64590": [{"id": "92837"}], #Actions taken -> result manually.
+
+                "customfield_64242": {"id": "91583"}, #Current state -> resolved
+                "customfield_64243": {"id": "91585"}, #Game resolution -> not affected
+                "customfield_64244": {"id": "91589"}, #Resolve immediately -> no
+                "customfield_18156": date_only, #Date of event
+                "customfield_64643": startTime, #Issue start time
+                "customfield_17258": {"id": "17707"}, #Table Availability -> not affected
+                "customfield_22051": {"id": shift}, #Shift type
+                "customfield_16861": shift_date #Shift date
             }
         }
         if gameID.strip():
@@ -1347,17 +1344,17 @@ def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp):
             shift,
             issue_type,
             tableName,
-            description,
+            "",
             studioCode,
             studioName,
         )
 
     thread = threading.Thread(target=run, daemon=True)
-    logger.debug("Spawning thread for dt (type %s) on table %s", dt_type, table)
+    logger.debug("Spawning thread for issueType (type %s) on table %s", issue_type, table)
     thread.start()
     thread.join(timeout=_TABLE_JOB_JOIN_TIMEOUT_S)
     if thread.is_alive():
-        logger.error("dt did not finish within %ss for table %s", _TABLE_JOB_JOIN_TIMEOUT_S, table)
+        logger.error("issue did not finish within %ss for table %s", _TABLE_JOB_JOIN_TIMEOUT_S, table)
         return -2
     return int(result_box.get("rc", -1))
 
