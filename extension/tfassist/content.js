@@ -194,58 +194,134 @@ function saveSignal(data, source) {
 
 /* ---------------- TAKE click (primary — only YOUR clicks) ---------------- */
 
-function captureSignalFromDom(signalDiv) {
-  if (!signalDiv) return null;
+/** Pending TAKE when DOM has no gameId yet — filled by next WS ticket.created/assigned. */
+let pendingTakeMeta = null;
+let pendingTakeTimer = null;
 
-  const idMatch = signalDiv.innerText.match(/\b[a-f0-9]{24}\b/i);
-  if (!idMatch) {
-    warn("No Game ID found in signal");
-    return null;
+function extractGameIdFromText(text) {
+  if (!text) return null;
+  const s = String(text);
+  // Evolution game ids are typically 24 hex chars (sometimes without clear word boundaries)
+  let m = s.match(/(?:^|[^a-f0-9])([a-f0-9]{24})(?![a-f0-9])/i);
+  if (m) return m[1];
+  m = s.match(/\b([a-f0-9]{20,32})\b/i);
+  return m ? m[1] : null;
+}
+
+function extractGameIdFromElement(root) {
+  if (!root) return null;
+
+  // Explicit attributes / data fields first
+  const attrCandidates = [
+    root.getAttribute && root.getAttribute("data-game-id"),
+    root.getAttribute && root.getAttribute("data-gameid"),
+    root.dataset && (root.dataset.gameId || root.dataset.gameid),
+  ];
+  for (const c of attrCandidates) {
+    const id = extractGameIdFromText(c);
+    if (id) return id;
   }
-  const id = idMatch[0];
 
+  const attrEls = root.querySelectorAll
+    ? root.querySelectorAll(
+        "[data-game-id], [data-gameid], [data-type='game-id'], [data-type='gameId'], [data-type='game-id-value']"
+      )
+    : [];
+  for (const el of attrEls) {
+    const id =
+      extractGameIdFromText(el.getAttribute("data-game-id")) ||
+      extractGameIdFromText(el.getAttribute("data-gameid")) ||
+      extractGameIdFromText(el.textContent);
+    if (id) return id;
+  }
+
+  // Prefer innerText, then textContent, then outerHTML (ids sometimes only in attrs/links)
+  const id =
+    extractGameIdFromText(root.innerText) ||
+    extractGameIdFromText(root.textContent) ||
+    extractGameIdFromText(root.outerHTML);
+  return id;
+}
+
+function readSignalName(signalDiv) {
   const signalNameDiv = signalDiv.querySelector('[data-type="signal-name"]');
-  let name = "Unknown";
-  if (signalNameDiv) {
-    const textParts = [];
-    signalNameDiv.childNodes.forEach((node) => {
-      if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) {
-        textParts.push(node.textContent.trim());
-      }
-    });
-    if (textParts.length) name = textParts.join(" ");
-  }
+  if (!signalNameDiv) return "Unknown";
+  const textParts = [];
+  signalNameDiv.childNodes.forEach((node) => {
+    if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) {
+      textParts.push(node.textContent.trim());
+    }
+  });
+  if (textParts.length) return textParts.join(" ");
+  const t = (signalNameDiv.textContent || "").trim();
+  return t || "Unknown";
+}
 
+function readSignalMeta(signalDiv) {
+  const name = readSignalName(signalDiv);
   const time =
     signalDiv.querySelector('[data-type="signal-created-at"]')?.textContent.trim() ||
     document.querySelector('[data-type="signal-created-at"]')?.textContent.trim() ||
     "";
-
   const numberDiv = signalDiv.querySelector('[data-type="table-nr"]');
   let number = null;
   if (numberDiv) {
-    const numMatch = numberDiv.textContent.match(/\b\d{3,4}\b/i);
+    const numMatch = numberDiv.textContent.match(/\b\d{3,4}\b/);
     if (numMatch) number = numMatch[0];
   }
+  return { name, number, time };
+}
 
+function captureSignalFromDom(signalDiv) {
+  if (!signalDiv) return null;
+
+  // Walk up parents — game id is often outside the inner signal-name card
+  let id = null;
+  let search = signalDiv;
+  for (let i = 0; i < 12 && search && search !== document.body; i++) {
+    id = extractGameIdFromElement(search);
+    if (id) break;
+    search = search.parentElement;
+  }
+  if (!id) {
+    warn("No Game ID found in signal — will wait for WS ticket.created");
+    return null;
+  }
+
+  const meta = readSignalMeta(signalDiv);
   return {
     id,
-    name,
-    number,
-    time,
+    name: meta.name,
+    number: meta.number,
+    time: meta.time,
     capturedAt: new Date().toISOString(),
   };
 }
 
 function findSignalContainer(startEl) {
   let el = startEl;
+  let found = null;
   while (el && el !== document.documentElement) {
     if (el.querySelector && el.querySelector('[data-type="signal-name"]')) {
-      return el;
+      found = el; // keep walking — prefer outer card that may include game id
     }
     el = el.parentElement;
   }
-  return null;
+  return found;
+}
+
+function armPendingTake(meta) {
+  pendingTakeMeta = {
+    ...meta,
+    armedAt: Date.now(),
+  };
+  if (pendingTakeTimer) clearTimeout(pendingTakeTimer);
+  pendingTakeTimer = setTimeout(() => {
+    if (pendingTakeMeta) {
+      warn("Pending TAKE expired without gameId from WS", pendingTakeMeta);
+      pendingTakeMeta = null;
+    }
+  }, 15000);
 }
 
 function handleTakeButton(btn) {
@@ -258,11 +334,17 @@ function handleTakeButton(btn) {
     return;
   }
 
-  const data = captureSignalFromDom(signalDiv);
-  if (!data) return;
+  const meta = readSignalMeta(signalDiv);
+  if (isIgnoredSignal(meta.name)) {
+    log("Signal ignored by configuration:", meta.name);
+    return;
+  }
 
-  if (isIgnoredSignal(data.name)) {
-    log("Signal ignored by configuration:", data.name);
+  const data = captureSignalFromDom(signalDiv);
+  if (!data) {
+    // DOM missing gameId — remember this TAKE; WS assigned/created will complete it
+    armPendingTake(meta);
+    log("TAKE armed without gameId; waiting for WS", meta);
     return;
   }
 
@@ -368,6 +450,37 @@ function storeCreated(msg) {
     number: table.number != null ? String(table.number) : prev.number || null,
     createdAt: args.createdAt || prev.createdAt || "",
   });
+
+  // Complete a TAKE that clicked before gameId was in the DOM
+  if (
+    pendingTakeMeta &&
+    gameId &&
+    (!pendingTakeMeta.name ||
+      pendingTakeMeta.name === "Unknown" ||
+      String(signal.name || "").toUpperCase() === String(pendingTakeMeta.name || "").toUpperCase())
+  ) {
+    const data = {
+      id: gameId,
+      name: signal.name || pendingTakeMeta.name || "Unknown",
+      number:
+        table.number != null
+          ? String(table.number)
+          : pendingTakeMeta.number || null,
+      time: pendingTakeMeta.time || formatTime(args.createdAt),
+      ticketId,
+      capturedAt: new Date().toISOString(),
+    };
+    if (!isIgnoredSignal(data.name)) {
+      log("TAKE completed via WS ticket.created:", data);
+      saveSignal(data, "TAKE+WS-created");
+    }
+    pendingTakeMeta = null;
+    if (pendingTakeTimer) {
+      clearTimeout(pendingTakeTimer);
+      pendingTakeTimer = null;
+    }
+  }
+
   tryFlushTicket(ticketId);
 }
 
@@ -391,6 +504,32 @@ function storeAssigned(msg) {
 
   if (!myUserId || !assignedToMe) return;
   log("Ticket assigned to you (WS):", ticketId);
+
+  // If TAKE was armed without DOM gameId, assigned-to-you is enough with cached created data
+  if (pendingTakeMeta) {
+    const entry = ticketsById.get(ticketId);
+    if (entry && entry.gameId) {
+      const data = {
+        id: entry.gameId,
+        name: entry.name || pendingTakeMeta.name || "Unknown",
+        number: entry.number || pendingTakeMeta.number || null,
+        time: pendingTakeMeta.time || formatTime(entry.createdAt || entry.assignedAt),
+        ticketId,
+        assigneeId: myUserId,
+        capturedAt: new Date().toISOString(),
+      };
+      if (!isIgnoredSignal(data.name)) {
+        log("TAKE completed via WS ticket.assigned:", data);
+        saveSignal(data, "TAKE+WS-assigned");
+      }
+      pendingTakeMeta = null;
+      if (pendingTakeTimer) {
+        clearTimeout(pendingTakeTimer);
+        pendingTakeTimer = null;
+      }
+    }
+  }
+
   tryFlushTicket(ticketId);
 }
 

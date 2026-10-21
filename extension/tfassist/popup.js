@@ -145,9 +145,11 @@ function openSelectedGat() {
 function applyTheme(isDark) {
   if (isDark) {
     body.classList.add("dark");
+    body.classList.remove("light");
     themeBtn.textContent = "Light";
   } else {
     body.classList.remove("dark");
+    body.classList.add("light");
     themeBtn.textContent = "Dark";
   }
 }
@@ -168,7 +170,8 @@ openInboxBtn.addEventListener("click", () => {
 });
 
 browser.storage.local.get(["dark"], (result) => {
-  applyTheme(result.dark === true);
+  // Default dark like Ticket Factory (CTk dark mode)
+  applyTheme(result.dark !== false);
 });
 
 browser.storage.onChanged.addListener((changes, area) => {
