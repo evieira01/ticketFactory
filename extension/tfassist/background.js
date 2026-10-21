@@ -66,10 +66,31 @@ function removeSignalBridge(id) {
     );
 }
 
+function syncInboxFromStorageChange(oldList, newList) {
+  const prev = Array.isArray(oldList) ? oldList : [];
+  const next = Array.isArray(newList) ? newList : [];
+  const prevById = new Map(prev.filter((s) => s && s.id).map((s) => [s.id, s]));
+  const nextById = new Map(next.filter((s) => s && s.id).map((s) => [s.id, s]));
+
+  for (const [id, signal] of nextById) {
+    if (!prevById.has(id)) {
+      writeSignalFile(signal).catch(() => {});
+    }
+  }
+  for (const id of prevById.keys()) {
+    if (!nextById.has(id)) {
+      removeSignalBridge(id).catch(() => {});
+    }
+  }
+}
+
 browser.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.signals) {
-    signals = changes.signals.newValue || [];
+    const oldList = changes.signals.oldValue || [];
+    const newList = changes.signals.newValue || [];
+    signals = newList;
     updateBadge();
+    syncInboxFromStorageChange(oldList, newList);
   }
 });
 
@@ -80,13 +101,6 @@ browser.storage.local.get(["signals"], (result) => {
 
 browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || !message.type) return;
-
-  if (message.type === "signalCaptured") {
-    writeSignalFile(message.signal)
-      .then(() => sendResponse({ ok: true }))
-      .catch((err) => sendResponse({ ok: false, error: String(err) }));
-    return true;
-  }
 
   if (message.type === "removeSignal") {
     removeSignalBridge(message.id)

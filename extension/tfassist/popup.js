@@ -4,7 +4,12 @@ const container = document.getElementById("signals-container");
 const statusLine = document.getElementById("status-line");
 const themeBtn = document.getElementById("theme-toggle");
 const clearBtn = document.getElementById("clear-all");
+const openGatBtn = document.getElementById("open-gat");
+const openInboxBtn = document.getElementById("open-inbox");
 const body = document.body;
+
+let selectedId = null;
+let currentSignals = [];
 
 function parseSignalTime(value) {
   if (!value) return null;
@@ -35,61 +40,77 @@ function sortBySignalTime(signals) {
 }
 
 function updateStatus(count) {
-  statusLine.textContent = `${count} signal${count === 1 ? "" : "s"} · Ticket Factory inbox`;
+  statusLine.textContent =
+    count === 0 ? "No signals" : `${count} signal${count === 1 ? "" : "s"} captured`;
+}
+
+function selectedSignal() {
+  if (!selectedId) return null;
+  return currentSignals.find((s) => s && s.id === selectedId) || null;
 }
 
 function loadSignals() {
   browser.storage.local.get(["signals"], (result) => {
-    const signals = sortBySignalTime(result.signals || []);
+    currentSignals = sortBySignalTime(result.signals || []);
     container.innerHTML = "";
-    updateStatus(signals.length);
+    updateStatus(currentSignals.length);
 
-    if (!signals.length) {
+    if (!currentSignals.length) {
+      selectedId = null;
       const empty = document.createElement("div");
       empty.className = "empty";
-      empty.textContent = "No signals yet. TAKE one in backoffice.";
+      empty.innerHTML = "No signals yet.<br>TAKE one in backoffice.";
       container.appendChild(empty);
       return;
     }
 
-    signals.forEach((signal) => {
+    if (selectedId && !currentSignals.some((s) => s.id === selectedId)) {
+      selectedId = null;
+    }
+
+    currentSignals.forEach((signal) => {
       const row = document.createElement("div");
-      row.className = "signal-row";
-      row.title = "Open in GAT";
-      row.addEventListener("click", () => {
-        window.open(
-          `https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/${signal.id}`,
-          "_blank"
-        );
-      });
+      row.className = "signal-row" + (signal.id === selectedId ? " selected" : "");
+      row.dataset.id = signal.id;
 
-      const main = document.createElement("div");
-      main.className = "signal-main";
+      const table = document.createElement("div");
+      table.className = "cell-table";
+      table.textContent = signal.number ? String(signal.number) : "—";
 
-      const title = document.createElement("div");
-      title.className = "signal-title";
-      const table = signal.number ? `#${signal.number}` : "#—";
-      title.textContent = `${table} · ${signal.name || "Unknown"}`;
+      const name = document.createElement("div");
+      name.className = "cell-name";
+      name.textContent = signal.name || "Unknown";
+      name.title = signal.name || "Unknown";
 
       const time = document.createElement("div");
-      time.className = "signal-time";
+      time.className = "cell-muted";
       time.textContent = signal.time || "—";
 
-      main.appendChild(title);
-      main.appendChild(time);
-
       const removeBtn = document.createElement("button");
-      removeBtn.className = "remove-btn";
+      removeBtn.className = "row-x";
       removeBtn.type = "button";
       removeBtn.textContent = "✕";
-      removeBtn.title = "Remove this signal";
+      removeBtn.title = "Remove";
       removeBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         removeSignal(signal.id);
       });
 
-      row.appendChild(main);
+      row.appendChild(table);
+      row.appendChild(name);
+      row.appendChild(time);
       row.appendChild(removeBtn);
+
+      row.addEventListener("click", () => {
+        selectedId = signal.id;
+        loadSignals();
+      });
+
+      row.addEventListener("dblclick", () => {
+        selectedId = signal.id;
+        openSelectedGat();
+      });
+
       container.appendChild(row);
     });
   });
@@ -98,50 +119,53 @@ function loadSignals() {
 function removeSignal(id) {
   browser.storage.local.get(["signals"], (result) => {
     const signals = (result.signals || []).filter((s) => s && s.id !== id);
-    browser.storage.local.set({ signals }, () => {
-      browser.runtime.sendMessage({ type: "removeSignal", id }, () => {
-        void browser.runtime.lastError;
-      });
-      loadSignals();
-    });
+    if (selectedId === id) selectedId = null;
+    browser.storage.local.set({ signals }, loadSignals);
   });
 }
 
 function clearAllSignals() {
-  if (!confirm("Delete all signals from tfassist and the Ticket Factory inbox?")) {
-    return;
-  }
-  browser.storage.local.get(["signals"], (result) => {
-    const ids = (result.signals || []).map((s) => s && s.id).filter(Boolean);
-    browser.storage.local.set({ signals: [] }, () => {
-      browser.runtime.sendMessage({ type: "clearAllSignals", ids }, () => {
-        void browser.runtime.lastError;
-      });
-      loadSignals();
-    });
-  });
+  if (!confirm("Clear all signals from tfassist and Ticket Factory inbox?")) return;
+  selectedId = null;
+  browser.storage.local.set({ signals: [] }, loadSignals);
 }
 
-function applyTheme(isLight) {
-  if (isLight) {
-    body.classList.add("light");
-    themeBtn.textContent = "Dark";
-  } else {
-    body.classList.remove("light");
+function openSelectedGat() {
+  const sig = selectedSignal();
+  if (!sig || !sig.id) {
+    alert("Select a signal first.");
+    return;
+  }
+  window.open(
+    `https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/${sig.id}`,
+    "_blank"
+  );
+}
+
+function applyTheme(isDark) {
+  if (isDark) {
+    body.classList.add("dark");
     themeBtn.textContent = "Light";
+  } else {
+    body.classList.remove("dark");
+    themeBtn.textContent = "Dark";
   }
 }
 
 themeBtn.addEventListener("click", () => {
-  const nextLight = !body.classList.contains("light");
-  applyTheme(nextLight);
-  browser.storage.local.set({ dark: !nextLight });
+  const nextDark = !body.classList.contains("dark");
+  applyTheme(nextDark);
+  browser.storage.local.set({ dark: nextDark });
 });
 
 clearBtn.addEventListener("click", clearAllSignals);
+openGatBtn.addEventListener("click", openSelectedGat);
+openInboxBtn.addEventListener("click", () => {
+  alert("Ticket Factory reads:\nDownloads\\TicketFactoryInbox\\signal_<id>.json");
+});
 
 browser.storage.local.get(["dark"], (result) => {
-  applyTheme(result.dark === false);
+  applyTheme(result.dark === true);
 });
 
 browser.storage.onChanged.addListener((changes, area) => {

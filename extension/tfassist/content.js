@@ -1,23 +1,21 @@
-/**
- * tfassist content script — capture TAKE on live-casino backoffice.
- * Logic aligned with original Signal to GAT; hardened for SPA / iframes.
- */
 if (typeof browser === "undefined") var browser = chrome;
 
 const DEBUG = true;
-const LOG = "[tfassist]";
 
 function log(...args) {
-  if (DEBUG) console.log(LOG, ...args);
+  if (DEBUG) console.log("[tfassist]", ...args);
 }
 function warn(...args) {
-  if (DEBUG) console.warn(LOG, ...args);
+  if (DEBUG) console.warn("[tfassist]", ...args);
 }
 function error(...args) {
-  if (DEBUG) console.error(LOG, ...args);
+  if (DEBUG) console.error("[tfassist]", ...args);
 }
 
-log("content script loaded", location.href);
+log("Script initialized");
+
+// Add Signal names exactly as they appear! Pay attention to capital letters.
+// Example: "Mistake",  <-- the "," is not optional at the end ! - except for last signal
 
 const IGNORED_EVENTS = [
   "CHANGE",
@@ -27,59 +25,64 @@ const IGNORED_EVENTS = [
 ];
 
 const capturedIds = new Set();
+const processedButtons = new WeakSet(); // Process signal duplicate listeners
 
 function captureSignal(signalDiv) {
   if (!signalDiv) return null;
 
-  // Same as original: 24-char hex game id from signal block text
+  // Collect Game ID
   const idMatch = signalDiv.innerText.match(/\b[a-f0-9]{24}\b/i);
   if (!idMatch) {
     warn("No Game ID found in signal");
     return null;
   }
+
   const id = idMatch[0];
 
+  // Collect Signal
   const signalNameDiv = signalDiv.querySelector('[data-type="signal-name"]');
   let name = "Unknown";
+
   if (signalNameDiv) {
+    const textOnly = signalNameDiv.childNodes;
     const textParts = [];
-    signalNameDiv.childNodes.forEach((node) => {
+
+    textOnly.forEach((node) => {
       if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) {
         textParts.push(node.textContent.trim());
       }
     });
-    if (textParts.length) name = textParts.join(" ");
+
+    if (textParts.length) {
+      name = textParts.join(" ");
+    }
   }
 
-  // Prefer time inside the signal card; fall back to page (original behavior)
-  const createdtime =
-    signalDiv.querySelector('[data-type="signal-created-at"]')?.textContent.trim() ||
-    document.querySelector('[data-type="signal-created-at"]')?.textContent.trim() ||
-    "";
+  // Collect signal created time
+  const createdtime = document
+    .querySelector('[data-type="signal-created-at"]')
+    ?.textContent.trim();
   const time = createdtime;
+  console.log(createdtime);
 
+  // Collect Table Number
   const numberDiv = signalDiv.querySelector('[data-type="table-nr"]');
   let number = null;
+
   if (numberDiv) {
-    const numMatch = numberDiv.textContent.match(/\b\d{3,4}\b/);
+    const numMatch = numberDiv.textContent.match(/\b\d{3,4}\b/i);
     if (numMatch) number = numMatch[0];
   }
 
-  const data = {
-    id,
-    name,
-    number,
-    time,
-    capturedAt: new Date().toISOString(),
-  };
-  log("Captured signal:", data);
-  return data;
+  log("Captured signal:", { id, name, number, time });
+
+  return { id, name, number, time };
 }
 
 function findSignalContainer(startEl) {
   let el = startEl;
   while (el && el !== document.documentElement) {
-    if (el.querySelector && el.querySelector('[data-type="signal-name"]')) {
+    if (el.querySelector('[data-type="signal-name"]')) {
       return el;
     }
     el = el.parentElement;
@@ -89,56 +92,23 @@ function findSignalContainer(startEl) {
 
 function isIgnoredSignal(signalName) {
   if (!signalName) return false;
+
   return IGNORED_EVENTS.some((ignored) =>
     signalName.toLowerCase().includes(ignored.toLowerCase())
   );
 }
 
-function isTakeButton(btn) {
-  if (!btn || btn.tagName !== "BUTTON") return false;
-  const id = btn.id || "";
-  // Original selector: button[id^="process-ticket-button"]
-  if (!id.startsWith("process-ticket-button")) return false;
-  const label = (btn.textContent || "").replace(/\s+/g, " ").trim().toUpperCase();
-  return label === "TAKE";
-}
+function handleTakeButtonClick(btn) {
+  if (!btn || btn.disabled) {
+    warn("Button invalid or disabled");
+    return;
+  }
 
-function saveSignal(data) {
-  browser.storage.local.get(["signals"], (result) => {
-    if (browser.runtime.lastError) {
-      error("Storage GET error:", browser.runtime.lastError);
-      return;
-    }
+  if (btn.textContent.trim().toUpperCase() !== "TAKE") return;
 
-    const signals = result.signals || [];
-    // Keep one entry per game id (update in place)
-    const next = signals.filter((s) => s && s.id !== data.id);
-    next.push(data);
-
-    browser.storage.local.set({ signals: next }, () => {
-      if (browser.runtime.lastError) {
-        error("Storage SET error:", browser.runtime.lastError);
-        return;
-      }
-      log("Signal saved. Total:", next.length);
-      // Inbox file for Ticket Factory (best-effort; storage is source of truth for popup)
-      try {
-        browser.runtime.sendMessage({ type: "signalCaptured", signal: data }, () => {
-          if (browser.runtime.lastError) {
-            warn("Inbox write message:", browser.runtime.lastError.message);
-          }
-        });
-      } catch (e) {
-        warn("sendMessage failed:", e);
-      }
-    });
-  });
-}
-
-function handleTakeButton(btn) {
   const signalDiv = findSignalContainer(btn);
   if (!signalDiv) {
-    warn("Signal container not found from TAKE button");
+    warn("Signal Name not captured");
     return;
   }
 
@@ -151,38 +121,60 @@ function handleTakeButton(btn) {
   }
 
   if (capturedIds.has(data.id)) {
-    log("Duplicate signal skipped (session):", data.id);
+    log("Duplicate signal skipped:", data.id);
     return;
   }
+
   capturedIds.add(data.id);
-  saveSignal(data);
-}
 
-/**
- * Capture-phase delegation: React often disables/replaces TAKE on the same click.
- * Listening on document (capture) + pointerdown/click matches original button rules
- * more reliably than attaching per-button listeners after MutationObserver.
- */
-function onPossibleTake(event) {
-  const path = typeof event.composedPath === "function" ? event.composedPath() : [];
-  let btn = null;
-  for (const node of path) {
-    if (node && node.tagName === "BUTTON" && isTakeButton(node)) {
-      btn = node;
-      break;
+  browser.storage.local.get(["signals"], (result) => {
+    if (browser.runtime.lastError) {
+      error("Storage GET error:", browser.runtime.lastError);
+      return;
     }
-  }
-  if (!btn) {
-    const t = event.target;
-    const el = t && t.nodeType === 1 ? t : t && t.parentElement;
-    btn = el && el.closest ? el.closest("button") : null;
-    if (!btn || !isTakeButton(btn)) return;
-  }
-  log("TAKE detected via", event.type);
-  handleTakeButton(btn);
+
+    const signals = result.signals || [];
+    signals.push(data);
+
+    browser.storage.local.set({ signals }, () => {
+      if (browser.runtime.lastError) {
+        error("Storage SET error:", browser.runtime.lastError);
+      } else {
+        log("Signal saved. Total:", signals.length);
+      }
+    });
+  });
 }
 
-document.addEventListener("pointerdown", onPossibleTake, true);
-document.addEventListener("click", onPossibleTake, true);
+function scanForButtons(root = document) {
+  const buttons = root.querySelectorAll('button[id^="process-ticket-button"]');
 
-log("TAKE listeners attached (capture)");
+  buttons.forEach((btn) => {
+    if (processedButtons.has(btn)) return;
+    if (btn.textContent.trim().toUpperCase() !== "TAKE") return;
+
+    processedButtons.add(btn);
+
+    btn.addEventListener("click", () => handleTakeButtonClick(btn));
+    log("Listener attached to TAKE button");
+  });
+}
+
+// Initial scan
+scanForButtons();
+
+const observer = new MutationObserver((mutations) => {
+  for (const mutation of mutations) {
+    mutation.addedNodes.forEach((node) => {
+      if (!(node instanceof HTMLElement)) return;
+      scanForButtons(node);
+    });
+  }
+});
+
+observer.observe(document.documentElement, {
+  childList: true,
+  subtree: true,
+});
+
+log("MutationObserver started");
