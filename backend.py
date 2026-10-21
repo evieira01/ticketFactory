@@ -760,11 +760,11 @@ def add_image_to_issue(issue_key, image_path):
     mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
     logger.debug("Preparing upload: name=%s mime=%s size=%d bytes", filename, mime, file_size)
 
-    url = f"{JIRA_BASE_URL}/rest/api/2/issue/{issue_key}/attachments"
+    url = f"{JIRA_URL}/{issue_key}/attachments"
 
     try:
         headers = {
-            "Authorization": f"Bearer {str(getPat()).strip()}",
+            "Authorization": f"Bearer {str(getPAT()).strip()}",
             "Accept": "application/json",
             "X-Atlassian-Token": "no-check",  # required; don't set Content-Type
         }
