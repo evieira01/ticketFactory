@@ -70,15 +70,15 @@ Use this to create individual cleaning tickets for multiple tables at once.
 
 ---
 
-## 4. tfassist extension (Chrome)
+## 4. Ticket Factory Assist (TFA) Chrome extension
 
-Unpacked extension in [`extension/tfassist`](extension/tfassist) captures **TAKE** on live-casino backoffice and lists signals in a Ticket Factory–style popup.
+Unpacked extension in [`extension/tfa`](extension/tfa) captures **TAKE** on live-casino backoffice and lists signals in a Ticket Factory–style popup.
 
-* **Load in Chrome:** `chrome://extensions` → Developer mode → **Load unpacked** → select `extension/tfassist` (remove any old “Signal to GAT” load first).
+* **Load in Chrome:** `chrome://extensions` → Developer mode → **Load unpacked** → select `extension/tfa` (remove any old “tfassist” / “Signal to GAT” load first).
 * **Bridge:** each TAKE (assigned to your BO profile) POSTs to Ticket Factory’s local bridge (`http://127.0.0.1:8765`), which writes `Documents\factory\inbox\signal_<gameId>.json`. Ticket Factory polls that folder onto the **Signals** screen.
-* **Clear** moves all active signals into `Documents\factory\inbox\archive.jsonl` and syncs the tfassist popup. **Archive** opens a dialog (by date/time) with **Revert** / **Delete**. Rows older than **3 days** are purged when Ticket Factory starts. Double-click a row to open GAT.
+* **Clear** moves all active signals into `Documents\factory\inbox\archive.jsonl` and syncs the TFA popup. **Archive** opens a dialog (by date/time) with **Revert** / **Delete**. Rows older than **3 days** are purged when Ticket Factory starts. Double-click a row to open GAT.
 * Lists are sorted by the signal’s own `time` from backoffice, newest first.
-* TAKE is always saved in the extension. If Ticket Factory is closed, tfassist keeps them and **broadcasts** to `Documents\factory\inbox` when TF opens (unless you deleted them in the popup first).
+* TAKE is always saved in the extension. If Ticket Factory is closed, TFA keeps them and **broadcasts** to `Documents\factory\inbox` when TF opens (unless you deleted them in the popup first).
 
 ---
 

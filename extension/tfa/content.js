@@ -1,18 +1,18 @@
 if (typeof browser === "undefined") var browser = chrome;
 
 const DEBUG = true;
-const PAGE_SOURCE = "tfassist-page";
+const PAGE_SOURCE = "tfa-page";
 
 let dead = false;
 
 function log(...args) {
-  if (DEBUG && !dead) console.log("[tfassist]", ...args);
+  if (DEBUG && !dead) console.log("[TFA]", ...args);
 }
 function warn(...args) {
-  if (DEBUG && !dead) console.warn("[tfassist]", ...args);
+  if (DEBUG && !dead) console.warn("[TFA]", ...args);
 }
 function error(...args) {
-  if (DEBUG && !dead) console.error("[tfassist]", ...args);
+  if (DEBUG && !dead) console.error("[TFA]", ...args);
 }
 
 function extensionAlive() {
@@ -40,9 +40,9 @@ function markDead(reason) {
     flushTimer = null;
   }
   console.warn(
-    "[tfassist] Extension context gone (" +
+    "[TFA] Extension context gone (" +
       reason +
-      "). Close this backoffice tab and open a new one after reloading tfassist."
+      "). Close this backoffice tab and open a new one after reloading Ticket Factory Assist."
   );
 }
 
@@ -82,7 +82,7 @@ function safeStorageGet(keys, cb) {
   }
 }
 
-log("v0.1 ready — TAKE click + assigned-to-you backup", location.href);
+log("Ticket Factory Assist ready — TAKE + ticket.created gameId", location.href);
 
 const IGNORED_EVENTS = [
   "CHANGE",
@@ -139,7 +139,7 @@ function saveSignal(data, source) {
   // Only abort if THIS tab's extension context was invalidated (reload without closing tab).
   try {
     if (!chrome.runtime || !chrome.runtime.id) {
-      markDead("saveSignal: no runtime.id — close this tab and reopen after reloading tfassist");
+      markDead("saveSignal: no runtime.id — close this tab and reopen after reloading Ticket Factory Assist");
       return;
     }
   } catch (e) {
@@ -279,6 +279,20 @@ function readSignalMeta(signalDiv) {
   return { name, number, time };
 }
 
+function ticketIdFromButton(btn) {
+  if (!btn) return null;
+  const raw =
+    (btn.getAttribute && btn.getAttribute("data-ticket-id")) ||
+    (btn.dataset && (btn.dataset.ticketId || btn.dataset.ticketid)) ||
+    "";
+  if (raw && String(raw).length > 5) return String(raw);
+  const id = btn.id || "";
+  // process-ticket-button-<ticketId> or process-ticket-button_<ticketId>
+  const m = id.match(/^process-ticket-button[-_:](.+)$/i);
+  if (m && m[1] && m[1].length > 5) return m[1];
+  return null;
+}
+
 function captureSignalFromDom(signalDiv) {
   if (!signalDiv) return null;
 
@@ -291,9 +305,13 @@ function captureSignalFromDom(signalDiv) {
     search = search.parentElement;
   }
   if (!id) {
-    warn("No Game ID found in signal — will wait for WS ticket.created");
-    return null;
+    // Last resort: classic word-boundary scan on the card text (original Signals to GAT)
+    const m = String(signalDiv.innerText || signalDiv.textContent || "").match(
+      /\b[a-f0-9]{24}\b/i
+    );
+    if (m) id = m[0];
   }
+  if (!id) return null;
 
   const meta = readSignalMeta(signalDiv);
   return {
@@ -307,14 +325,102 @@ function captureSignalFromDom(signalDiv) {
 
 function findSignalContainer(startEl) {
   let el = startEl;
-  let found = null;
+  let firstWithName = null;
+  let withGameId = null;
   while (el && el !== document.documentElement) {
     if (el.querySelector && el.querySelector('[data-type="signal-name"]')) {
-      found = el; // keep walking — prefer outer card that may include game id
+      if (!firstWithName) firstWithName = el; // innermost (same as original extension)
+      if (!withGameId && extractGameIdFromElement(el)) {
+        withGameId = el; // smallest ancestor that already contains a game id
+      }
     }
     el = el.parentElement;
   }
-  return found;
+  return withGameId || firstWithName;
+}
+
+/**
+ * Game id always comes on signalling.ticket.created (args.attributes.gameId).
+ * That event fires before TAKE — look it up here instead of scraping the DOM.
+ */
+function findCachedTicketForTake(meta) {
+  if (!meta) return null;
+  if (meta.ticketId && ticketsById.has(meta.ticketId)) {
+    const hit = ticketsById.get(meta.ticketId);
+    if (hit && hit.gameId) return hit;
+  }
+
+  let best = null;
+  let bestScore = -1;
+  for (const entry of ticketsById.values()) {
+    if (!entry || !entry.gameId) continue;
+    let score = 0;
+    if (
+      meta.number != null &&
+      entry.number != null &&
+      String(meta.number) === String(entry.number)
+    ) {
+      score += 10;
+    }
+    if (
+      meta.name &&
+      entry.name &&
+      String(meta.name).toUpperCase() === String(entry.name).toUpperCase()
+    ) {
+      score += 5;
+    }
+    // Need table number, or a unique signal-name match
+    if (score < 5) continue;
+    if (score < 10) {
+      let nameHits = 0;
+      for (const other of ticketsById.values()) {
+        if (
+          other &&
+          other.gameId &&
+          meta.name &&
+          other.name &&
+          String(meta.name).toUpperCase() === String(other.name).toUpperCase()
+        ) {
+          nameHits += 1;
+        }
+      }
+      if (nameHits !== 1) continue;
+    }
+    const createdMs = Date.parse(entry.createdAt || "") || 0;
+    score += createdMs / 1e15; // prefer newer on ties
+    if (score > bestScore) {
+      bestScore = score;
+      best = entry;
+    }
+  }
+  return best;
+}
+
+function clearPendingTake() {
+  pendingTakeMeta = null;
+  if (pendingTakeTimer) {
+    clearTimeout(pendingTakeTimer);
+    pendingTakeTimer = null;
+  }
+}
+
+function completeTakeFromEntry(entry, meta, source) {
+  if (!entry || !entry.gameId) return false;
+  const data = {
+    id: entry.gameId,
+    name: entry.name || (meta && meta.name) || "Unknown",
+    number: entry.number || (meta && meta.number) || null,
+    time:
+      (meta && meta.time) ||
+      formatTime(entry.createdAt || entry.assignedAt),
+    ticketId: entry.ticketId,
+    capturedAt: new Date().toISOString(),
+  };
+  if (isIgnoredSignal(data.name)) return false;
+  log("TAKE completed via", source + ":", data);
+  saveSignal(data, source);
+  clearPendingTake();
+  return true;
 }
 
 function armPendingTake(meta) {
@@ -331,6 +437,28 @@ function armPendingTake(meta) {
   }, 15000);
 }
 
+function pendingMatchesTicket(entry, signalName) {
+  if (!pendingTakeMeta || !entry) return false;
+  if (
+    pendingTakeMeta.ticketId &&
+    entry.ticketId &&
+    String(pendingTakeMeta.ticketId) === String(entry.ticketId)
+  ) {
+    return true;
+  }
+  if (
+    pendingTakeMeta.number != null &&
+    entry.number != null &&
+    String(pendingTakeMeta.number) === String(entry.number)
+  ) {
+    return true;
+  }
+  const want = String(pendingTakeMeta.name || "").toUpperCase();
+  const got = String(signalName || entry.name || "").toUpperCase();
+  if (!want || want === "UNKNOWN") return Boolean(entry.gameId);
+  return want === got;
+}
+
 function handleTakeButton(btn) {
   if (dead || !btn) return;
   if (buttonLabel(btn) !== "TAKE") return;
@@ -342,21 +470,30 @@ function handleTakeButton(btn) {
   }
 
   const meta = readSignalMeta(signalDiv);
+  meta.ticketId = ticketIdFromButton(btn);
   if (isIgnoredSignal(meta.name)) {
     log("Signal ignored by configuration:", meta.name);
     return;
   }
 
-  const data = captureSignalFromDom(signalDiv);
-  if (!data) {
-    // DOM missing gameId — remember this TAKE; WS assigned/created will complete it
-    armPendingTake(meta);
-    log("TAKE armed without gameId; waiting for WS", meta);
+  // Primary: ticket.created already carried attributes.gameId
+  const cached = findCachedTicketForTake(meta);
+  if (cached && completeTakeFromEntry(cached, meta, "TAKE+ticket.created")) {
     return;
   }
 
-  log("TAKE click captured:", data);
-  saveSignal(data, "TAKE-click");
+  // Fallback: scrape DOM if the WS cache missed this ticket (late inject / missed hook)
+  const data = captureSignalFromDom(signalDiv);
+  if (data) {
+    if (meta.ticketId) data.ticketId = meta.ticketId;
+    log("TAKE click captured from DOM:", data);
+    saveSignal(data, "TAKE-dom");
+    return;
+  }
+
+  // Last resort: wait for ticket.created / assigned to land
+  warn("No ticket.created cache yet — armed TAKE, waiting for WS", meta);
+  armPendingTake(meta);
 }
 
 function resolveTakeButton(event) {
@@ -437,6 +574,31 @@ function rememberProfile(profile) {
   reconcilePendingAssignments();
 }
 
+function extractGameIdFromCreatedArgs(args) {
+  if (!args || typeof args !== "object") return "";
+  const attrs = args.attributes || {};
+  const candidates = [
+    attrs.gameId,
+    attrs.game_id,
+    attrs.gameID,
+    args.gameId,
+    args.game_id,
+    args.signal && args.signal.gameId,
+    args.table && args.table.gameId,
+  ];
+  for (const c of candidates) {
+    const s = c != null ? String(c).trim() : "";
+    if (/^[a-f0-9]{20,32}$/i.test(s)) return s;
+  }
+  try {
+    const m = JSON.stringify(args).match(/\b([a-f0-9]{24})\b/i);
+    if (m) return m[1];
+  } catch (e) {
+    /* ignore */
+  }
+  return "";
+}
+
 function storeCreated(msg) {
   if (dead) return;
   const args = msg && msg.args;
@@ -445,47 +607,26 @@ function storeCreated(msg) {
   const ticketId = String(args.ticketId);
   const table = args.table || {};
   const signal = args.signal || {};
-  const attrs = args.attributes || {};
-  const gameId = attrs.gameId ? String(attrs.gameId) : "";
+  const gameId = extractGameIdFromCreatedArgs(args);
 
   const prev = ticketsById.get(ticketId) || {};
-  ticketsById.set(ticketId, {
+  const entry = {
     ...prev,
     ticketId,
     gameId: gameId || prev.gameId || "",
     name: signal.name || prev.name || "Unknown",
     number: table.number != null ? String(table.number) : prev.number || null,
+    signalId: signal.id != null ? String(signal.id) : prev.signalId || "",
     createdAt: args.createdAt || prev.createdAt || "",
-  });
+  };
+  ticketsById.set(ticketId, entry);
+  if (entry.gameId) {
+    log("WS ticket.created cached:", entry.gameId, entry.name, entry.number || "");
+  }
 
-  // Complete a TAKE that clicked before gameId was in the DOM
-  if (
-    pendingTakeMeta &&
-    gameId &&
-    (!pendingTakeMeta.name ||
-      pendingTakeMeta.name === "Unknown" ||
-      String(signal.name || "").toUpperCase() === String(pendingTakeMeta.name || "").toUpperCase())
-  ) {
-    const data = {
-      id: gameId,
-      name: signal.name || pendingTakeMeta.name || "Unknown",
-      number:
-        table.number != null
-          ? String(table.number)
-          : pendingTakeMeta.number || null,
-      time: pendingTakeMeta.time || formatTime(args.createdAt),
-      ticketId,
-      capturedAt: new Date().toISOString(),
-    };
-    if (!isIgnoredSignal(data.name)) {
-      log("TAKE completed via WS ticket.created:", data);
-      saveSignal(data, "TAKE+WS-created");
-    }
-    pendingTakeMeta = null;
-    if (pendingTakeTimer) {
-      clearTimeout(pendingTakeTimer);
-      pendingTakeTimer = null;
-    }
+  // Complete a TAKE that was armed without DOM gameId (created may also arrive after TAKE)
+  if (pendingTakeMeta && entry.gameId && pendingMatchesTicket(entry, signal.name)) {
+    completeTakeFromEntry(entry, pendingTakeMeta, "TAKE+WS-created");
   }
 
   tryFlushTicket(ticketId);
@@ -504,38 +645,39 @@ function storeAssigned(msg) {
   const prev = ticketsById.get(ticketId) || { ticketId };
   ticketsById.set(ticketId, {
     ...prev,
+    signalId:
+      args.signalId != null ? String(args.signalId) : prev.signalId || "",
     assignedAt: args.assignedAt || prev.assignedAt || "",
     assigneeIds,
     assignedToMe: assignedToMe || prev.assignedToMe || false,
   });
 
-  if (!myUserId || !assignedToMe) return;
-  log("Ticket assigned to you (WS):", ticketId);
+  const entry = ticketsById.get(ticketId);
 
-  // If TAKE was armed without DOM gameId, assigned-to-you is enough with cached created data
-  if (pendingTakeMeta) {
-    const entry = ticketsById.get(ticketId);
-    if (entry && entry.gameId) {
-      const data = {
-        id: entry.gameId,
-        name: entry.name || pendingTakeMeta.name || "Unknown",
-        number: entry.number || pendingTakeMeta.number || null,
-        time: pendingTakeMeta.time || formatTime(entry.createdAt || entry.assignedAt),
-        ticketId,
-        assigneeId: myUserId,
-        capturedAt: new Date().toISOString(),
-      };
-      if (!isIgnoredSignal(data.name)) {
-        log("TAKE completed via WS ticket.assigned:", data);
-        saveSignal(data, "TAKE+WS-assigned");
-      }
-      pendingTakeMeta = null;
-      if (pendingTakeTimer) {
-        clearTimeout(pendingTakeTimer);
-        pendingTakeTimer = null;
+  // TAKE click → assigned usually follows within seconds; bind ticketId even before profile loads
+  if (
+    pendingTakeMeta &&
+    !pendingTakeMeta.ticketId &&
+    pendingTakeMeta.armedAt &&
+    Date.now() - pendingTakeMeta.armedAt < 12000
+  ) {
+    pendingTakeMeta.ticketId = ticketId;
+  }
+
+  if (pendingTakeMeta && entry && entry.gameId) {
+    if (
+      pendingMatchesTicket(entry, entry.name) ||
+      (pendingTakeMeta.ticketId &&
+        String(pendingTakeMeta.ticketId) === String(ticketId))
+    ) {
+      if (completeTakeFromEntry(entry, pendingTakeMeta, "TAKE+WS-assigned")) {
+        return;
       }
     }
   }
+
+  if (!myUserId || !assignedToMe) return;
+  log("Ticket assigned to you (WS):", ticketId);
 
   tryFlushTicket(ticketId);
 }

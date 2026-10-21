@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "tfassist",
+  "name": "Ticket Factory Assist",
   "version": "0.1",
-  "description": "Ticket Factory assistant — capture TAKE signals into the TF inbox.",
+  "description": "Ticket Factory Assist (TFA) — capture TAKE signals into the Ticket Factory inbox.",
   "permissions": ["storage", "tabs", "alarms"],
   "icons": {
     "16": "icon.png",
@@ -51,7 +51,7 @@
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "tfassist",
+    "default_title": "Ticket Factory Assist",
     "default_icon": {
       "16": "icon.png",
       "48": "icon.png",

@@ -148,7 +148,7 @@ async function pushUnsyncedSignals() {
   }
   if (list.length - failed > 0) {
     console.log(
-      "[tfassist] broadcast",
+      "[TFA] broadcast",
       list.length - failed,
       "signal(s) to Ticket Factory",
       failed ? `(${failed} failed)` : ""
@@ -185,7 +185,7 @@ function syncInboxFromStorageChange(oldList, newList) {
     if (!prevById.has(id)) {
       writeSignalFile(signal).catch(() => {
         console.warn(
-          "[tfassist] TF not reachable — signal kept in extension, will broadcast when TF opens"
+          "[TFA] TF not reachable — signal kept in extension, will broadcast when TF opens"
         );
       });
     }
@@ -217,7 +217,7 @@ function applyRemoteRemovals(ids) {
         signals = next;
         updateBadge();
         applyingRemoteRemovals = false;
-        console.log("[tfassist] synced removals from Ticket Factory:", ids);
+        console.log("[TFA] synced removals from Ticket Factory:", ids);
       });
     });
   });
@@ -308,14 +308,14 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 
 // setInterval dies when the SW goes "(inactive)". Alarms wake it again.
-chrome.alarms.create("tfassist-tick", { periodInMinutes: 1 });
+chrome.alarms.create("tfa-tick", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === "tfassist-tick") tick();
+  if (alarm.name === "tfa-tick" || alarm.name === "tfassist-tick") tick();
 });
 
 // Also tick on install/startup and when SW wakes for any reason
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.alarms.create("tfassist-tick", { periodInMinutes: 1 });
+  chrome.alarms.create("tfa-tick", { periodInMinutes: 1 });
   tick();
 });
 chrome.runtime.onStartup.addListener(() => tick());

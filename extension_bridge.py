@@ -1,4 +1,4 @@
-"""File bridge between the tfassist Chrome extension and Ticket Factory.
+"""File bridge between the Ticket Factory Assist (TFA) Chrome extension and Ticket Factory.
 
 Inbox: ~/Documents/factory/inbox/
   signal_<gameId>.json  — new captures
@@ -654,7 +654,7 @@ def delete_from_archive(signal_id: str) -> bool:
 
 
 def queue_extension_removal(*signal_ids: str) -> None:
-    """Tell tfassist popup/storage to drop these ids (polled via GET /removals)."""
+    """Tell TFA popup/storage to drop these ids (polled via GET /removals)."""
     with _removal_lock:
         for raw in signal_ids:
             sid = str(raw or "").strip()

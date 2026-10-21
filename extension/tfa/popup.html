@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>tfassist</title>
+<title>Ticket Factory Assist</title>
 <style>
   /* Match Ticket Factory (CustomTkinter dark + blue accent on controls only) */
   :root {
@@ -53,9 +53,9 @@
   }
 
   .hero {
-    padding: 12px 14px 10px;
+    padding: 14px 14px 12px;
     display: grid;
-    grid-template-columns: 40px 1fr auto;
+    grid-template-columns: 44px 1fr auto;
     gap: 10px;
     align-items: center;
     background: var(--surface);
@@ -63,8 +63,8 @@
   }
 
   .logo {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     border-radius: var(--radius);
     background: var(--accent);
     color: #fff;
@@ -72,22 +72,24 @@
     place-items: center;
     font-family: var(--mono);
     font-weight: 800;
-    font-size: 14px;
-    letter-spacing: -0.04em;
-  }
-
-  .brand-kicker {
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--muted);
+    font-size: 13px;
+    letter-spacing: -0.06em;
   }
 
   .brand-name {
-    font-size: 18px;
-    font-weight: 700;
-    line-height: 1.15;
+    font-size: 20px;
+    font-weight: 800;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+  }
+
+  .brand-sub {
+    margin-top: 2px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
   }
 
   .theme-btn {
@@ -275,10 +277,10 @@
 </head>
 <body class="dark">
   <header class="hero">
-    <div class="logo" aria-hidden="true">TF</div>
+    <div class="logo" aria-hidden="true">TFA</div>
     <div>
-      <div class="brand-kicker">Ticket Factory</div>
-      <div class="brand-name">tfassist</div>
+      <div class="brand-name">Ticket Factory</div>
+      <div class="brand-sub">Assist</div>
     </div>
     <button class="theme-btn" id="theme-toggle" type="button">Light</button>
   </header>

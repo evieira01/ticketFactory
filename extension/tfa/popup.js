@@ -125,7 +125,7 @@ function removeSignal(id) {
 }
 
 function clearAllSignals() {
-  if (!confirm("Clear all signals from tfassist? They will not be sent to Ticket Factory.")) return;
+  if (!confirm("Clear all signals from Ticket Factory Assist? They will not be sent to Ticket Factory.")) return;
   selectedId = null;
   browser.storage.local.set({ signals: [] }, loadSignals);
 }
@@ -165,7 +165,7 @@ openGatBtn.addEventListener("click", openSelectedGat);
 openInboxBtn.addEventListener("click", () => {
   alert(
     "Ticket Factory reads:\nDocuments\\factory\\inbox\\signal_<id>.json\n\n" +
-      "Keep Ticket Factory running so tfassist can POST to http://127.0.0.1:8765 (no download prompts)."
+      "Keep Ticket Factory running so Ticket Factory Assist can POST to http://127.0.0.1:8765 (no download prompts)."
   );
 });
 

@@ -3,10 +3,10 @@
  * profile + signalling.ticket.* events that the backoffice already receives.
  */
 (function () {
-  if (window.__tfassistPageHook) return;
-  window.__tfassistPageHook = true;
+  if (window.__tfaPageHook) return;
+  window.__tfaPageHook = true;
 
-  const SOURCE = "tfassist-page";
+  const SOURCE = "tfa-page";
 
   function emit(kind, data) {
     try {
@@ -104,8 +104,8 @@
   const NativeWebSocket = window.WebSocket;
   if (NativeWebSocket) {
     function wrapSocket(ws) {
-      if (!ws || ws.__tfassistWrapped) return ws;
-      ws.__tfassistWrapped = true;
+      if (!ws || ws.__tfaWrapped) return ws;
+      ws.__tfaWrapped = true;
       ws.addEventListener("message", (event) => onSocketData(event.data));
       return ws;
     }
@@ -129,8 +129,8 @@
 
     const nativeAdd = NativeWebSocket.prototype.addEventListener;
     NativeWebSocket.prototype.addEventListener = function (type, listener, options) {
-      if (type === "message" && !this.__tfassistProtoHook) {
-        this.__tfassistProtoHook = true;
+      if (type === "message" && !this.__tfaProtoHook) {
+        this.__tfaProtoHook = true;
         nativeAdd.call(this, "message", (event) => onSocketData(event.data));
       }
       return nativeAdd.call(this, type, listener, options);
