@@ -1,17 +1,23 @@
-"""File bridge between the Signal to GAT Chrome extension and Ticket Factory.
+"""File bridge between the tfassist Chrome extension and Ticket Factory.
 
-Inbox: ~/Downloads/TicketFactoryInbox/
+Inbox: ~/Documents/factory/inbox/
   signal_<gameId>.json  — new captures
   remove_<gameId>.json  — per-signal delete tombstones
   processed/            — ingested signal files
+
+Chrome extensions can only auto-download under Downloads/, so on Windows we
+also create a directory junction:
+  ~/Downloads/factory/inbox  ->  ~/Documents/factory/inbox
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
+import subprocess
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -22,11 +28,53 @@ _SIGNAL_RE = re.compile(r"^signal_(.+)\.json$", re.IGNORECASE)
 _REMOVE_RE = re.compile(r"^remove_(.+)\.json$", re.IGNORECASE)
 
 
+def _downloads_inbox_link() -> Path:
+    return Path.home() / "Downloads" / "factory" / "inbox"
+
+
+def _ensure_downloads_junction(target: Path) -> None:
+    """Let chrome.downloads write into Documents via Downloads/factory/inbox."""
+    if os.name != "nt":
+        return
+    link = _downloads_inbox_link()
+    try:
+        if link.exists():
+            try:
+                if link.resolve() == target.resolve():
+                    return
+            except OSError:
+                pass
+            logger.warning(
+                "Downloads junction skipped; %s already exists and does not point at %s",
+                link,
+                target,
+            )
+            return
+        link.parent.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            logger.info("Created Downloads junction %s -> %s", link, target)
+        else:
+            logger.warning(
+                "Could not create Downloads junction (%s): %s",
+                result.returncode,
+                (result.stderr or result.stdout or "").strip(),
+            )
+    except OSError as e:
+        logger.warning("Could not create Downloads junction: %s", e)
+
+
 def inbox_dir() -> Path:
-    downloads = Path.home() / "Downloads" / "TicketFactoryInbox"
-    downloads.mkdir(parents=True, exist_ok=True)
-    (downloads / "processed").mkdir(parents=True, exist_ok=True)
-    return downloads
+    target = Path.home() / "Documents" / "factory" / "inbox"
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "processed").mkdir(parents=True, exist_ok=True)
+    _ensure_downloads_junction(target)
+    return target
 
 
 def processed_dir() -> Path:

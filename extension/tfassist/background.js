@@ -1,6 +1,8 @@
 if (typeof browser === "undefined") var browser = chrome;
 
-const INBOX_DIR = "TicketFactoryInbox";
+// Relative to Chrome's Downloads folder. On Windows, Ticket Factory creates a
+// junction so Downloads/factory/inbox -> Documents/factory/inbox.
+const INBOX_DIR = "factory/inbox";
 
 let signals = [];
 

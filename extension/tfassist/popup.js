@@ -161,7 +161,7 @@ themeBtn.addEventListener("click", () => {
 clearBtn.addEventListener("click", clearAllSignals);
 openGatBtn.addEventListener("click", openSelectedGat);
 openInboxBtn.addEventListener("click", () => {
-  alert("Ticket Factory reads:\nDownloads\\TicketFactoryInbox\\signal_<id>.json");
+  alert("Ticket Factory reads:\nDocuments\\factory\\inbox\\signal_<id>.json");
 });
 
 browser.storage.local.get(["dark"], (result) => {
