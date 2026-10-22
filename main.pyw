@@ -1,3 +1,8 @@
+try:
+    import pyi_splash  # only exists inside the PyInstaller build
+except ImportError:
+    pyi_splash = None
+
 import customtkinter as ctk
 from tkinter import Frame as TkFrame, Label as TkLabel, Listbox, Scrollbar, filedialog, messagebox
 from tkinter import ttk
@@ -3983,4 +3988,7 @@ update_pat_button()
 tabview.set("Ongoing")
 start_extension_inbox_poller()
 
+root.update()          # make sure the main window is drawn first
+if pyi_splash:
+    pyi_splash.close()
 root.mainloop()

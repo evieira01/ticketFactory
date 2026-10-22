@@ -1,1 +1,1 @@
-python -m PyInstaller --noconfirm --onefile --windowed --name "TicketFactory" --icon="myicon.ico" --add-data "myicon.ico;." --add-data "vendor\Tesseract-OCR;Tesseract-OCR" main.pyw
+python -m PyInstaller --noconfirm --onefile --windowed --name "TicketFactory" --icon="myicon.ico" --add-data "myicon.ico;." --add-data "vendor\Tesseract-OCR;Tesseract-OCR" --splash "splash.png" main.pyw
