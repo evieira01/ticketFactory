@@ -5,14 +5,40 @@ import sys
 import os
 from datetime import datetime
 import logging
+import shutil
 
 logger = logging.getLogger(__name__)
 logger.debug("ImageRecognition module loaded")
 
-pytesseract.pytesseract.tesseract_cmd = os.path.join(
-    os.environ["USERPROFILE"],
-    r"AppData\Local\Programs\Tesseract-OCR\tesseract.exe"
-)
+def resource_path(rel):
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, rel)
+
+def find_tesseract():
+    candidates = [
+        resource_path(os.path.join("Tesseract-OCR", "tesseract.exe")),         # bundled in the exe
+        resource_path(os.path.join("vendor", "Tesseract-OCR", "tesseract.exe")),  # running from source
+        os.environ.get("TESSERACT_CMD"),
+        shutil.which("tesseract"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), r"Programs\Tesseract-OCR\tesseract.exe"),
+        r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+    ]
+    for c in candidates:
+        if c and os.path.isfile(c):
+            return c
+    return None
+
+_tess = find_tesseract()
+if _tess:
+    pytesseract.pytesseract.tesseract_cmd = _tess
+    # Tesseract 5 expects TESSDATA_PREFIX to point at the tessdata folder itself
+    tessdata = os.path.join(os.path.dirname(_tess), "tessdata")
+    if os.path.isdir(tessdata):
+        os.environ["TESSDATA_PREFIX"] = tessdata
+    logger.info("Using Tesseract at %s", _tess)
+else:
+    logger.error("Tesseract not found (not bundled and not installed)")
+
 
 # Tolerant: first char I/1/l/|/i, second D/0/O, optional junk/space, then a time with : or . separators
 ID_TIME_RE = re.compile(
@@ -60,19 +86,21 @@ def get_file_system_times(image_path):
         logging.error(f"Error reading file attributes: {e}")
         return -1
 
-
 def run(path):
     for psm in (6, 11, 4, 3):
-        text = read_top_text(path, psm=psm)
+        try:
+            text = read_top_text(path, psm=psm)
+        except Exception:
+            logger.exception("OCR failed for %s (psm=%s)", path, psm)
+            return None
         times = extract_id_times(text)
-
         if times:
-            formatted_time = times[0]
-            timestamp = f"{get_file_system_times(path)} {formatted_time} UTC"
-            logger.debug(
-                f"Finished extracting timestamp, final string is {timestamp}"
-            )
+            timestamp = f"{get_file_system_times(path)} {times[0]} UTC"
+            logger.debug("Finished extracting timestamp, final string is %s", timestamp)
+            print("finished")
             return timestamp
 
     logger.warning("Nothing matched with the ID marker")
     return None
+
+run("C:\\Users\\evieiradegoessilva\\Desktop\\18e0e1fda31b86c83a2a8929.jpg")
