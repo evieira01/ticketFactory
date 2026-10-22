@@ -15,6 +15,7 @@ import logging
 import time
 from typing import Callable, List, Optional
 import mimetypes
+from contextlib import ExitStack
 
 from windows_tz import WINDOWS_TZ_TO_IANA
 
@@ -251,8 +252,7 @@ def _handle_response(response, caller="request", open_browser=True, images=None)
         browse_url = f"{JIRA_BROWSE_URL}{key}"
         logger.info("[%s] Created issue %s", caller, key)
         if images != None:
-            for x in images:
-                add_image_to_issue(key, x)
+            add_images_to_issue(key, images)
         if open_browser:
             logger.info("[%s] Opening %s", caller, browse_url)
             webbrowser.open(browse_url)
@@ -742,100 +742,107 @@ def get_shift(dt_utc):
 
 # -----------HELPERS------------
 
-def add_image_to_issue(issue_key, image_path):
-    """Attach a local image file to an existing Jira issue.
+def add_images_to_issue(issue_key, image_paths, batch_size=10, max_batch_bytes=50 * 1024 * 1024):
+    """Attach several local image files to a Jira issue using as few requests as possible.
 
-    Returns the list of attachment dicts from Jira on success, or None on failure.
+    Files are validated first, then uploaded in batches (several files per POST)
+    over a single reused connection.
+
+    Returns a list of the attachment dicts Jira created. Files that were invalid
+    or whose batch failed are logged and skipped.
     """
-    logger.info("Request to add image %s to issue %s", image_path, issue_key)
+    logger.info("Request to add %d image(s) to issue %s", len(image_paths), issue_key)
 
-    # --- Validate input before touching the network ---
-    if not os.path.isfile(image_path):
-        logger.error("Image file not found: %s", image_path)
-        return None
+    # --- Validate everything up front, without touching the network ---
+    valid = []  # list of (path, filename, mime, size)
+    for path in image_paths:
+        if not os.path.isfile(path):
+            logger.error("Image file not found: %s", path)
+            continue
+        size = os.path.getsize(path)
+        if size == 0:
+            logger.error("Image file is empty: %s", path)
+            continue
+        filename = os.path.basename(path)
+        mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        valid.append((path, filename, mime, size))
 
-    file_size = os.path.getsize(image_path)
-    if file_size == 0:
-        logger.error("Image file is empty: %s", image_path)
-        return None
+    if not valid:
+        return []
 
-    filename = os.path.basename(image_path)
-    mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-    logger.debug("Preparing upload: name=%s mime=%s size=%d bytes", filename, mime, file_size)
+    # --- Group into batches by file count and total size ---
+    batches, current, current_bytes = [], [], 0
+    for item in valid:
+        size = item[3]
+        if current and (len(current) >= batch_size or current_bytes + size > max_batch_bytes):
+            batches.append(current)
+            current, current_bytes = [], 0
+        current.append(item)
+        current_bytes += size
+    if current:
+        batches.append(current)
 
     url = f"{JIRA_URL}/{issue_key}/attachments"
+    headers = {
+        "Authorization": f"Bearer {str(getPAT()).strip()}",  # fetched once, not per file
+        "Accept": "application/json",
+        "X-Atlassian-Token": "no-check",  # required; don't set Content-Type
+    }
 
-    try:
-        headers = {
-            "Authorization": f"Bearer {str(getPAT()).strip()}",
-            "Accept": "application/json",
-            "X-Atlassian-Token": "no-check",  # required; don't set Content-Type
-        }
+    results = []
+    with requests.Session() as session:
+        session.headers.update(headers)
 
-        with open(image_path, "rb") as f:
-            resp = requests.post(
-                url,
-                headers=headers,
-                files={"file": (filename, f, mime)},
-                timeout=(5, 60),  # (connect, read) - uploads can be slow
-            )
+        for i, batch in enumerate(batches, start=1):
+            names = [b[1] for b in batch]
+            logger.debug("Uploading batch %d/%d: %s", i, len(batches), names)
+            try:
+                with ExitStack() as stack:
+                    files = [
+                        ("file", (filename, stack.enter_context(open(path, "rb")), mime))
+                        for path, filename, mime, _ in batch
+                    ]
+                    resp = session.post(
+                        url,
+                        files=files,
+                        timeout=(5, 120),  # (connect, read) - batches can be slow
+                    )
+                resp.raise_for_status()
+                attached = resp.json()
+                results.extend(attached)
+                logger.info("Attached %d file(s) to %s: %s", len(attached), issue_key, names)
 
-        resp.raise_for_status()
+            except requests.exceptions.HTTPError as e:
+                status = e.response.status_code
+                body = e.response.text[:500]
+                if status == 401:
+                    logger.error("Auth failed (401) attaching to %s - check the PAT", issue_key)
+                elif status == 403:
+                    logger.error(
+                        "Forbidden (403) attaching to %s - missing 'Create Attachments' "
+                        "permission or X-Atlassian-Token issue. Body: %s", issue_key, body,
+                    )
+                elif status == 404:
+                    logger.error("Issue %s not found or not visible (404). Body: %s", issue_key, body)
+                elif status == 413:
+                    logger.error(
+                        "Batch too large (413) for %s - lower max_batch_bytes. Files: %s",
+                        issue_key, names,
+                    )
+                else:
+                    logger.error("HTTP %s attaching %s to %s. Body: %s", status, names, issue_key, body)
 
-        attachments = resp.json()
-        logger.info(
-            "Attached %s to %s (attachment id: %s)",
-            filename,
-            issue_key,
-            attachments[0].get("id") if attachments else "unknown",
-        )
-        return attachments
+            except requests.exceptions.Timeout:
+                logger.error("Timeout attaching %s to %s", names, issue_key)
+            except requests.exceptions.ConnectionError:
+                logger.exception("Connection error attaching %s to %s", names, issue_key)
+            except ValueError:
+                logger.exception("Non-JSON response from Jira for %s on %s", names, issue_key)
+            except Exception:
+                logger.exception("Unexpected error attaching %s to %s", names, issue_key)
 
-    except requests.exceptions.HTTPError:
-        status = resp.status_code
-        # Truncate body so logs don't explode on HTML error pages
-        body = resp.text[:500]
-        if status == 401:
-            logger.error("Auth failed (401) attaching to %s - check the PAT", issue_key)
-        elif status == 403:
-            logger.error(
-                "Forbidden (403) attaching to %s - missing 'Create Attachments' "
-                "permission or X-Atlassian-Token header issue. Body: %s",
-                issue_key, body,
-            )
-        elif status == 404:
-            logger.error(
-                "Issue %s not found or not visible to this user (404). Body: %s",
-                issue_key, body,
-            )
-        elif status == 413:
-            logger.error(
-                "File too large (413) for %s (%d bytes) - exceeds Jira attachment limit",
-                filename, file_size,
-            )
-        else:
-            logger.error(
-                "HTTP %s attaching %s to %s. Body: %s",
-                status, filename, issue_key, body,
-            )
-        return None
-
-    except requests.exceptions.Timeout:
-        logger.error("Timeout attaching %s to %s", filename, issue_key)
-        return None
-
-    except requests.exceptions.ConnectionError:
-        logger.exception("Connection error attaching %s to %s", filename, issue_key)
-        return None
-
-    except ValueError:
-        # resp.json() failed even though the status was OK
-        logger.exception("Jira returned a non-JSON response for %s on %s", filename, issue_key)
-        return None
-
-    except Exception:
-        logger.exception("Unexpected error attaching %s to %s", filename, issue_key)
-        return None
+    logger.info("Finished: %d/%d file(s) attached to %s", len(results), len(valid), issue_key)
+    return results
 
 
 def mute_request(table, floor, formatted_datetime, shift, studioCode):
