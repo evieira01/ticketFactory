@@ -1049,49 +1049,69 @@ def close_request(table, floor, formatted_datetime, shift, tableName, studioCode
             logger.error("Network error in close_request for table %s: %s", table, e)
             return -1
 
-def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, tableName, description, studioCode, studioName):
+def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, tableName, description, studioCode, studioName, timeStamp):
     logger.info("New issue_request for table %s", table)
     tableNameFormated = tableName.split("-", 1)[0]
     with WORKER_SEMAPHORE:
         date_only = startTime[:10]
         shift_date = get_shift_date(_utc_dt_from_jira_string(startTime)).isoformat()
-        match issue_type:
-            case 0: type_code = "92759"  # Sensor malfunction TOP
-            case 1: type_code = "93285"  # Sensor malfunction BOTTOM
-            case 2: type_code = "93286"  # Puck stuck
-            case 3: type_code = "93273"  # Puck fell
-            case 4: type_code = "93260"  # Puck not delivered to GH
-            case 5: type_code = "0" #Elevator stopped working
-            case _:
-                logger.error("Invalid issue type: %s", issue_type)
-                return -1
 
         payload = {
             "fields": {
                 "project": {"id": "45030"},
                 "issuetype": {"id": "18202"},
                 "summary": "Table incident",
-                "priority": {"id": "3"},
+                "priority": {"id": "4"},
 
                 "customfield_54540": [{"key": "BODATA-1345079"}], #BO env
                 "customfield_64241": [{"key": table}], #Affected table
                 "customfield_51948": studioName,
 
-                "customfield_31580": {"id": "72887"}, #Game incident -> Pachinko bonus round
-                "customfield_64750": {"id": "92428"}, #What happened with pachinko? -> Sensor malfuction
-                "customfield_64773": [{"id": "92637"}], #Affected component -> bottom sensor
-                "customfield_64590": [{"id": "92837"}], #Actions taken -> result manually.
-
                 "customfield_64242": {"id": "91583"}, #Current state -> resolved
                 "customfield_64243": {"id": "91585"}, #Game resolution -> not affected
-                "customfield_64244": {"id": "91589"}, #Resolve immediately -> no
+                "customfield_64244": {"id": "91588"}, #Resolve immediately -> yes
                 "customfield_18156": date_only, #Date of event
-                "customfield_64643": startTime, #Issue start time
-                "customfield_17258": {"id": "17707"}, #Table Availability -> not affected
                 "customfield_22051": {"id": shift}, #Shift type
-                "customfield_16861": shift_date #Shift date
+                "customfield_16861": shift_date, #Shift date
+
+                "customfield_54048": [gameID], #gameID
+                "customfield_64640": timeStamp, #time stamp
+                "customfield_64863": f'backoffice#/ext/bo-frontend/angular/#/gat/view/{gameID}',
             }
         }
+
+        match issue_type:
+            case 0: 
+                payload["fields"].update({  # Sensor malfunction BOTTOM
+                    "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
+                    "customfield_64750": {"id": "92428"}, #What happened with pachinko? -> Sensor malfuction
+                    "customfield_64773": [{"id": "92637"}], #Affected component -> bottom sensor
+                    "customfield_64590": [{"id": "92837"}], #Actions taken -> result manually.
+                })
+            case 1: type_code = "92428"  # Sensor malfunction TOP
+            case 2: type_code = "92428"  # Puck stuck
+            case 3: type_code = "92428"  # Puck fell
+            case 4: type_code = "92428"  # Puck not delivered to GH
+            case 5: type_code = "92428" #Elevator stopped working
+            case _:
+                logger.error("Invalid issue type: %s", issue_type)
+                return -1
+
+        if startTime == endTime:
+            payload["fields"].update({
+                    "customfield_64643": startTime, #Issue start time
+                    "customfield_18169": endTime, #Issue end time
+                    "customfield_17258": {"id": "17707"}, #Table Availability -> Affected (17706), not affected (17707)
+                })
+        else:
+            payload["fields"].update({
+                    "customfield_17258": {"id": "17706"}, #Table Availability -> Affected (17706), not affected (17707)
+                    "customfield_12763": [{"id": "30602"}],  #All platfoms
+                    "customfield_64644": startTime,
+                    "customfield_64645": endTime,
+                })
+
+        
         if gameID.strip():
             payload["fields"]["customfield_64243"] = {"id": "91586"}
 
@@ -1347,6 +1367,7 @@ def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp):
             "",
             studioCode,
             studioName,
+            timestamp,
         )
 
     thread = threading.Thread(target=run, daemon=True)

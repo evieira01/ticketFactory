@@ -16,6 +16,8 @@ import descriptioncopy
 import fetch
 import kibana
 import extension_bridge
+import ImageRecognition
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 logger.debug("UI module loaded")
@@ -1838,7 +1840,7 @@ def game_create_ticket():
         "images": images,
     }
     logger.info("Game create ticket inputs: %s", payload)
-    backend.gameIssue("1208", start_time, end_time, "testID", 0, "testStamp")
+    backend.gameIssue("1208", start_time, end_time, Path(images[0]).stem, 0, ImageRecognition.run(images[0]))
 
     # Clear all besides start and end time
     game_issue_var.set(GAME_ISSUE_TYPES[0])
