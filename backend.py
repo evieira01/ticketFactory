@@ -280,7 +280,7 @@ def _safe_post_issue(payload, caller="request", open_browser=True, images=None) 
         return -1
 
 
-_TABLE_JOB_JOIN_TIMEOUT_S = 35
+_TABLE_JOB_JOIN_TIMEOUT_S = 55
 
 
 def _run_parallel_table_jobs(job_specs: list, on_table_done=None) -> dict:

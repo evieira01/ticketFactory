@@ -102,5 +102,3 @@ def run(path):
 
     logger.warning("Nothing matched with the ID marker")
     return None
-
-run("C:\\Users\\evieiradegoessilva\\Desktop\\18e0e1fda31b86c83a2a8929.jpg")

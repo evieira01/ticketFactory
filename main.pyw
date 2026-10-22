@@ -1704,24 +1704,6 @@ ctk.CTkLabel(
 ).pack(side="left")
 ctk.CTkButton(game_top, text="Back", width=80, command=show_menu).pack(side="right")
 
-ctk.CTkLabel(
-    game_outer,
-    text="Start Time (YYYY-MM-DD HH:MM)",
-    font=ctk.CTkFont(weight="bold"),
-).pack(anchor="w", pady=(4, 2))
-game_start_entry = _pack_datetime_entry_with_reset(
-    game_outer, width=280, pady=(0, 10), anchor="w"
-)
-
-ctk.CTkLabel(
-    game_outer,
-    text="End Time (YYYY-MM-DD HH:MM)",
-    font=ctk.CTkFont(weight="bold"),
-).pack(anchor="w", pady=(0, 2))
-game_end_entry = _pack_datetime_entry_with_reset(
-    game_outer, width=280, pady=(0, 10), anchor="w"
-)
-
 ctk.CTkLabel(game_outer, text="Issue type", font=ctk.CTkFont(weight="bold")).pack(
     anchor="w", pady=(0, 2)
 )
@@ -1827,21 +1809,68 @@ except Exception:
     game_drop_hint.configure(text="Click to browse images\n(drag-drop needs: pip install windnd)")
 
 
+TIME_IN_NAME_RE = re.compile(
+    r"(\d{4}-\d{2}-\d{2})[ _](\d{2})-(\d{2})-(\d{2})(?:-(\d{1,3}))?"
+)
+
+
+def parse_time_from_filename(image_path):
+    """Return a datetime parsed from the file name, or None if there's no timestamp in it."""
+    m = TIME_IN_NAME_RE.search(Path(image_path).name)
+    if not m:
+        return None
+    date, hh, mm, ss, ms = m.groups()
+    try:
+        dt = datetime.strptime(f"{date} {hh}:{mm}:{ss}", "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    # Keep the milliseconds so two screenshots in the same minute still sort correctly
+    return dt.replace(microsecond=int((ms or "0").ljust(3, "0")) * 1000)
+
+
 def game_create_ticket():
     logger.info("Button pressed: Create Ticket (Game)")
-    start_time = game_start_entry.get().strip()
-    end_time = game_end_entry.get().strip()
     issue_type = game_issue_var.get()
     images = list(game_image_paths)
 
+    # --- Start/end time come from the two timestamped screenshots ---
+    timed = []
+    for image in images:
+        t = parse_time_from_filename(image)
+        if t:
+            timed.append((t, image))
+
+    if len(timed) != 2:
+        logger.warning(
+            "Expected 2 images with a timestamp in the name, found %d: %s",
+            len(timed), [Path(i).name for i in images],
+        )
+        # TODO: show this to the user (messagebox / status label) instead of only logging
+        return
+
+    timed.sort()  # earliest first
+    start_time = timed[0][0].strftime("%Y-%m-%d %H:%M")
+    end_time = timed[1][0].strftime("%Y-%m-%d %H:%M")
+    logger.info("Game times from file names: start=%s end=%s", start_time, end_time)
+
+    # --- Move the game-ID image (24 hex chars) to the front, as before ---
     pattern = re.compile(r"^[0-9a-fA-F]{24}\.")
     for i, image in enumerate(images):
         if pattern.match(Path(image).name):
             images.insert(0, images.pop(i))
             break
-    backend.gameIssue("1208", start_time, end_time, Path(images[0]).stem, GAME_ISSUE_TYPES.index(game_issue_var.get()), ImageRecognition.run(images[0]), images)
 
-    # Clear all besides start and end time
+    backend.gameIssue(
+        "1208",
+        start_time,
+        end_time,
+        Path(images[0]).stem,
+        GAME_ISSUE_TYPES.index(issue_type),
+        ImageRecognition.run(images[0]),
+        images,
+    )
+
+    # Clear everything for the next ticket
     game_issue_var.set(GAME_ISSUE_TYPES[0])
     game_image_paths.clear()
     _game_refresh_paths_display()
