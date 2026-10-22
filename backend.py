@@ -251,13 +251,12 @@ def _handle_response(response, caller="request", open_browser=True, images=None)
     if key:
         browse_url = f"{JIRA_BROWSE_URL}{key}"
         logger.info("[%s] Created issue %s", caller, key)
+        if images != None:
+            add_images_to_issue(key, images)
         if open_browser:
             logger.info("[%s] Opening %s", caller, browse_url)
             webbrowser.open(browse_url)
-        if images != None:
-            add_images_to_issue(key, images)
         return key
-    
     logger.error("[%s] No key found in response", caller)
     return None
 
