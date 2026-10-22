@@ -18,6 +18,7 @@ import kibana
 import extension_bridge
 import ImageRecognition
 from pathlib import Path
+import re
 
 logger = logging.getLogger(__name__)
 logger.debug("UI module loaded")
@@ -1833,19 +1834,18 @@ def game_create_ticket():
     issue_type = game_issue_var.get()
     images = list(game_image_paths)
 
-    payload = {
-        "start_time": start_time,
-        "end_time": end_time,
-        "issue_type": issue_type,
-        "images": images,
-    }
-    logger.info("Game create ticket inputs: %s", payload)
-    backend.gameIssue("1208", start_time, end_time, Path(images[0]).stem, 0, ImageRecognition.run(images[0]))
+    pattern = re.compile(r"^[0-9a-fA-F]{24}\.")
+    for i, image in enumerate(images):
+        if pattern.match(Path(image).name):
+            images.insert(0, images.pop(i))
+            break
+    backend.gameIssue("1208", start_time, end_time, Path(images[0]).stem, GAME_ISSUE_TYPES.index(game_issue_var.get()), ImageRecognition.run(images[0]), images)
 
     # Clear all besides start and end time
     game_issue_var.set(GAME_ISSUE_TYPES[0])
     game_image_paths.clear()
     _game_refresh_paths_display()
+    play_sound()
 
 
 ctk.CTkButton(

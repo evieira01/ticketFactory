@@ -232,7 +232,7 @@ def _get_headers():
         "Content-Type": "application/json"
     }
 
-def _handle_response(response, caller="request", open_browser=True):
+def _handle_response(response, caller="request", open_browser=True, images=None):
     """
     Parse Jira create-issue response. Returns issue key on success, None on failure.
     If open_browser is True, opens the new issue in the default browser.
@@ -250,6 +250,9 @@ def _handle_response(response, caller="request", open_browser=True):
     if key:
         browse_url = f"{JIRA_BROWSE_URL}{key}"
         logger.info("[%s] Created issue %s", caller, key)
+        if images != None:
+            for x in images:
+                add_image_to_issue(key, x)
         if open_browser:
             logger.info("[%s] Opening %s", caller, browse_url)
             webbrowser.open(browse_url)
@@ -258,7 +261,7 @@ def _handle_response(response, caller="request", open_browser=True):
     return None
 
 
-def _safe_post_issue(payload, caller="request", open_browser=True) -> int:
+def _safe_post_issue(payload, caller="request", open_browser=True, images=None) -> int:
     """
     POST create-issue payload. Returns:
       0  success
@@ -267,7 +270,7 @@ def _safe_post_issue(payload, caller="request", open_browser=True) -> int:
     """
     try:
         response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=30)
-        key = _handle_response(response, caller, open_browser=open_browser)
+        key = _handle_response(response, caller, open_browser=open_browser, images=images)
         return 0 if key else -1
     except requests.Timeout as e:
         logger.error("[%s] timed out: %s", caller, e)
@@ -1049,7 +1052,7 @@ def close_request(table, floor, formatted_datetime, shift, tableName, studioCode
             logger.error("Network error in close_request for table %s: %s", table, e)
             return -1
 
-def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, tableName, description, studioCode, studioName, timeStamp):
+def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, tableName, description, studioCode, studioName, timeStamp, images):
     logger.info("New issue_request for table %s", table)
     tableNameFormated = tableName.split("-", 1)[0]
     with WORKER_SEMAPHORE:
@@ -1082,17 +1085,48 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
 
         match issue_type:
             case 0: 
+                payload["fields"].update({  # Sensor malfunction TOP
+                    "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
+                    "customfield_64750": {"id": "92428"}, #What happened with pachinko? -> Sensor malfuction
+                    "customfield_64773": [{"id": "92637"}, {"id": "92643"}], #Affected component -> bottom sensor
+                    "customfield_64590": [{"id": "92837"}], #Actions taken bottom -> result manually.
+                    "customfield_64584": [{"id": "92821"}], #Actions taken top -> result manually.
+                })
+            case 1: 
                 payload["fields"].update({  # Sensor malfunction BOTTOM
                     "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
                     "customfield_64750": {"id": "92428"}, #What happened with pachinko? -> Sensor malfuction
                     "customfield_64773": [{"id": "92637"}], #Affected component -> bottom sensor
                     "customfield_64590": [{"id": "92837"}], #Actions taken -> result manually.
                 })
-            case 1: type_code = "92428"  # Sensor malfunction TOP
-            case 2: type_code = "92428"  # Puck stuck
-            case 3: type_code = "92428"  # Puck fell
-            case 4: type_code = "92428"  # Puck not delivered to GH
-            case 5: type_code = "92428" #Elevator stopped working
+            case 2:
+                payload["fields"].update({  # Puck stuck
+                    "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
+                    "customfield_64750": {"id": "92426"}, #What happened with pachinko? -> Puck stuck
+                    "customfield_64773": [{"id": "92641"}], #Affected component -> puck
+                    "customfield_64569": [{"id": "92780"}], #Actions taken bottom -> redrop.
+                })
+            case 3:
+                payload["fields"].update({  # Puck fell
+                    "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
+                    "customfield_64750": {"id": "92423"}, #What happened with pachinko? -> Puck fell
+                    "customfield_64773": [{"id": "92641"}], #Affected component -> puck
+                    "customfield_64569": [{"id": "92780"}], #Actions taken bottom -> redrop.
+                })
+            case 4:
+                payload["fields"].update({  # Puck not delivered to GH
+                    "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
+                    "customfield_64750": {"id": "92419"}, #What happened with pachinko? -> Puck not delivered to GH
+                    "customfield_64773": [{"id": "92638"}], #Affected component -> elevator
+                    "customfield_64597": [{"id": "92866"}], #Actions taken bottom -> puck removed by hand.
+                })
+            case 5:
+                payload["fields"].update({  # Elevator stopped working
+                    "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
+                    "customfield_64750": {"id": "92415"}, #What happened with pachinko? -> Elevator stopped working
+                    "customfield_64773": [{"id": "92638"}], #Affected component -> elevator
+                    "customfield_64597": [{"id": "92866"}], #Actions taken bottom -> puck removed by hand.
+                })
             case _:
                 logger.error("Invalid issue type: %s", issue_type)
                 return -1
@@ -1115,7 +1149,7 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
         if gameID.strip():
             payload["fields"]["customfield_64243"] = {"id": "91586"}
 
-        return _safe_post_issue(payload, "dt_request")
+        return _safe_post_issue(payload, "issue_request", images = images)
 
 def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableName, description, studioCode, studioName):
     logger.info("New DT_REQUEST for table %s", table)
@@ -1336,7 +1370,7 @@ def close(tables, startTime, on_table_done=None):
         )
     return _run_parallel_table_jobs(jobs, on_table_done=on_table_done)
 
-def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp):
+def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp, images):
     """Create one gameIssue ticket; returns 0 / -1 / -2."""
     dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
     dtB = datetime.strptime(endTime, "%Y-%m-%d %H:%M")
@@ -1368,6 +1402,7 @@ def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp):
             studioCode,
             studioName,
             timestamp,
+            images,
         )
 
     thread = threading.Thread(target=run, daemon=True)

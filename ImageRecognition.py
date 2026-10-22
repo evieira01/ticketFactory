@@ -64,12 +64,15 @@ def get_file_system_times(image_path):
 def run(path):
     for psm in (6, 11, 4, 3):
         text = read_top_text(path, psm=psm)
-
         times = extract_id_times(text)
-    else:
-        # Nothing matched with the ID marker: show any times at all
-        logger.warning("Nothing matched with the ID marker")
-    timesFormated = times[0]
-    timestamp = f"{get_file_system_times(path)} {timesFormated} UTC"
-    logger.debug(f"Finished extracting timestamp, final string is {timestamp}")
-    return timestamp
+
+        if times:
+            formatted_time = times[0]
+            timestamp = f"{get_file_system_times(path)} {formatted_time} UTC"
+            logger.debug(
+                f"Finished extracting timestamp, final string is {timestamp}"
+            )
+            return timestamp
+
+    logger.warning("Nothing matched with the ID marker")
+    return None
