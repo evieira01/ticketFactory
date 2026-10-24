@@ -35,6 +35,7 @@ CATEGORY2_MESSAGES = {
     "Scattered After Shuffle": "Cards scattered after the tower was dropped, a full re-shuffle followed.",
     "Incorrect CC position": "CC placed as blackjack on baccarat table.",
     "Incorrect sequence": "Shuffle was done in incorrect sequence, full re-shuffle followed.",
+    "Extra shuffle": "Cards exposed during the extra shuffle. A full re-shuffle followed",
 }
 
 _BTN_FG = "#2e2e2e"
