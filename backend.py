@@ -158,7 +158,8 @@ def _casinos_csv_path() -> Path:
 
 def _load_table_index_from_csv(path: Path) -> dict:
     """
-    Build lookup: table_number(str) -> (table_key, floor_key, table_name, studio_code, insight_id).
+    Build lookup: table_number(str) ->
+      (table_key, floor_key, table_name, studio_code, insight_id, game_type).
     """
     out = {}
     with open(path, newline="", encoding="utf-8") as f:
@@ -173,9 +174,17 @@ def _load_table_index_from_csv(path: Path) -> dict:
             table_name = str(row.get("Name", "")).strip()
             studio_code = str(row.get("Studio Code Key", "")).strip()
             insight_id = str(row.get("ID", "")).strip()
+            game_type = str(row.get("Game Type", "")).strip()
             if not table_number or not table_key or not floor_key:
                 continue
-            out[table_number] = (table_key, floor_key, table_name, studio_code, insight_id)
+            out[table_number] = (
+                table_key,
+                floor_key,
+                table_name,
+                studio_code,
+                insight_id,
+                game_type,
+            )
     return out
 
 
@@ -219,6 +228,15 @@ def getTableInsightId(table_number: str) -> str | None:
         return None
     insight_id = entry[4]
     return insight_id if insight_id else None
+
+
+def getTableGameType(table_number: str):
+    """Game Type from tables.csv column G, keyed by table number. -1 if missing."""
+    entry = _get_table_index().get(str(table_number).strip())
+    if not entry or len(entry) < 6:
+        return -1
+    game_type = entry[5]
+    return game_type if game_type else -1
 
 
 logger.info("PAT present at startup: %s", patDefined())  # FIX #9: log PAT status on startup

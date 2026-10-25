@@ -4,7 +4,7 @@ except ImportError:
     pyi_splash = None
 
 import customtkinter as ctk
-from tkinter import Frame as TkFrame, Label as TkLabel, Listbox, Scrollbar, filedialog, messagebox
+from tkinter import Listbox, Scrollbar, filedialog, messagebox
 from tkinter import ttk
 from datetime import datetime
 import os
@@ -1686,6 +1686,7 @@ kibana_ui = kibana.build_kibana_ui(kibana_frame, root, on_back=show_menu)
 
 
 # ------------------ GAME SCREEN ------------------ #
+# Crazy Pachinko (and Game module)
 GAME_ISSUE_TYPES = [
     "Sensor malfunction TOP",
     "Sensor malfunction BOTTOM",
@@ -1693,8 +1694,27 @@ GAME_ISSUE_TYPES = [
     "Puck fell",
     "Puck not delivered to GH",
     "Elevator stopped working",
-    "Puck landed at an angle"
+    "Puck landed at an angle",
 ]
+
+# Bacbo / Bacbo Lightning (Game Type contains "bacbo")
+BACBO_ISSUE_TYPES = [
+    "Dice on edge",
+    "Dice recognition",
+    "Dice jumped out of shaker",
+    "Shaker issue",
+]
+
+# Balloon Race / Mega Ball
+BALL_GAME_ISSUE_TYPES = [
+    "No ball",
+    "Ball fell back into the bulb",
+    "Balls not floating",
+    "Ball stuck in valve",
+]
+
+# Roulette — issue types not provided yet
+ROULETTE_ISSUE_TYPES = []
 
 game_image_paths = []  # absolute paths from drag-drop / browse
 
@@ -2122,11 +2142,45 @@ except Exception:
     )
 
 
+def _signal_ticket_issue_types_for_game(game_type: str):
+    """Issue-type dropdown values for a tables.csv Game Type."""
+    gt = (game_type or "").strip().casefold().replace(" ", "")
+    if not gt or gt in ("—", "-", "(notintables.csv)", "(notableonsignal)"):
+        return ["(unknown game type)"]
+    if "bacbo" in gt:
+        return list(BACBO_ISSUE_TYPES)
+    if "balloonrace" in gt or "megaball" in gt:
+        return list(BALL_GAME_ISSUE_TYPES)
+    if "roulette" in gt:
+        if ROULETTE_ISSUE_TYPES:
+            return list(ROULETTE_ISSUE_TYPES)
+        return ["(roulette issue types not set yet)"]
+    if "pachinko" in gt or "crazy" in gt:
+        return list(GAME_ISSUE_TYPES)
+    return [f"(no issue types for {game_type})"]
+
+
+def _signal_ticket_is_pachinko_game(game_type: str) -> bool:
+    gt = (game_type or "").strip().casefold().replace(" ", "")
+    return "pachinko" in gt or "crazy" in gt
+
+
+def _signal_ticket_apply_issue_types(game_type: str):
+    values = _signal_ticket_issue_types_for_game(game_type)
+    if not values:
+        values = ["(no issue types)"]
+    signal_ticket_issue_menu.configure(values=values)
+    current = signal_ticket_issue_var.get()
+    if current not in values:
+        signal_ticket_issue_var.set(values[0])
+
+
 def _signal_ticket_load(sig):
     """Fill readonly table fields from signal + tables.csv; reset form extras."""
     _signal_ticket_ctx["signal"] = sig if isinstance(sig, dict) else None
     table_num = ""
     table_name = "—"
+    game_type = "—"
     if isinstance(sig, dict):
         table_num = str(sig.get("number") or "").strip()
         if table_num:
@@ -2135,12 +2189,20 @@ def _signal_ticket_load(sig):
                 table_name = str(looked)
             else:
                 table_name = "(not in tables.csv)"
+            gt = backend.getTableGameType(table_num)
+            if gt != -1 and gt:
+                game_type = str(gt)
+            elif table_name == "(not in tables.csv)":
+                game_type = "(not in tables.csv)"
+            else:
+                game_type = "—"
         else:
             table_name = "(no table on signal)"
+            game_type = "(no table on signal)"
     _signal_ticket_set_readonly(signal_ticket_table_entry, table_num or "—")
     _signal_ticket_set_readonly(signal_ticket_name_entry, table_name)
-    _signal_ticket_set_readonly(signal_ticket_game_type_entry, "—")
-    signal_ticket_issue_var.set(GAME_ISSUE_TYPES[0])
+    _signal_ticket_set_readonly(signal_ticket_game_type_entry, game_type)
+    _signal_ticket_apply_issue_types(game_type)
     signal_ticket_image_paths.clear()
     _signal_ticket_refresh_paths_display()
     signal_ticket_start_entry.delete(0, "end")
@@ -2152,40 +2214,142 @@ def _signal_ticket_load(sig):
     _signal_ticket_sync_downtime_visibility()
 
 
+_signal_ticket_create_busy = False
+
+
 def signal_ticket_create():
+    global _signal_ticket_create_busy
     logger.info("Button pressed: Create Ticket (Signal)")
+    if _signal_ticket_create_busy:
+        logger.warning("Signal ticket create ignored — already in progress")
+        return
+
     sig = _signal_ticket_ctx.get("signal") or {}
     table = str(sig.get("number") or "").strip()
     game_id = str(sig.get("id") or "").strip()
+    if not table or not game_id:
+        logger.warning("Signal ticket create missing table or game id")
+        messagebox.showerror("Ticket", "Signal is missing table number or game id.")
+        return
+
     include_dt = bool(signal_ticket_downtime_var.get())
-    payload = {
-        "table": table,
-        "table_name": _signal_ticket_readonly_get(signal_ticket_name_entry),
-        "game_id": game_id,
-        "game_type": _signal_ticket_readonly_get(signal_ticket_game_type_entry),
-        "downtime": include_dt,
-        "start_time": signal_ticket_start_entry.get().strip() if include_dt else None,
-        "end_time": signal_ticket_end_entry.get().strip() if include_dt else None,
-        "issue_type": signal_ticket_issue_var.get(),
-        "images": list(signal_ticket_image_paths),
-        "signal_name": sig.get("name"),
-        "signal_time": sig.get("time"),
-    }
-    logger.info("Signal ticket create inputs: %s", payload)
-    # Jira create + Game Type wiring comes later
-    signal_ticket_issue_var.set(GAME_ISSUE_TYPES[0])
-    signal_ticket_image_paths.clear()
-    _signal_ticket_refresh_paths_display()
+    if include_dt:
+        start_time = signal_ticket_start_entry.get().strip()
+        end_time = signal_ticket_end_entry.get().strip()
+    else:
+        # Same start/end → Jira "table not affected" path
+        start_time = end_time = _now_datetime_str()
+
+    game_type = _signal_ticket_readonly_get(signal_ticket_game_type_entry)
+    issue_label = signal_ticket_issue_var.get()
+    issue_values = _signal_ticket_issue_types_for_game(game_type)
+    if (
+        not issue_label
+        or issue_label not in issue_values
+        or issue_label.startswith("(")
+    ):
+        messagebox.showerror(
+            "Ticket",
+            f"No valid issue type for game type “{game_type}”.",
+        )
+        return
+
+    # Only Crazy Pachinko has Jira field packs wired in backend.gameIssue today
+    if not _signal_ticket_is_pachinko_game(game_type):
+        messagebox.showinfo(
+            "Ticket",
+            f"Issue types for “{game_type}” are ready in the list, "
+            "but Jira field mapping is not implemented yet.\n\n"
+            f"Selected: {issue_label}",
+        )
+        logger.info(
+            "Signal ticket create blocked (Jira not wired): game_type=%s issue=%s",
+            game_type,
+            issue_label,
+        )
+        return
+
+    try:
+        issue_type = GAME_ISSUE_TYPES.index(issue_label)
+    except ValueError:
+        logger.error("Unknown pachinko issue type: %s", issue_label)
+        messagebox.showerror("Ticket", f"Unknown issue type: {issue_label}")
+        return
+
+    timestamp = extension_bridge.format_payout_timestamp(sig) or str(sig.get("time") or "")
+    images = list(signal_ticket_image_paths)
+    gat_url = (
+        f"https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/{game_id}"
+    )
+
+    logger.info(
+        "Signal ticket create: table=%s game_type=%s game_id=%s issue=%s downtime=%s",
+        table,
+        game_type,
+        game_id,
+        issue_label,
+        include_dt,
+    )
+
+    _signal_ticket_create_busy = True
+    signal_ticket_create_btn.configure(state="disabled")
+
+    def work():
+        try:
+            rc = backend.gameIssue(
+                table,
+                start_time,
+                end_time,
+                game_id,
+                issue_type,
+                timestamp,
+                images,
+            )
+        except Exception:
+            logger.exception("Signal ticket create failed")
+            rc = -1
+
+        def finish():
+            global _signal_ticket_create_busy
+            try:
+                if rc == 0:
+                    # Ticket browse URL already opened by backend._safe_post_issue
+                    webbrowser.open(gat_url)
+                    play_sound()
+                    show_tickets_created_popup()
+                    signal_ticket_issue_var.set(
+                        _signal_ticket_issue_types_for_game(game_type)[0]
+                    )
+                    signal_ticket_image_paths.clear()
+                    _signal_ticket_refresh_paths_display()
+                elif rc == -2:
+                    play_nudge_sound()
+                    show_jira_timeout_popup(
+                        [table], on_retry=lambda *_: signal_ticket_create()
+                    )
+                else:
+                    play_nudge_sound()
+                    show_ticket_bad_request_popup(
+                        [table], on_retry=lambda *_: signal_ticket_create()
+                    )
+            finally:
+                _signal_ticket_create_busy = False
+                signal_ticket_create_btn.configure(state="normal")
+
+        root.after(0, finish)
+
+    threading.Thread(target=work, daemon=True).start()
 
 
-ctk.CTkButton(
+signal_ticket_create_btn = ctk.CTkButton(
     signal_ticket_lower,
     text="Create Ticket",
     width=160,
     height=36,
     font=ctk.CTkFont(size=14, weight="bold"),
     command=signal_ticket_create,
-).pack(anchor="w", pady=(4, 0))
+)
+signal_ticket_create_btn.pack(anchor="w", pady=(4, 0))
 
 _signal_ticket_sync_downtime_visibility()
 
@@ -2251,38 +2415,39 @@ def _signals_row_text(signal):
     return f"{table}  {name}  {stime}"
 
 
-_signals_header = TkFrame(signals_outer, bg="#1a1a1a", height=20)
+_signals_header = ctk.CTkFrame(signals_outer, fg_color="transparent", height=20)
 _signals_header.pack(fill="x", padx=(4, 22), pady=(0, 2))
 _signals_header.pack_propagate(False)
-TkLabel(
+ctk.CTkLabel(
     _signals_header,
     text="Table",
-    font=("Segoe UI", 10, "bold"),
-    fg="#9a9a9a",
-    bg="#1a1a1a",
+    width=_SIGNALS_W_TABLE,
+    height=20,
+    font=ctk.CTkFont(size=11, weight="bold"),
+    text_color=("gray35", "gray65"),
+    fg_color="transparent",
     anchor="w",
-).place(x=0, y=0, width=_SIGNALS_W_TABLE, height=20)
-TkLabel(
+).place(x=0, y=0)
+ctk.CTkLabel(
     _signals_header,
     text="Signal",
-    font=("Segoe UI", 10, "bold"),
-    fg="#9a9a9a",
-    bg="#1a1a1a",
+    width=_SIGNALS_W_SIGNAL,
+    height=20,
+    font=ctk.CTkFont(size=11, weight="bold"),
+    text_color=("gray35", "gray65"),
+    fg_color="transparent",
     anchor="w",
-).place(x=_SIGNALS_W_TABLE, y=0, width=_SIGNALS_W_SIGNAL, height=20)
-TkLabel(
+).place(x=_SIGNALS_W_TABLE, y=0)
+ctk.CTkLabel(
     _signals_header,
     text="Time",
-    font=("Segoe UI", 10, "bold"),
-    fg="#9a9a9a",
-    bg="#1a1a1a",
-    anchor="w",
-).place(
-    x=_SIGNALS_W_TABLE + _SIGNALS_W_SIGNAL,
-    y=0,
     width=_SIGNALS_W_TIME,
     height=20,
-)
+    font=ctk.CTkFont(size=11, weight="bold"),
+    text_color=("gray35", "gray65"),
+    fg_color="transparent",
+    anchor="w",
+).place(x=_SIGNALS_W_TABLE + _SIGNALS_W_SIGNAL, y=0)
 
 signals_list_frame = ctk.CTkFrame(
     signals_outer,
