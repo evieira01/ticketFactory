@@ -177,6 +177,17 @@ def bridge_url() -> str:
     return f"http://{BRIDGE_HOST}:{BRIDGE_PORT}"
 
 
+def extension_connected() -> bool:
+    """True when at least one TFA WebSocket client is connected."""
+    with _ws_lock:
+        return len(_ws_clients) > 0
+
+
+def extension_client_count() -> int:
+    with _ws_lock:
+        return len(_ws_clients)
+
+
 def save_active_signals(signals: List[dict]) -> None:
     """Write the current Signals screen list so it restores on next launch."""
     clean: list[dict] = []

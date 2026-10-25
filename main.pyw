@@ -416,6 +416,7 @@ def show_menu():
     root.geometry(f"400x{_MENU_HEIGHT}")
     menu_refresh_shift_label()
     update_pat_button()
+    menu_refresh_signals_button()
 
 
 def show_downtimes():
@@ -449,8 +450,28 @@ def show_description_copy():
     root.geometry("700x460")
 
 
+def show_extension_missing_popup():
+    messagebox.showwarning(
+        "Signals",
+        "Extension missing or not on. Please install/activate it in order to use this function.",
+        parent=root,
+    )
+
+
+def on_signals_button():
+    if not extension_bridge.extension_connected():
+        logger.info("Signals pressed but TFA extension not connected")
+        menu_refresh_signals_button()
+        show_extension_missing_popup()
+        return
+    show_signals()
+
+
 def show_signals():
     logger.info("Button pressed: Signals")
+    if not extension_bridge.extension_connected():
+        show_extension_missing_popup()
+        return
     _hide_all_screens()
     signals_frame.pack(expand=True, fill="both")
     root.geometry("420x520")
@@ -1626,14 +1647,48 @@ ctk.CTkButton(menu_content, text="Maintenance", command=show_downtimes, **_MENU_
 
 menu_signals_row = ctk.CTkFrame(menu_content, fg_color="transparent")
 menu_signals_row.pack(pady=6)
-ctk.CTkButton(
+menu_signals_btn = ctk.CTkButton(
     menu_signals_row,
     text="Signals",
-    command=show_signals,
+    command=on_signals_button,
     width=86,
     height=36,
     font=ctk.CTkFont(size=14, weight="bold"),
-).pack(side="left", padx=(0, 8))
+)
+menu_signals_btn.pack(side="left", padx=(0, 8))
+_menu_signals_btn_colors = {
+    "fg_color": menu_signals_btn.cget("fg_color"),
+    "hover_color": menu_signals_btn.cget("hover_color"),
+    "text_color": menu_signals_btn.cget("text_color"),
+}
+
+
+def menu_refresh_signals_button():
+    """Gray out Signals when TFA WebSocket is not connected; still clickable for the popup."""
+    try:
+        if not menu_signals_btn.winfo_exists():
+            return
+    except Exception:
+        return
+    if extension_bridge.extension_connected():
+        menu_signals_btn.configure(**_menu_signals_btn_colors)
+    else:
+        menu_signals_btn.configure(
+            fg_color=("gray70", "gray35"),
+            hover_color=("gray60", "gray45"),
+            text_color=("gray40", "gray60"),
+        )
+
+
+def _menu_signals_presence_tick():
+    try:
+        if menu_frame.winfo_ismapped():
+            menu_refresh_signals_button()
+    except Exception:
+        pass
+    root.after(2000, _menu_signals_presence_tick)
+
+
 ctk.CTkButton(
     menu_signals_row,
     text="Game",
@@ -4151,6 +4206,8 @@ divide_edit_ft_btn.pack(anchor="w", pady=(8, 0))
 # ------------------ INIT ------------------ #
 logger.info("UI initialized")
 update_pat_button()
+menu_refresh_signals_button()
+_menu_signals_presence_tick()
 tabview.set("Ongoing")
 start_extension_inbox_poller()
 
