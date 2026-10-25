@@ -1693,6 +1693,7 @@ GAME_ISSUE_TYPES = [
     "Puck fell",
     "Puck not delivered to GH",
     "Elevator stopped working",
+    "Puck landed at an angle"
 ]
 
 game_image_paths = []  # absolute paths from drag-drop / browse

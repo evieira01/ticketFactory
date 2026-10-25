@@ -1134,6 +1134,12 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                     "customfield_64773": [{"id": "92638"}], #Affected component -> elevator
                     "customfield_64597": [{"id": "92866"}], #Actions taken bottom -> puck removed by hand.
                 })
+            case 6:
+                payload["fields"].update({  # Puck angle
+                    "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
+                    "customfield_64750": {"id": "92417"}, #What happened with pachinko? -> angle
+                    "customfield_64773": [{"id": "92641"}], #Affected component -> puck
+                })
             case _:
                 logger.error("Invalid issue type: %s", issue_type)
                 return -1
