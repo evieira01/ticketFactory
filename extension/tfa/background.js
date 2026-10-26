@@ -104,8 +104,13 @@ const writeInflight = new Set();
 async function writeSignalFile(signal) {
   if (!signal || !signal.id) return;
   const sid = String(signal.id);
-  const synced = await getSyncedIds();
-  if (synced.has(sid) || writeInflight.has(sid)) return;
+  const state = await storageGet(["syncedSignalIds", "pendingRemovals"]);
+  const synced = new Set((state.syncedSignalIds || []).map(String));
+  const pending = new Set(
+    (Array.isArray(state.pendingRemovals) ? state.pendingRemovals : []).map(String)
+  );
+  // Skip if already synced, in-flight, or TF asked us to clear this id
+  if (synced.has(sid) || writeInflight.has(sid) || pending.has(sid)) return;
   writeInflight.add(sid);
   try {
     await postBridge("/signal", {
@@ -242,22 +247,34 @@ function applyRemoteRemovals(ids) {
   if (!ids || !ids.length) return;
   const removeSet = new Set(ids.map(String));
   applyingRemoteRemovals = true;
-  Promise.all([...removeSet].map((id) => removeSyncedId(id))).then(() => {
-    browser.storage.local.get(["signals"], (result) => {
-      const current = result.signals || [];
-      const next = current.filter((s) => s && !removeSet.has(String(s.id)));
-      if (next.length === current.length) {
-        applyingRemoteRemovals = false;
-        return;
-      }
-      browser.storage.local.set({ signals: next }, () => {
-        signals = next;
-        updateBadge();
-        applyingRemoteRemovals = false;
-        console.log("[TFA] synced removals from Ticket Factory:", ids);
-      });
+  // Mark pending FIRST so a concurrent pushUnsyncedSignals / writeSignalFile
+  // cannot re-POST an id TF just Cleared (synced was cleared before list update).
+  Promise.all([...removeSet].map((id) => queuePendingRemoval(id)))
+    .then(
+      () =>
+        new Promise((resolve) => {
+          browser.storage.local.get(["signals"], (result) => {
+            const current = result.signals || [];
+            const next = current.filter((s) => s && !removeSet.has(String(s.id)));
+            if (next.length === current.length) {
+              resolve();
+              return;
+            }
+            browser.storage.local.set({ signals: next }, () => {
+              signals = next;
+              updateBadge();
+              console.log("[TFA] synced removals from Ticket Factory:", ids);
+              resolve();
+            });
+          });
+        })
+    )
+    .then(() => Promise.all([...removeSet].map((id) => removeSyncedId(id))))
+    // Drop pending after list+synced are updated; TF archive blocks re-ingest
+    .then(() => Promise.all([...removeSet].map((id) => clearPendingRemoval(id))))
+    .finally(() => {
+      applyingRemoteRemovals = false;
     });
-  });
 }
 
 browser.storage.onChanged.addListener((changes, area) => {

@@ -682,6 +682,20 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
                 except OSError:
                     _safe_unlink(path)
                 continue
+            # Clear/archive race: TFA may re-POST an id we just archived — don't revive it
+            if is_archived(sid):
+                logger.info(
+                    "Inbox signal skipped (archived — Clear/sync race): id=%s",
+                    sid,
+                )
+                dest = processed_dir() / path.name
+                try:
+                    if dest.exists():
+                        dest.unlink()
+                    shutil.move(str(path), str(dest))
+                except OSError:
+                    _safe_unlink(path)
+                continue
             signal = {
                 "id": sid,
                 "name": str(data.get("name") or "Unknown"),
@@ -765,6 +779,14 @@ def _read_archive_entries() -> List[dict]:
     except OSError as e:
         logger.warning("Failed to read archive: %s", e)
     return entries
+
+
+def is_archived(signal_id: str) -> bool:
+    """True if this signal id is currently in archive (soft-deleted)."""
+    sid = str(signal_id or "").strip()
+    if not sid:
+        return False
+    return any(str(e.get("id")) == sid for e in _read_archive_entries())
 
 
 def _write_archive_entries(entries: List[dict]) -> None:

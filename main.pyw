@@ -3624,6 +3624,9 @@ def _extension_poll_once(reschedule=True):
             # Don't revive a signal we just tombstoned this tick
             if sid in removed:
                 continue
+            # Don't revive Clear/archive races (TFA re-POST after TF Clear)
+            if extension_bridge.is_archived(sid):
+                continue
             extension_signals = [
                 s for s in extension_signals if str(s.get("id")) != sid
             ]
