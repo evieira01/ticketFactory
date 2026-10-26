@@ -126,8 +126,134 @@ def open_pat_window():
     ctk.CTkButton(pat_window, text="Save", command=save_pat).pack(pady=10)
 
 
+# Creating-tickets overlay (UI animation on main thread; ticket jobs stay on worker threads)
+_creating_overlay = {
+    "win": None,
+    "label": None,
+    "bar": None,
+    "after_id": None,
+    "dot": 0,
+    "depth": 0,
+}
+
+
+def _creating_overlay_center(win):
+    try:
+        win.update_idletasks()
+        x = root.winfo_x() + (root.winfo_width() - win.winfo_reqwidth()) // 2
+        y = root.winfo_y() + (root.winfo_height() - win.winfo_reqheight()) // 2
+        win.geometry(f"+{x}+{y}")
+    except Exception:
+        pass
+
+
+def _creating_overlay_tick():
+    """Animate dots on the label; progress bar runs indeterminate via CTk."""
+    win = _creating_overlay.get("win")
+    label = _creating_overlay.get("label")
+    if not win or not label:
+        _creating_overlay["after_id"] = None
+        return
+    try:
+        if not win.winfo_exists():
+            _creating_overlay["after_id"] = None
+            return
+    except Exception:
+        _creating_overlay["after_id"] = None
+        return
+    _creating_overlay["dot"] = (_creating_overlay["dot"] + 1) % 4
+    dots = "." * _creating_overlay["dot"]
+    try:
+        label.configure(text=f"Creating ticket(s){dots}")
+    except Exception:
+        pass
+    _creating_overlay["after_id"] = root.after(400, _creating_overlay_tick)
+
+
+def show_creating_tickets_overlay(message="Creating ticket(s)"):
+    """
+    Show a small animated overlay while a ticket job runs on a worker thread.
+    Safe to nest (ref-counted); hide when the job finishes / success popup shows.
+    """
+    _creating_overlay["depth"] = int(_creating_overlay.get("depth") or 0) + 1
+    if _creating_overlay.get("win") is not None:
+        try:
+            if _creating_overlay["win"].winfo_exists():
+                return
+        except Exception:
+            pass
+
+    win = ctk.CTkToplevel(root)
+    win.title("")
+    win.geometry("300x110")
+    win.transient(root)
+    win.overrideredirect(True)
+    win.attributes("-topmost", True)
+    frame = ctk.CTkFrame(
+        win,
+        fg_color=("gray90", "gray20"),
+        corner_radius=8,
+        border_width=1,
+        border_color=("gray70", "gray30"),
+    )
+    frame.pack(fill="both", expand=True, padx=8, pady=8)
+    label = ctk.CTkLabel(frame, text=f"{message}…", font=ctk.CTkFont(size=13))
+    label.pack(pady=(14, 8), padx=16)
+    bar = ctk.CTkProgressBar(frame, width=220, mode="indeterminate")
+    bar.pack(pady=(0, 14))
+    try:
+        bar.start()
+    except Exception:
+        pass
+
+    _creating_overlay["win"] = win
+    _creating_overlay["label"] = label
+    _creating_overlay["bar"] = bar
+    _creating_overlay["dot"] = 0
+    _creating_overlay_center(win)
+    if _creating_overlay.get("after_id") is None:
+        _creating_overlay["after_id"] = root.after(400, _creating_overlay_tick)
+
+
+def hide_creating_tickets_overlay(force=False):
+    """Hide the creating overlay. force=True closes even if nested."""
+    if not force:
+        depth = int(_creating_overlay.get("depth") or 0) - 1
+        _creating_overlay["depth"] = max(0, depth)
+        if _creating_overlay["depth"] > 0:
+            return
+    else:
+        _creating_overlay["depth"] = 0
+
+    aid = _creating_overlay.get("after_id")
+    if aid is not None:
+        try:
+            root.after_cancel(aid)
+        except Exception:
+            pass
+        _creating_overlay["after_id"] = None
+
+    bar = _creating_overlay.get("bar")
+    if bar is not None:
+        try:
+            bar.stop()
+        except Exception:
+            pass
+    _creating_overlay["bar"] = None
+    _creating_overlay["label"] = None
+
+    win = _creating_overlay.get("win")
+    _creating_overlay["win"] = None
+    if win is not None:
+        try:
+            win.destroy()
+        except Exception:
+            pass
+
+
 def show_tickets_created_popup():
     logger.debug("Showing tickets created popup")
+    hide_creating_tickets_overlay(force=True)
     popup = ctk.CTkToplevel(root)
     popup.title("")
     popup.geometry("280x80")
@@ -144,6 +270,7 @@ def show_tickets_created_popup():
 
 
 def show_tables_not_found_popup(missing_tables, had_success):
+    hide_creating_tickets_overlay(force=True)
     logger.warning("Tables not found: %s (had success: %s)", missing_tables, had_success)
     popup = ctk.CTkToplevel(root)
     popup.title("Tables not found")
@@ -191,6 +318,7 @@ def show_tables_not_found_popup(missing_tables, had_success):
 
 
 def show_jira_timeout_popup(tables, on_retry=None):
+    hide_creating_tickets_overlay(force=True)
     tables = [str(t) for t in tables if t]
     if not tables:
         return
@@ -243,6 +371,7 @@ def show_jira_timeout_popup(tables, on_retry=None):
 
 def show_ticket_bad_request_popup(tables, on_retry=None):
     """Popup for failed ticket creates (e.g. HTTP 400). Retry re-runs only failed tables."""
+    hide_creating_tickets_overlay(force=True)
     tables = [str(t) for t in tables if t]
     if not tables:
         return
@@ -300,6 +429,7 @@ def show_ticket_bad_request_popup(tables, on_retry=None):
 
 def show_payout_bad_request_popup(casinos, on_retry=None, attempted=None, created=None):
     """Popup when payout creates fail (attempted vs created_keys mismatch). Retry = failed only."""
+    hide_creating_tickets_overlay(force=True)
     casinos = [str(c) for c in casinos if c]
     if not casinos:
         return
@@ -702,6 +832,7 @@ def _try_begin_maintenance_job(action_name: str) -> bool:
         return False
     _maintenance_job_busy = True
     _set_maintenance_buttons_busy(True)
+    show_creating_tickets_overlay()
     return True
 
 
@@ -709,6 +840,7 @@ def _end_maintenance_job():
     global _maintenance_job_busy
     _maintenance_job_busy = False
     _set_maintenance_buttons_busy(False)
+    hide_creating_tickets_overlay()
 
 
 def _make_success_clearer(selection_list, refresh_fn):
@@ -2348,6 +2480,7 @@ def signal_ticket_create():
 
     _signal_ticket_create_busy = True
     signal_ticket_create_btn.configure(state="disabled")
+    show_creating_tickets_overlay()
 
     def work():
         try:
@@ -2378,16 +2511,19 @@ def signal_ticket_create():
                     signal_ticket_image_paths.clear()
                     _signal_ticket_refresh_paths_display()
                 elif rc == -2:
+                    hide_creating_tickets_overlay(force=True)
                     play_nudge_sound()
                     show_jira_timeout_popup(
                         [table], on_retry=lambda *_: signal_ticket_create()
                     )
                 else:
+                    hide_creating_tickets_overlay(force=True)
                     play_nudge_sound()
                     show_ticket_bad_request_popup(
                         [table], on_retry=lambda *_: signal_ticket_create()
                     )
             finally:
+                hide_creating_tickets_overlay()
                 _signal_ticket_create_busy = False
                 signal_ticket_create_btn.configure(state="normal")
 
@@ -3685,6 +3821,7 @@ def payouts_retry_failed(casinos=None):
     payouts_status_label.configure(
         text=f"Status: Retrying {len(failed)} failed casino ticket(s)…"
     )
+    show_creating_tickets_overlay()
     play_sound()
 
     def work():
@@ -3704,6 +3841,7 @@ def payouts_retry_failed(casinos=None):
 
             def fail():
                 global payouts_create_busy
+                hide_creating_tickets_overlay(force=True)
                 payouts_create_busy = False
                 payouts_status_label.configure(text=f"Status: Error - {e}")
                 payouts_update_action_buttons()
@@ -3724,11 +3862,13 @@ def _on_payout_batch_complete(result):
         err = (result or {}).get("error")
 
         if err and not failed and created == 0:
+            hide_creating_tickets_overlay(force=True)
             payouts_status_label.configure(text=f"Status: Error - {err}")
             payouts_update_action_buttons()
             return
 
         if failed:
+            hide_creating_tickets_overlay(force=True)
             payouts_status_label.configure(
                 text=f"Status: Created {created} of {attempted}; {len(failed)} failed."
             )
@@ -3752,6 +3892,7 @@ def _on_payout_batch_complete(result):
             )
             return
 
+        hide_creating_tickets_overlay(force=True)
         payouts_status_label.configure(
             text=f"Status: Created {created} of {attempted}."
         )
@@ -3812,6 +3953,7 @@ def payouts_continue():
     payouts_create_busy = True
     payouts_update_action_buttons()
     payouts_status_label.configure(text="Status: Creating payout ticket(s)…")
+    show_creating_tickets_overlay()
     play_sound()
 
     open_tabs = payouts_open_individual_tabs_var.get()
@@ -3844,6 +3986,7 @@ def payouts_continue():
 
             def fail():
                 global payouts_create_busy
+                hide_creating_tickets_overlay(force=True)
                 payouts_create_busy = False
                 payouts_status_label.configure(text=f"Status: Error - {e}")
                 payouts_update_action_buttons()
