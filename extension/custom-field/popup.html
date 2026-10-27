@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Custom Field</title>
+<style>
+  :root {
+    --ink: #f0f0f0;
+    --paper: #1a1a1a;
+    --surface: #2b2b2b;
+    --card: #3d3d3d;
+    --line: #555555;
+    --muted: #9a9a9a;
+    --accent: #1f6aa5;
+    --accent-hover: #144870;
+    --warn: #c0392b;
+    --row-hover: #4a4a4a;
+    --font: "Segoe UI", Tahoma, sans-serif;
+    --mono: Consolas, "Courier New", monospace;
+    --radius: 6px;
+  }
+
+  body.light {
+    --ink: #1a1a1a;
+    --paper: #dbdbdb;
+    --surface: #f0f0f0;
+    --card: #ffffff;
+    --line: #b5b5b5;
+    --muted: #666666;
+    --row-hover: #e8e8e8;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    width: 420px;
+    min-height: 480px;
+    max-height: 560px;
+    font-family: var(--font);
+    background: var(--paper);
+    color: var(--ink);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .hero {
+    padding: 14px;
+    display: grid;
+    grid-template-columns: 44px 1fr auto;
+    gap: 10px;
+    align-items: center;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .logo {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius);
+    background: var(--accent);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-family: var(--mono);
+    font-weight: 800;
+    font-size: 12px;
+  }
+
+  .brand-name { font-size: 18px; font-weight: 800; line-height: 1.1; }
+  .brand-sub {
+    margin-top: 2px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .theme-btn, .btn {
+    font-family: var(--font);
+    font-size: 11px;
+    font-weight: 600;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .theme-btn:hover, .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: #fff; }
+  .btn.danger:hover { border-color: var(--warn); color: var(--warn); }
+
+  .toolbar {
+    padding: 10px 14px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .toolbar-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  #search {
+    flex: 1;
+    height: 30px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--ink);
+    padding: 0 10px;
+    font-family: var(--font);
+    font-size: 12px;
+  }
+  #search:focus { outline: none; border-color: var(--accent); }
+
+  .count-pill {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .toast {
+    font-size: 11px;
+    color: var(--accent);
+    min-height: 14px;
+  }
+
+  .panel {
+    margin: 10px 14px 0;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+    flex: 1;
+    min-height: 280px;
+    max-height: 360px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  #list {
+    overflow-y: auto;
+    flex: 1;
+  }
+  #list::-webkit-scrollbar { width: 8px; }
+  #list::-webkit-scrollbar-thumb { background: var(--accent); }
+
+  .empty {
+    padding: 36px 16px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  .field {
+    border-bottom: 1px solid rgba(0,0,0,0.25);
+    padding: 10px;
+  }
+  body.light .field { border-bottom-color: #e0e0e0; }
+
+  .field-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    justify-content: space-between;
+  }
+
+  .field-title {
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+
+  .field-id {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+
+  .field-meta {
+    font-size: 10px;
+    color: var(--muted);
+    margin-top: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .field-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .mini {
+    font-family: var(--font);
+    font-size: 10px;
+    font-weight: 700;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .mini:hover { border-color: var(--accent); color: var(--accent); }
+
+  .values {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .value-row {
+    display: grid;
+    grid-template-columns: 18px 1fr auto;
+    gap: 6px;
+    align-items: center;
+    padding: 6px 8px;
+    background: var(--surface);
+    border-radius: var(--radius);
+    font-size: 11px;
+  }
+
+  .value-row.picked {
+    outline: 1px solid var(--accent);
+  }
+
+  .value-row input[type="checkbox"] {
+    width: 14px;
+    height: 14px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+
+  #pack-meta {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    width: 100%;
+  }
+
+  #pack-meta input {
+    height: 28px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--ink);
+    padding: 0 8px;
+    font-family: var(--font);
+    font-size: 11px;
+  }
+  #pack-meta input:focus { outline: none; border-color: var(--accent); }
+
+  .value-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .value-key {
+    font-family: var(--mono);
+    color: var(--muted);
+    font-size: 10px;
+  }
+
+  .current-tag {
+    display: inline-block;
+    margin-left: 6px;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #fff;
+    background: var(--accent);
+    border-radius: 3px;
+    padding: 1px 5px;
+    vertical-align: middle;
+  }
+
+  .footnote {
+    padding: 10px 14px 12px;
+    font-size: 10px;
+    color: var(--muted);
+    line-height: 1.35;
+  }
+</style>
+</head>
+<body class="dark">
+  <header class="hero">
+    <div class="logo" aria-hidden="true">CF</div>
+    <div>
+      <div class="brand-name">Custom Field</div>
+      <div class="brand-sub">Jira discovery</div>
+    </div>
+    <button class="theme-btn" id="theme-toggle" type="button">Light</button>
+  </header>
+
+  <div class="toolbar">
+    <div class="toolbar-row">
+      <input id="search" type="search" placeholder="Search name, id, key, option…" autocomplete="off" />
+      <span class="count-pill" id="status-line">0 fields</span>
+    </div>
+    <div id="pack-meta">
+      <input id="meta-game" type="text" placeholder="Game (e.g. Crazy Pachinko)" autocomplete="off" />
+      <input id="meta-issue" type="text" placeholder="Issue type (e.g. Sensor TOP)" autocomplete="off" />
+    </div>
+    <div class="toolbar-row">
+      <button class="btn primary" id="btn-copy-pack" type="button">Copy pack for Cursor</button>
+      <button class="btn" id="btn-rescan" type="button">Rescan</button>
+      <button class="btn" id="btn-copy-filled" type="button">Copy filled</button>
+      <button class="btn danger" id="btn-clear-picks" type="button">Clear picks</button>
+    </div>
+    <div class="toast" id="toast"></div>
+  </div>
+
+  <section class="panel">
+    <div id="list"></div>
+  </section>
+
+  <p class="footnote">
+    Check the options you need for one Signals/Game issue type → <b>Copy pack for Cursor</b> → paste in chat. That pack is enough to wire <code>backend.py</code>.
+  </p>
+
+  <script src="popup.js"></script>
+</body>
+</html>

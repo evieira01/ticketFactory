@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "Custom Field",
+  "version": "0.1.0",
+  "description": "Harvest Jira custom field IDs, option IDs, and Insight object keys for Ticket Factory payloads.",
+  "permissions": ["storage", "activeTab", "scripting"],
+  "icons": {
+    "16": "icon.png",
+    "48": "icon.png",
+    "128": "icon.png"
+  },
+  "host_permissions": [
+    "https://jira.evolution.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://jira.evolution.com/*"],
+      "js": ["page_hook.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://jira.evolution.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Custom Field",
+    "default_icon": {
+      "16": "icon.png",
+      "48": "icon.png",
+      "128": "icon.png"
+    }
+  }
+}
