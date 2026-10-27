@@ -1122,32 +1122,36 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                     "customfield_64584": [{"id": "92821"}],  # Top Sensor actions -> 1. Result entered manually
                 })
             case 1:
-                payload["fields"].update({  # Sensor malfunction BOTTOM
+                # Crazy Pachinko — Sensor malfunction BOTTOM (Custom Field pack)
+                payload["fields"].update({
                     "customfield_31580": {"id": "72887"},  # Game incident -> Pachinko bonus round
                     "customfield_64750": {"id": "92428"},  # What happened with Pachinko? -> Sensor(s) malfunction
-                    "customfield_64773": [{"id": "92637"}],  # Affected component -> bottom sensor
-                    "customfield_64590": [{"id": "92837"}],  # Actions taken bottom -> result manually
+                    "customfield_64773": [{"id": "92637"}],  # Affected component -> Bottom sensor
+                    "customfield_64590": [{"id": "92837"}],  # Bottom sensor actions -> Correct result entered manually
                 })
             case 2:
-                payload["fields"].update({  # Puck stuck
-                    "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
-                    "customfield_64750": {"id": "92426"}, #What happened with pachinko? -> Puck stuck
-                    "customfield_64773": [{"id": "92641"}], #Affected component -> puck
-                    "customfield_64569": [{"id": "92780"}], #Actions taken bottom -> redrop.
+                # Crazy Pachinko — Puck stuck (Custom Field pack; ignore unrelated Dice/Bingo/Opsdesk noise)
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72887"},  # Game incident -> Pachinko bonus round
+                    "customfield_64750": {"id": "92426"},  # What happened with Pachinko? -> Puck stuck in the wall
+                    "customfield_64773": [{"id": "92641"}],  # Affected component -> Puck
+                    "customfield_64569": [{"id": "92780"}],  # Puck jumped/dropped actions -> REDROP was made
                 })
             case 3:
-                payload["fields"].update({  # Puck fell
-                    "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
-                    "customfield_64750": {"id": "92423"}, #What happened with pachinko? -> Puck fell
-                    "customfield_64773": [{"id": "92641"}], #Affected component -> puck
-                    "customfield_64569": [{"id": "92780"}], #Actions taken bottom -> redrop.
+                # Crazy Pachinko — Puck fell (Custom Field pack; ignore unrelated Dice/Bingo/Opsdesk noise)
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72887"},  # Game incident -> Pachinko bonus round
+                    "customfield_64750": {"id": "92423"},  # What happened with Pachinko? -> Puck fell out from the wall
+                    "customfield_64773": [{"id": "92641"}],  # Affected component -> Puck
+                    "customfield_64569": [{"id": "92780"}],  # Puck jumped/dropped actions -> REDROP was made
                 })
             case 4:
-                payload["fields"].update({  # Puck not delivered to GH
-                    "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
-                    "customfield_64750": {"id": "92419"}, #What happened with pachinko? -> Puck not delivered to GH
-                    "customfield_64773": [{"id": "92638"}], #Affected component -> elevator
-                    "customfield_64597": [{"id": "92866"}], #Actions taken bottom -> puck removed by hand.
+                # Crazy Pachinko — Puck not delivered to GH (pack meta said "Puck fell" but 64750=92419)
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72887"},  # Game incident -> Pachinko bonus round
+                    "customfield_64750": {"id": "92419"},  # What happened with Pachinko? -> CP - Puck not delivered to GH
+                    "customfield_64773": [{"id": "92638"}, {"id": "92641"}],  # Elevator + Puck
+                    "customfield_64597": [{"id": "92866"}],  # Elevator actions -> Puck removed by hand
                 })
             case 5:
                 payload["fields"].update({  # Elevator stopped working
