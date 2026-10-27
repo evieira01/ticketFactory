@@ -67,13 +67,15 @@
     }
     if (typeof node !== "object") return;
 
-    const key =
+    function isObjKey(s) {
+      return typeof s === "string" && /^[A-Z][A-Z0-9]+-\d+$/.test(s.trim());
+    }
+
+    let key =
       node.objectKey ||
       node.key ||
       node.objectkey ||
-      (typeof node.label === "string" && /^[A-Z][A-Z0-9]+-\d+$/.test(node.label)
-        ? node.label
-        : null);
+      (typeof node.label === "string" && isObjKey(node.label) ? node.label : null);
     const label =
       node.label ||
       node.name ||
@@ -81,21 +83,31 @@
       node.value ||
       node.summary ||
       (key ? String(key) : null);
-    const id =
+    let id =
       node.id != null
         ? String(node.id)
         : node.optionId != null
           ? String(node.optionId)
           : null;
 
+    // Insight keys sometimes arrive only as id/value
+    if (!key && isObjKey(id)) {
+      key = id;
+      id = null;
+    }
+    if (!key && typeof node.value === "string" && isObjKey(node.value)) {
+      key = node.value.trim();
+    }
+
     const hasInsight = !!(
       node.objectKey ||
       node.objectId ||
       node.objectType ||
-      (typeof key === "string" && /^[A-Z][A-Z0-9]+-\d+$/.test(key))
+      (typeof key === "string" && isObjKey(key))
     );
     const hasOption =
       id &&
+      id !== "-1" &&
       (node.value != null || node.label != null || node.name != null) &&
       !hasInsight;
 
@@ -104,7 +116,7 @@
         kind: "insight",
         key: String(key),
         label: label ? String(label) : String(key),
-        id: id || null,
+        id: null,
       });
     } else if (hasOption) {
       out.push({

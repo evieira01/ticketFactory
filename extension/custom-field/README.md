@@ -1,29 +1,32 @@
-# Custom Field (Jira discovery)
+# Custom Field (Jira discovery) v0.2
 
-Chrome MV3 extension that harvests custom field IDs, select option IDs, and Insight/Assets object keys from **jira.evolution.com** create/edit forms so you can paste Ticket Factory–ready snippets into `backend.py`.
+Chrome MV3 extension that harvests custom field IDs, select/checkbox option IDs, and Insight object keys from **jira.evolution.com** so you can paste Ticket Factory–ready packs into Cursor.
 
 ## Load (unpacked)
 
 1. Open `chrome://extensions`
 2. Enable **Developer mode**
-3. **Load unpacked** → select this folder: `extension/custom-field`
-4. Open (or reload) a tab on `https://jira.evolution.com/…` with a create/edit issue form
+3. **Load unpacked** → `extension/custom-field` (or **Reload** if already loaded)
+4. Open/reload a create/edit form on `https://jira.evolution.com/`
 
-## Use (give packs to Cursor)
+## Reliable workflow
 
-1. Open the **Custom Field** popup on a Jira create/edit form
-2. Fill **Game** + **Issue type** (e.g. `Crazy Pachinko` / `Sensor TOP`)
-3. **Rescan** — badge `CF · N fields · M values` means it’s alive
-4. Open Insight / select dropdowns so options + keys appear
-5. **Check** the options that belong to that one issue type
-6. **Copy pack for Cursor** → paste the clipboard into Cursor chat
+1. Fill **Game** + **Issue type** in the popup
+2. On Jira, tick **only** the options for that one issue (e.g. Top sensor + Result entered manually)
+3. **Rescan** — badge shows `CF · N fields · M filled`
+4. **Pick ticked** (or just **Copy pack for Cursor**, which auto-picks filled)
+5. Paste the pack into Cursor chat
 
-The pack includes JSON + a ready `payload["fields"].update({...})` block so Cursor can wire Signals/Game in `backend.py`.
+### What v0.2 improved
 
-Also available: single-value **Copy**, **Copy filled**, field **ID**.
+- Reads Jira **fieldset** checkbox groups (`customfield_64773`, `customfield_64584`, …) with correct `value=` + `label[for]` pairing
+- **Ticked** options sorted first and tagged
+- Drops junk **None / -1 / false alert** options
+- Insight objects always copy as `[{"key": "BODATA-…"}]` (not `id`)
+- Multi checkboxes copy as `[{"id": "…"}, …]` arrays
 
 ## Notes
 
-- Discovery only — does not fill Jira or talk to Ticket Factory / TFA
-- One pack = one issue type. Clear picks, change the issue label, pick again for the next type
-- If a field shows labels but no `key=` / `id=`, open its dropdown once so options load
+- One pack = one issue type. Clear picks before the next type
+- Open Insight dropdowns once if keys are missing
+- Does not fill Jira or talk to Ticket Factory / TFA

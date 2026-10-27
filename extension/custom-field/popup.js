@@ -32,6 +32,19 @@
     }
   }
 
+  function looksLikeObjectKey(s) {
+    return typeof s === "string" && /^[A-Z][A-Z0-9]+-\d+$/.test(s.trim());
+  }
+
+  function isJunk(value) {
+    if (!value) return true;
+    const id = value.id != null ? String(value.id) : "";
+    const lab = String(value.label || "").toLowerCase();
+    if (id === "-1" || id.toLowerCase() === "none") return true;
+    if (lab === "none" || lab === "false alert") return true;
+    return false;
+  }
+
   async function copyText(text) {
     try {
       await navigator.clipboard.writeText(text);
@@ -43,16 +56,29 @@
     }
   }
 
+  function insightKeyOf(value) {
+    if (!value) return null;
+    if (value.key && looksLikeObjectKey(value.key)) return value.key;
+    if (value.id != null && looksLikeObjectKey(String(value.id))) return String(value.id);
+    return value.key || null;
+  }
+
   function payloadLiteral(field, value) {
+    if (isJunk(value)) return "null";
     const shape = field.shape || "unknown";
     if (shape === "string" || (value && value.kind === "string")) {
       const s = value.value != null ? value.value : value.label || "";
       return JSON.stringify(s);
     }
-    if (shape === "insight" || shape === "insight_multi" || (value && value.kind === "insight")) {
-      const key = value && value.key ? value.key : null;
-      if (!key) return '[{"key": "???"}]';
-      return '[{"key": ' + JSON.stringify(key) + "}]";
+    const iKey = insightKeyOf(value);
+    if (
+      shape === "insight" ||
+      shape === "insight_multi" ||
+      (value && value.kind === "insight") ||
+      iKey
+    ) {
+      if (!iKey) return '[{"key": "???"}]';
+      return '[{"key": ' + JSON.stringify(iKey) + "}]";
     }
     if (
       shape === "option" ||
@@ -61,14 +87,26 @@
     ) {
       const id = value && value.id != null ? String(value.id) : null;
       if (!id) return '{"id": "???"}';
-      if (shape === "option_multi" || field.multi) {
+      if (shape === "option_multi" || field.multi || field.type === "checkbox") {
         return '[{"id": ' + JSON.stringify(id) + "}]";
       }
       return '{"id": ' + JSON.stringify(id) + "}";
     }
-    if (value && value.key) return '[{"key": ' + JSON.stringify(value.key) + "}]";
     if (value && value.id != null) return '{"id": ' + JSON.stringify(String(value.id)) + "}";
     return "null";
+  }
+
+  function pickAllFilled() {
+    let n = 0;
+    for (const field of Object.values(catalog.fields || {})) {
+      for (const v of field.current || []) {
+        if (isJunk(v)) continue;
+        picks.set(pickKey(field.id, v), { fieldId: field.id, value: v });
+        n += 1;
+      }
+    }
+    render();
+    toast(n ? "Picked " + n + " filled value(s)" : "No filled values on form");
   }
 
   function snippetForValue(field, value) {
@@ -150,32 +188,42 @@
   }
 
   function mergedPayload(field, values) {
-    if (!values.length) return "null";
-    if (field.shape === "string" || values[0].kind === "string") {
-      return payloadLiteral(field, values[0]);
+    const usable = (values || []).filter((v) => !isJunk(v));
+    if (!usable.length) return "null";
+    if (field.shape === "string" || usable[0].kind === "string") {
+      return payloadLiteral(field, usable[0]);
     }
-    if (field.type === "insight" || values[0].kind === "insight") {
-      const keys = values.filter((v) => v.key).map((v) => v.key);
-      if (!keys.length) return '[{"key": "???"}]';
-      if (keys.length === 1 && !field.multi) {
-        return '[{"key": ' + JSON.stringify(keys[0]) + "}]";
-      }
+    const insightKeys = usable.map(insightKeyOf).filter(Boolean);
+    if (field.type === "insight" || usable[0].kind === "insight" || insightKeys.length) {
+      if (!insightKeys.length) return '[{"key": "???"}]';
       return (
-        "[" + keys.map((k) => '{"key": ' + JSON.stringify(k) + "}").join(", ") + "]"
+        "[" +
+        insightKeys.map((k) => '{"key": ' + JSON.stringify(k) + "}").join(", ") +
+        "]"
       );
     }
-    const ids = values.filter((v) => v.id != null).map((v) => String(v.id));
+    const ids = usable
+      .filter((v) => v.id != null && !looksLikeObjectKey(String(v.id)))
+      .map((v) => String(v.id));
     if (!ids.length) return '{"id": "???"}';
-    if (ids.length === 1 && !field.multi && field.shape !== "option_multi") {
-      return '{"id": ' + JSON.stringify(ids[0]) + "}";
+    // Checkbox / multi always array — matches Ticket Factory
+    if (
+      field.multi ||
+      field.type === "checkbox" ||
+      field.shape === "option_multi" ||
+      ids.length > 1
+    ) {
+      return "[" + ids.map((id) => '{"id": ' + JSON.stringify(id) + "}").join(", ") + "]";
     }
-    return "[" + ids.map((id) => '{"id": ' + JSON.stringify(id) + "}").join(", ") + "]";
+    return '{"id": ' + JSON.stringify(ids[0]) + "}";
   }
 
   function buildCursorPack() {
+    // If nothing manually picked, use whatever is filled/ticked on the form
+    if (!picks.size) pickAllFilled();
     const selections = buildPackSelections();
     if (!selections.length) {
-      toast("Check at least one option");
+      toast("Tick options on the Jira form, then Rescan");
       return null;
     }
 
@@ -346,13 +394,20 @@
 
       const valueMap = new Map();
       for (const v of field.values || []) {
+        if (isJunk(v)) continue;
         valueMap.set([v.kind, v.key, v.id, v.label].join("|"), v);
       }
       for (const v of field.current || []) {
+        if (isJunk(v)) continue;
         const sig = [v.kind, v.key, v.id, v.label].join("|");
         valueMap.set(sig, { ...(valueMap.get(sig) || {}), ...v, _current: true });
       }
-      const values = Array.from(valueMap.values());
+      const values = Array.from(valueMap.values()).sort((a, b) => {
+        const ac = a._current ? 0 : 1;
+        const bc = b._current ? 0 : 1;
+        if (ac !== bc) return ac - bc;
+        return String(a.label || "").localeCompare(String(b.label || ""));
+      });
 
       if (values.length) {
         const vals = document.createElement("div");
@@ -382,14 +437,15 @@
           if (v._current) {
             const tag = document.createElement("span");
             tag.className = "current-tag";
-            tag.textContent = "filled";
+            tag.textContent = "ticked";
             lab.appendChild(tag);
           }
           const sub = document.createElement("div");
           sub.className = "value-key";
           const bits = [];
-          if (v.key) bits.push("key=" + v.key);
-          if (v.id != null && v.kind !== "insight") bits.push("id=" + v.id);
+          const iKey = insightKeyOf(v);
+          if (iKey) bits.push("key=" + iKey);
+          else if (v.id != null) bits.push("id=" + v.id);
           if (v.kind) bits.push(v.kind);
           sub.textContent = bits.join(" · ");
           info.appendChild(lab);
@@ -439,6 +495,10 @@
     if (pack) copyText(pack);
   });
 
+  document.getElementById("btn-pick-filled").addEventListener("click", () => {
+    pickAllFilled();
+  });
+
   document.getElementById("btn-rescan").addEventListener("click", async () => {
     toast("Scanning…");
     const res = await chrome.runtime.sendMessage({ type: "cf:request-rescan" });
@@ -448,10 +508,6 @@
     }
     setTimeout(loadCatalog, 400);
     setTimeout(loadCatalog, 1200);
-  });
-
-  document.getElementById("btn-copy-filled").addEventListener("click", () => {
-    copyFilledBlock(Object.values(catalog.fields || {}));
   });
 
   document.getElementById("btn-clear-picks").addEventListener("click", () => {

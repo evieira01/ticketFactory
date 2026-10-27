@@ -1077,9 +1077,9 @@ def close_request(table, floor, formatted_datetime, shift, tableName, studioCode
             logger.error("Network error in close_request for table %s: %s", table, e)
             return -1
 
-def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, tableName, description, studioCode, studioName, timeStamp, images):
+def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, tableName, description, studioCode, studioName, timeStamp, images, table_number=None):
     logger.info("New issue_request for table %s", table)
-    tableNameFormated = tableName.split("-", 1)[0]
+    tableNameFormated = tableName.split("-", 1)[0] if tableName else ""
     with WORKER_SEMAPHORE:
         date_only = startTime[:10]
         shift_date = get_shift_date(_utc_dt_from_jira_string(startTime)).isoformat()
@@ -1091,38 +1091,42 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                 "summary": "Table incident",
                 "priority": {"id": "4"},
 
-                "customfield_54540": [{"key": "BODATA-1345079"}], #BO env
-                "customfield_64241": [{"key": table}], #Affected table
-                "customfield_51948": studioName,
+                "customfield_54540": [{"key": "BODATA-1345079"}],  # BO Environment
+                "customfield_64241": [{"key": table}],  # Affected table (assets)
+                "customfield_51948": studioName,  # Studio
 
-                "customfield_64242": {"id": "91583"}, #Current state -> resolved
-                "customfield_64243": {"id": "91585"}, #Game resolution -> not affected
-                "customfield_64244": {"id": "91588"}, #Resolve immediately -> yes
-                "customfield_18156": date_only, #Date of event
-                "customfield_22051": {"id": shift}, #Shift type
-                "customfield_16861": shift_date, #Shift date
+                "customfield_64242": {"id": "91583"},  # Current state -> Resolved
+                "customfield_64243": {"id": "91586"},  # Game Resolution -> Resolved
+                "customfield_64244": {"id": "91588"},  # Resolve immediately -> Yes
+                "customfield_18156": date_only,  # Date of event
+                "customfield_22051": {"id": shift},  # Shift type (local tz via get_shift)
+                "customfield_16861": shift_date,  # Shift date
 
-                "customfield_54048": [gameID], #gameID
-                "customfield_64640": timeStamp, #time stamp
+                "customfield_54048": [gameID],  # Game Id
+                "customfield_64640": timeStamp,  # Game time stamp
                 "customfield_64863": f'backoffice#/ext/bo-frontend/angular/#/gat/view/{gameID}',
             }
         }
+        if tableNameFormated:
+            payload["fields"]["customfield_10649"] = tableNameFormated  # Table Name
+        if table_number:
+            payload["fields"]["customfield_18301"] = str(table_number)  # Table Number
 
         match issue_type:
-            case 0: 
-                payload["fields"].update({  # Sensor malfunction TOP
-                    "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
-                    "customfield_64750": {"id": "92428"}, #What happened with pachinko? -> Sensor malfuction
-                    "customfield_64773": [{"id": "92637"}, {"id": "92643"}], #Affected component -> bottom sensor
-                    "customfield_64590": [{"id": "92837"}], #Actions taken bottom -> result manually.
-                    "customfield_64584": [{"id": "92821"}], #Actions taken top -> result manually.
+            case 0:
+                # Crazy Pachinko — Sensor malfunction TOP (discovered via Custom Field pack)
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72887"},  # Game incident -> Pachinko bonus round
+                    "customfield_64750": {"id": "92428"},  # What happened with Pachinko? -> Sensor(s) malfunction
+                    "customfield_64773": [{"id": "92643"}],  # Affected component -> Top sensor
+                    "customfield_64584": [{"id": "92821"}],  # Top Sensor actions -> 1. Result entered manually
                 })
-            case 1: 
+            case 1:
                 payload["fields"].update({  # Sensor malfunction BOTTOM
-                    "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
-                    "customfield_64750": {"id": "92428"}, #What happened with pachinko? -> Sensor malfuction
-                    "customfield_64773": [{"id": "92637"}], #Affected component -> bottom sensor
-                    "customfield_64590": [{"id": "92837"}], #Actions taken -> result manually.
+                    "customfield_31580": {"id": "72887"},  # Game incident -> Pachinko bonus round
+                    "customfield_64750": {"id": "92428"},  # What happened with Pachinko? -> Sensor(s) malfunction
+                    "customfield_64773": [{"id": "92637"}],  # Affected component -> bottom sensor
+                    "customfield_64590": [{"id": "92837"}],  # Actions taken bottom -> result manually
                 })
             case 2:
                 payload["fields"].update({  # Puck stuck
@@ -1162,25 +1166,22 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                 logger.error("Invalid issue type: %s", issue_type)
                 return -1
 
+        # Signals/Game downtime: same start/end → not affected; else unavailability window
         if startTime == endTime:
             payload["fields"].update({
-                    "customfield_64643": startTime, #Issue start time
-                    "customfield_18169": endTime, #Issue end time
-                    "customfield_17258": {"id": "17707"}, #Table Availability -> Affected (17706), not affected (17707)
+                    "customfield_64643": startTime,  # Issue start time
+                    "customfield_18169": endTime,  # Issue end time
+                    "customfield_17258": {"id": "17707"},  # Table Availability -> not affected
                 })
         else:
             payload["fields"].update({
-                    "customfield_17258": {"id": "17706"}, #Table Availability -> Affected (17706), not affected (17707)
-                    "customfield_12763": [{"id": "30602"}],  #All platfoms
-                    "customfield_64644": startTime,
-                    "customfield_64645": endTime,
+                    "customfield_17258": {"id": "17706"},  # Table Availability -> Affected
+                    "customfield_12763": [{"id": "30602"}],  # All platforms
+                    "customfield_64644": startTime,  # Unavailability start
+                    "customfield_64645": endTime,  # Unavailability end
                 })
 
-        
-        if gameID.strip():
-            payload["fields"]["customfield_64243"] = {"id": "91586"}
-
-        return _safe_post_issue(payload, "issue_request", images = images)
+        return _safe_post_issue(payload, "issue_request", images=images)
 
 def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableName, description, studioCode, studioName):
     logger.info("New DT_REQUEST for table %s", table)
@@ -1434,6 +1435,7 @@ def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp, images):
             studioName,
             timestamp,
             images,
+            table_number=table,
         )
 
     thread = threading.Thread(target=run, daemon=True)

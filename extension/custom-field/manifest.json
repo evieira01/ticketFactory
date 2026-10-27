@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Custom Field",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Harvest Jira custom field IDs, option IDs, and Insight object keys for Ticket Factory payloads.",
   "permissions": ["storage", "activeTab", "scripting"],
   "icons": {
