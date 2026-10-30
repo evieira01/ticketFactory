@@ -873,6 +873,7 @@ def mute_request(table, floor, formatted_datetime, shift, studioCode):
                 "project": {"id": "45030"},
                 "issuetype": {"id": "36"},
                 "summary": "Table incident",
+                "description": description,
                 "priority": {"id": "3"},
                 "customfield_64796": {"id": "92710"},  # incident -> sound off
                 "customfield_64799": {"id": "92723"},  # sound off details -> request by TM
@@ -1077,7 +1078,7 @@ def close_request(table, floor, formatted_datetime, shift, tableName, studioCode
             logger.error("Network error in close_request for table %s: %s", table, e)
             return -1
 
-def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, tableName, description, studioCode, studioName, timeStamp, images, table_number=None):
+def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, tableName, description, studioCode, studioName, timeStamp, images, table_number=None, shakers=None):
     logger.info("New issue_request for table %s", table)
     tableNameFormated = tableName.split("-", 1)[0] if tableName else ""
     with WORKER_SEMAPHORE:
@@ -1165,6 +1166,92 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                     "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
                     "customfield_64750": {"id": "92417"}, #What happened with pachinko? -> angle
                     "customfield_64773": [{"id": "92641"}], #Affected component -> puck
+                })
+            case "dice_recognition":
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72883"},
+                    "customfield_64553": [{"id": "92019"}],
+                    "customfield_64556": [{"id": "92035"}],
+                    "customfield_64745": {"id": "92258"},
+                    "customfield_64769": [{"id": "92603"}],
+                })
+            case "dice_jumped":
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72883"},
+                    "customfield_64553": [{"id": "92019"}],
+                    "customfield_64555": [{"id": "92029"}, {"id": "92030"}],
+                    "customfield_64556": [{"id": "92035"}],
+                    "customfield_64745": {"id": "92252"},
+                    "customfield_64769": [{"id": "92604"}],
+                })
+            case "shaker_issue":
+                if not shakers or any(n not in (1, 2, 3, 4) for n in shakers):
+                    logger.error("Invalid shaker numbers: %s", shakers)
+                    return -1
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72883"},
+                    "customfield_64553": [{"id": "92019"}],
+                    "customfield_64555": [{"id": "92029"}, {"id": "92030"}],
+                    "customfield_64556": [{"id": "92035"}],
+                    "customfield_64745": {"id": "92373"},
+                    "customfield_64769": [{"id": "92602"}],
+                    "customfield_66042": [{"id": str(94363 + n)} for n in shakers],
+                })
+            case "balls_not_floating" | "balls_not_floating_undo":
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72875"},
+                    "customfield_64243": {"id": "91586" if issue_type == "balls_not_floating_undo" else "91584"},
+                    "customfield_64746": {"id": "92384"},
+                    "customfield_64763": [{"id": "92514"}],
+                })
+                if issue_type == "balls_not_floating_undo":
+                    payload["fields"]["customfield_64854"] = [{"id": "92295"}]
+            case "ball_stuck_valve":
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72875"},
+                    "customfield_64746": {"id": "111861"},
+                    "customfield_64763": [{"id": "92514"}],
+                    "customfield_64854": [{"id": "92295"}],
+                })
+            case "roulette_wrong_number":
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72890"},
+                    "customfield_64243": {"id": "91587"},
+                    "customfield_64741": {"id": "92204"},
+                    "customfield_64766": [{"id": "92560"}],
+                    "customfield_18140": [{"id": "18860"}],
+                })
+            case "roulette_launch" | "roulette_sensor":
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72890"},
+                    "customfield_64741": {"id": "92198"},
+                    "customfield_64766": [{"id": "92550" if issue_type == "roulette_launch" else "92555"}],
+                })
+                if issue_type == "roulette_launch":
+                    payload["fields"]["customfield_18312"] = {"id": "19560"}
+                else:
+                    payload["fields"]["customfield_18316"] = {"id": "19568"}
+            case "ball_fell_into_bulb" | "ball_fell_into_bulb_resolved":
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72875"},
+                    "customfield_64243": {"id": "91586" if issue_type == "ball_fell_into_bulb_resolved" else "91584"},
+                    "customfield_64746": {"id": "92379"},
+                    "customfield_64763": [{"id": "92514"}],
+                })
+            case "dice_on_edge":
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72883"},
+                    "customfield_64553": [{"id": "92019"}],
+                    "customfield_64745": {"id": "92254"},
+                    "customfield_64769": [{"id": "92604"}],
+                })
+            case 7:
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72887"},
+                    "customfield_64750": {"id": "92428"},
+                    "customfield_64773": [{"id": "92643"}, {"id": "92637"}],
+                    "customfield_64584": [{"id": "92821"}],
+                    "customfield_64590": [{"id": "92837"}],
                 })
             case _:
                 logger.error("Invalid issue type: %s", issue_type)
@@ -1406,7 +1493,7 @@ def close(tables, startTime, on_table_done=None):
         )
     return _run_parallel_table_jobs(jobs, on_table_done=on_table_done)
 
-def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp, images):
+def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp, images, description="", shakers=None):
     """Create one gameIssue ticket; returns 0 / -1 / -2."""
     dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
     dtB = datetime.strptime(endTime, "%Y-%m-%d %H:%M")
@@ -1434,12 +1521,13 @@ def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp, images):
             shift,
             issue_type,
             tableName,
-            "",
+            description,
             studioCode,
             studioName,
             timestamp,
             images,
             table_number=table,
+            shakers=shakers,
         )
 
     thread = threading.Thread(target=run, daemon=True)

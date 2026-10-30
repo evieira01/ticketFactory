@@ -138,11 +138,26 @@ _creating_overlay = {
 
 
 def _creating_overlay_center(win):
+    """Center the creating overlay on the main window (screen coords)."""
     try:
+        if win is None or not win.winfo_exists():
+            return
         win.update_idletasks()
-        x = root.winfo_x() + (root.winfo_width() - win.winfo_reqwidth()) // 2
-        y = root.winfo_y() + (root.winfo_height() - win.winfo_reqheight()) // 2
-        win.geometry(f"+{x}+{y}")
+        root.update_idletasks()
+        ww = win.winfo_width()
+        wh = win.winfo_height()
+        if ww <= 1:
+            ww = win.winfo_reqwidth() or 300
+        if wh <= 1:
+            wh = win.winfo_reqheight() or 110
+        ww = max(ww, 280)
+        wh = max(wh, 100)
+        rw = max(root.winfo_width(), 1)
+        rh = max(root.winfo_height(), 1)
+        # rootx/rooty = screen position (winfo_x/y is wrong for CTk on Windows)
+        x = root.winfo_rootx() + (rw - ww) // 2
+        y = root.winfo_rooty() + (rh - wh) // 2
+        win.geometry(f"{ww}x{wh}+{x}+{y}")
     except Exception:
         pass
 
@@ -211,6 +226,9 @@ def show_creating_tickets_overlay(message="Creating ticket(s)"):
     _creating_overlay["bar"] = bar
     _creating_overlay["dot"] = 0
     _creating_overlay_center(win)
+    # Re-center after map — first layout often reports tiny/wrong size
+    root.after(1, lambda w=win: _creating_overlay_center(w))
+    root.after(50, lambda w=win: _creating_overlay_center(w))
     if _creating_overlay.get("after_id") is None:
         _creating_overlay["after_id"] = root.after(400, _creating_overlay_tick)
 
@@ -1882,6 +1900,7 @@ GAME_ISSUE_TYPES = [
     "Puck not delivered to GH",
     "Elevator stopped working",
     "Puck landed at an angle",
+    "Sensor malfunction BOTH",
 ]
 
 # Bacbo / Bacbo Lightning (Game Type contains "bacbo")
@@ -1894,14 +1913,23 @@ BACBO_ISSUE_TYPES = [
 
 # Balloon Race / Mega Ball
 BALL_GAME_ISSUE_TYPES = [
-    "No ball",
     "Ball fell back into the bulb",
     "Balls not floating",
     "Ball stuck in valve",
 ]
 
-# Roulette — issue types not provided yet
-ROULETTE_ISSUE_TYPES = []
+# Lightning Roulette — issue types not provided yet
+STANDARD_ROULETTE_ISSUE_TYPES = [
+    "Wheel does not respond",
+    "Winning number not captured",
+    "Wrong winning number captured",
+]
+ROULETTE_ISSUE_TYPES = [
+    "Ball launch fail",
+    "Sensor broken",
+    "Winning number not captured",
+    "Wrong winning number captured",
+]
 
 game_image_paths = []  # absolute paths from drag-drop / browse
 
@@ -1929,9 +1957,55 @@ game_issue_menu = ctk.CTkOptionMenu(
 )
 game_issue_menu.pack(anchor="w", pady=(0, 10))
 
-ctk.CTkLabel(game_outer, text="Images", font=ctk.CTkFont(weight="bold")).pack(
-    anchor="w", pady=(0, 2)
-)
+def _sensor_zone_controls(parent, issue_var):
+    frame = ctk.CTkFrame(parent, fg_color="transparent")
+    top = ctk.IntVar(value=0)
+    bottom = ctk.IntVar(value=0)
+    rows = {}
+    for label, variable in (("TOP", top), ("BOTTOM", bottom)):
+        row = ctk.CTkFrame(frame, fg_color="transparent")
+        ctk.CTkLabel(row, text="BOT" if label == "BOTTOM" else label, anchor="w").pack(anchor="w")
+        choices = ctk.CTkFrame(row, fg_color="transparent")
+        choices.pack(anchor="w")
+        for number in range(1, 17):
+            cell = ctk.CTkFrame(choices, width=20, fg_color="transparent")
+            cell.grid(row=0, column=number - 1)
+            ctk.CTkLabel(cell, text=str(number), width=16).pack(anchor="w")
+            ctk.CTkRadioButton(cell, text="", variable=variable, value=number,
+                               width=16, radiobutton_width=16, radiobutton_height=16).pack(anchor="w")
+        rows[label] = row
+    def refresh(*_):
+        for row in rows.values():
+            row.pack_forget()
+        issue = issue_var.get()
+        if issue in ("Sensor malfunction TOP", "Sensor malfunction BOTTOM", "Sensor malfunction BOTH"):
+            frame.pack(anchor="w", before=images_label, pady=(0, 8))
+            if issue != "Sensor malfunction BOTTOM":
+                rows["TOP"].pack(anchor="w")
+            rows["BOTTOM"].pack(anchor="w")
+        else:
+            frame.pack_forget()
+    images_label = ctk.CTkLabel(parent, text="Images", font=ctk.CTkFont(weight="bold"))
+    images_label.pack(anchor="w", pady=(0, 2))
+    issue_var.trace_add("write", refresh)
+    refresh()
+    return top, bottom
+
+
+def _sensor_description(issue, top, bottom):
+    if issue not in ("Sensor malfunction TOP", "Sensor malfunction BOTTOM", "Sensor malfunction BOTH"):
+        return ""
+    if not bottom.get() or (issue != "Sensor malfunction BOTTOM" and not top.get()):
+        messagebox.showerror("Ticket", "Select the required sensor zones.")
+        return None
+    if issue == "Sensor malfunction BOTTOM":
+        return f"Land zone {bottom.get()} was not triggered and had to be entered manually."
+    first = (f"Drop zone {top.get()} was not triggered." if issue == "Sensor malfunction TOP" else
+             f"Drop zone {top.get()} and land zone {bottom.get()} were not triggered.")
+    return f"{first}\n{top.get()}-{bottom.get()} were entered manually."
+
+game_top_zone, game_bottom_zone = _sensor_zone_controls(game_outer, game_issue_var)
+
 
 game_drop_zone = ctk.CTkFrame(
     game_outer,
@@ -2044,6 +2118,9 @@ def parse_time_from_filename(image_path):
 def game_create_ticket():
     logger.info("Button pressed: Create Ticket (Game)")
     issue_type = game_issue_var.get()
+    description = _sensor_description(issue_type, game_top_zone, game_bottom_zone)
+    if description is None:
+        return
     images = list(game_image_paths)
 
     # --- Start/end time come from the two timestamped screenshots ---
@@ -2081,6 +2158,7 @@ def game_create_ticket():
         GAME_ISSUE_TYPES.index(issue_type),
         ImageRecognition.run(images[0]),
         images,
+        description=description,
     )
 
     # Clear everything for the next ticket
@@ -2220,9 +2298,15 @@ signal_ticket_end_entry = _pack_datetime_entry_with_reset(
 signal_ticket_lower = ctk.CTkFrame(signal_ticket_outer, fg_color="transparent")
 signal_ticket_lower.pack(fill="x")
 
-ctk.CTkLabel(
+signal_roulette_variant = ctk.StringVar(value="Roulette")
+signal_roulette_selector = ctk.CTkSegmentedButton(
+    signal_ticket_lower, values=["Roulette", "Lightning Roulette"],
+    variable=signal_roulette_variant,
+)
+signal_issue_label_widget = ctk.CTkLabel(
     signal_ticket_lower, text="Issue type", font=ctk.CTkFont(weight="bold")
-).pack(anchor="w", pady=(0, 2))
+)
+signal_issue_label_widget.pack(anchor="w", pady=(0, 2))
 signal_ticket_issue_var = ctk.StringVar(value=GAME_ISSUE_TYPES[0])
 signal_ticket_issue_menu = ctk.CTkOptionMenu(
     signal_ticket_lower,
@@ -2232,9 +2316,37 @@ signal_ticket_issue_menu = ctk.CTkOptionMenu(
 )
 signal_ticket_issue_menu.pack(anchor="w", pady=(0, 10))
 
-ctk.CTkLabel(signal_ticket_lower, text="Images", font=ctk.CTkFont(weight="bold")).pack(
-    anchor="w", pady=(0, 2)
-)
+signal_top_zone, signal_bottom_zone = _sensor_zone_controls(signal_ticket_lower, signal_ticket_issue_var)
+signal_ball_resolution_frame = ctk.CTkFrame(signal_ticket_lower, fg_color="transparent")
+signal_ball_resolution = ctk.StringVar(value="Canceled")
+ctk.CTkLabel(signal_ball_resolution_frame, text="Game resolution").pack(side="left", padx=(0, 8))
+ctk.CTkOptionMenu(signal_ball_resolution_frame, variable=signal_ball_resolution,
+                  values=["Canceled", "Resolved"], width=120).pack(side="left")
+def _signal_ball_resolution_visibility(*_):
+    if signal_ticket_issue_var.get() == "Ball fell back into the bulb":
+        signal_ball_resolution_frame.pack(anchor="w", before=signal_ticket_drop_zone, pady=(0, 8))
+    else:
+        signal_ball_resolution_frame.pack_forget()
+
+signal_undo_balls = ctk.BooleanVar(value=True)
+signal_undo_checkbox = ctk.CTkCheckBox(signal_ticket_lower, text="Undo ball(s)", variable=signal_undo_balls)
+def _signal_undo_visibility(*_):
+    if signal_ticket_issue_var.get() == "Balls not floating":
+        signal_undo_checkbox.pack(anchor="w", before=signal_ticket_drop_zone, pady=(0, 8))
+    else:
+        signal_undo_checkbox.pack_forget()
+
+signal_shaker_frame = ctk.CTkFrame(signal_ticket_lower, fg_color="transparent")
+signal_shaker_vars = [ctk.BooleanVar(value=False) for _ in range(4)]
+ctk.CTkLabel(signal_shaker_frame, text="Shaker number").pack(anchor="w")
+for number, variable in enumerate(signal_shaker_vars, 1):
+    ctk.CTkCheckBox(signal_shaker_frame, text=str(number), variable=variable, width=55).pack(side="left", padx=(0, 5))
+def _signal_shaker_visibility(*_):
+    if signal_ticket_issue_var.get() == "Shaker issue":
+        signal_shaker_frame.pack(anchor="w", before=signal_ticket_drop_zone, pady=(0, 8))
+    else:
+        signal_shaker_frame.pack_forget()
+
 signal_ticket_drop_zone = ctk.CTkFrame(
     signal_ticket_lower,
     fg_color=("gray85", "gray25"),
@@ -2244,6 +2356,9 @@ signal_ticket_drop_zone = ctk.CTkFrame(
     height=110,
 )
 signal_ticket_drop_zone.pack(fill="x", pady=(0, 6))
+signal_ticket_issue_var.trace_add("write", _signal_shaker_visibility)
+signal_ticket_issue_var.trace_add("write", _signal_ball_resolution_visibility)
+signal_ticket_issue_var.trace_add("write", _signal_undo_visibility)
 signal_ticket_drop_zone.pack_propagate(False)
 
 signal_ticket_drop_hint = ctk.CTkLabel(
@@ -2339,9 +2454,9 @@ def _signal_ticket_issue_types_for_game(game_type: str):
     if "balloonrace" in gt or "megaball" in gt:
         return list(BALL_GAME_ISSUE_TYPES)
     if "roulette" in gt:
-        if ROULETTE_ISSUE_TYPES:
+        if signal_roulette_variant.get() == "Lightning Roulette":
             return list(ROULETTE_ISSUE_TYPES)
-        return ["(roulette issue types not set yet)"]
+        return list(STANDARD_ROULETTE_ISSUE_TYPES)
     if "pachinko" in gt or "crazy" in gt:
         return list(GAME_ISSUE_TYPES)
     return [f"(no issue types for {game_type})"]
@@ -2360,6 +2475,13 @@ def _signal_ticket_apply_issue_types(game_type: str):
     current = signal_ticket_issue_var.get()
     if current not in values:
         signal_ticket_issue_var.set(values[0])
+
+
+def _signal_roulette_variant_changed(*_):
+    _signal_ticket_apply_issue_types(_signal_ticket_readonly_get(signal_ticket_game_type_entry))
+
+
+signal_roulette_variant.trace_add("write", _signal_roulette_variant_changed)
 
 
 def _signal_ticket_load(sig):
@@ -2389,9 +2511,18 @@ def _signal_ticket_load(sig):
     _signal_ticket_set_readonly(signal_ticket_table_entry, table_num or "—")
     _signal_ticket_set_readonly(signal_ticket_name_entry, table_name)
     _signal_ticket_set_readonly(signal_ticket_game_type_entry, game_type)
+    if "roulette" in game_type.casefold():
+        signal_roulette_selector.pack(anchor="w", before=signal_issue_label_widget, pady=(0, 8))
+        signal_roulette_variant.set("Lightning Roulette" if "lightning" in game_type.casefold() else "Roulette")
+    else:
+        signal_roulette_selector.pack_forget()
     _signal_ticket_apply_issue_types(game_type)
     signal_ticket_image_paths.clear()
     _signal_ticket_refresh_paths_display()
+    signal_ball_resolution.set("Canceled")
+    signal_undo_balls.set(True)
+    for var in signal_shaker_vars:
+        var.set(False)
     signal_ticket_start_entry.delete(0, "end")
     signal_ticket_start_entry.insert(0, _now_datetime_str())
     signal_ticket_end_entry.delete(0, "end")
@@ -2441,27 +2572,40 @@ def signal_ticket_create():
         )
         return
 
-    # Only Crazy Pachinko has Jira field packs wired in backend.gameIssue today
-    if not _signal_ticket_is_pachinko_game(game_type):
-        messagebox.showinfo(
-            "Ticket",
-            f"Issue types for “{game_type}” are ready in the list, "
-            "but Jira field mapping is not implemented yet.\n\n"
-            f"Selected: {issue_label}",
-        )
-        logger.info(
-            "Signal ticket create blocked (Jira not wired): game_type=%s issue=%s",
-            game_type,
-            issue_label,
-        )
+    if _signal_ticket_is_pachinko_game(game_type):
+        issue_type = GAME_ISSUE_TYPES.index(issue_label)
+    elif issue_label == "Dice on edge" and "bacbo" in game_type.casefold().replace(" ", ""):
+        issue_type = "dice_on_edge"
+    elif issue_label == "Shaker issue" and "bacbo" in game_type.casefold().replace(" ", ""):
+        issue_type = "shaker_issue"
+    elif issue_label == "Dice recognition" and "bacbo" in game_type.casefold().replace(" ", ""):
+        issue_type = "dice_recognition"
+    elif issue_label == "Dice jumped out of shaker" and "bacbo" in game_type.casefold().replace(" ", ""):
+        issue_type = "dice_jumped"
+    elif issue_label == "Ball fell back into the bulb" and any(name in game_type.casefold().replace(" ", "") for name in ("balloonrace", "megaball")):
+        issue_type = "ball_fell_into_bulb"
+    elif issue_label == "Balls not floating" and any(name in game_type.casefold().replace(" ", "") for name in ("balloonrace", "megaball")):
+        issue_type = "balls_not_floating_undo" if signal_undo_balls.get() else "balls_not_floating"
+    elif issue_label == "Ball stuck in valve" and any(name in game_type.casefold().replace(" ", "") for name in ("balloonrace", "megaball")):
+        issue_type = "ball_stuck_valve"
+    elif "roulette" in game_type.casefold() and issue_label in ("Ball launch fail", "Sensor broken"):
+        issue_type = "roulette_launch" if issue_label == "Ball launch fail" else "roulette_sensor"
+    elif "roulette" in game_type.casefold() and issue_label == "Wrong winning number captured":
+        issue_type = "roulette_wrong_number"
+    else:
+        messagebox.showinfo("Ticket", f"Jira field mapping is not implemented yet for: {issue_label}")
         return
 
-    try:
-        issue_type = GAME_ISSUE_TYPES.index(issue_label)
-    except ValueError:
-        logger.error("Unknown pachinko issue type: %s", issue_label)
-        messagebox.showerror("Ticket", f"Unknown issue type: {issue_label}")
+    shakers = [i for i, var in enumerate(signal_shaker_vars, 1) if var.get()]
+    if issue_type == "shaker_issue" and not shakers:
+        messagebox.showerror("Ticket", "Select at least one shaker number.")
         return
+    description = _sensor_description(issue_label, signal_top_zone, signal_bottom_zone)
+    if description is None:
+        return
+    if issue_type == "ball_fell_into_bulb" and signal_ball_resolution.get() == "Resolved":
+        issue_type = "ball_fell_into_bulb_resolved"
+        description = "Game resumed as the ball was still in the tube."
 
     timestamp = extension_bridge.format_payout_timestamp(sig) or str(sig.get("time") or "")
     images = list(signal_ticket_image_paths)
@@ -2492,6 +2636,8 @@ def signal_ticket_create():
                 issue_type,
                 timestamp,
                 images,
+                description=description,
+                shakers=shakers,
             )
         except Exception:
             logger.exception("Signal ticket create failed")
