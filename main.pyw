@@ -1178,6 +1178,19 @@ def on_dt_type_change(value):
 dt_type_dropdown.configure(command=on_dt_type_change)
 
 
+def _valid_ticket_time_range(start_time, end_time):
+    try:
+        start = datetime.strptime(start_time.strip(), "%Y-%m-%d %H:%M")
+        end = datetime.strptime(end_time.strip(), "%Y-%m-%d %H:%M")
+    except ValueError:
+        messagebox.showerror("Invalid time", "Enter start and end times as YYYY-MM-DD HH:MM.")
+        return False
+    if start > end:
+        messagebox.showerror("Invalid time", "Start time cannot be later than end time.")
+        return False
+    return True
+
+
 def create_downtime():
     logger.info("Button pressed: Create Downtime")
     table = table2_entry.get().strip()
@@ -1189,6 +1202,9 @@ def create_downtime():
 
     if not table:
         logger.warning("Downtime submitted with no table number")
+        return
+
+    if not _valid_ticket_time_range(start_time, end_time):
         return
 
     if not _try_begin_maintenance_job("Downtime"):
@@ -1335,6 +1351,9 @@ def create_cleaning(tables_override=None):
     tables = list(tables_override) if tables_override is not None else list(selected_tables_cleaning)
     start_time = cleaning_start_time_entry.get()
     end_time = cleaning_end_time_entry.get()
+    if not _valid_ticket_time_range(start_time, end_time):
+        _end_maintenance_job()
+        return
     valid_tables, missing_tables = _resolve_tables(tables)
 
     if not valid_tables:
@@ -2141,6 +2160,8 @@ def game_create_ticket():
     timed.sort()  # earliest first
     start_time = timed[0][0].strftime("%Y-%m-%d %H:%M")
     end_time = timed[1][0].strftime("%Y-%m-%d %H:%M")
+    if not _valid_ticket_time_range(start_time, end_time):
+        return
     logger.info("Game times from file names: start=%s end=%s", start_time, end_time)
 
     # --- Move the game-ID image (24 hex chars) to the front, as before ---
@@ -2557,6 +2578,9 @@ def signal_ticket_create():
     else:
         # Same start/end → Jira "table not affected" path
         start_time = end_time = _now_datetime_str()
+
+    if not _valid_ticket_time_range(start_time, end_time):
+        return
 
     game_type = _signal_ticket_readonly_get(signal_ticket_game_type_entry)
     issue_label = signal_ticket_issue_var.get()
