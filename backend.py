@@ -1078,7 +1078,22 @@ def close_request(table, floor, formatted_datetime, shift, tableName, studioCode
             logger.error("Network error in close_request for table %s: %s", table, e)
             return -1
 
+def _valid_request_time_range(start_time, end_time):
+    """Reject invalid or reversed Jira timestamps before creating any ticket."""
+    try:
+        start = datetime.fromisoformat(start_time)
+        end = datetime.fromisoformat(end_time)
+        valid = start <= end
+    except (ValueError, TypeError):
+        valid = False
+    if not valid:
+        logger.error("Ticket blocked: invalid time range start=%s end=%s", start_time, end_time)
+    return valid
+
+
 def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, tableName, description, studioCode, studioName, timeStamp, images, table_number=None, shakers=None):
+    if not _valid_request_time_range(startTime, endTime):
+        return -1
     logger.info("New issue_request for table %s", table)
     tableNameFormated = tableName.split("-", 1)[0] if tableName else ""
     with WORKER_SEMAPHORE:
@@ -1275,6 +1290,8 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
         return _safe_post_issue(payload, "issue_request", images=images)
 
 def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableName, description, studioCode, studioName):
+    if not _valid_request_time_range(startTime, endTime):
+        return -1
     logger.info("New DT_REQUEST for table %s", table)
     tableNameFormated = tableName.split("-", 1)[0]
     with WORKER_SEMAPHORE:
@@ -1338,6 +1355,8 @@ def cleaning_request(
     notify_timeout=False,
 ):
     """Create one daily-cleaning ticket. Returns 0 / -1 / -2. UI owns timeout popups."""
+    if not _valid_request_time_range(startTime, endTime):
+        return -1
     logger.info("New CLEANING_REQUEST for table %s", table)
     tableNameFormated = tableName.split("-", 1)[0]
     with WORKER_SEMAPHORE:
