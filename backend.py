@@ -873,7 +873,6 @@ def mute_request(table, floor, formatted_datetime, shift, studioCode):
                 "project": {"id": "45030"},
                 "issuetype": {"id": "36"},
                 "summary": "Table incident",
-                "description": description,
                 "priority": {"id": "3"},
                 "customfield_64796": {"id": "92710"},  # incident -> sound off
                 "customfield_64799": {"id": "92723"},  # sound off details -> request by TM
@@ -1105,6 +1104,7 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                 "project": {"id": "45030"},
                 "issuetype": {"id": "18202"},
                 "summary": "Table incident",
+                "description": description,
                 "priority": {"id": "4"},
 
                 "customfield_54540": [{"key": "BODATA-1345079"}],  # BO Environment

@@ -10,6 +10,7 @@ from datetime import datetime
 import os
 import sys
 import threading
+import queue
 import time
 import webbrowser
 import logger
@@ -1346,14 +1347,13 @@ def create_cleaning(tables_override=None):
     else:
         logger.info("Retry pressed: Create Daily Cleaning (tables=%s)", tables_override)
     logger.info("Cleaning requested for tables: %s", tables_override or selected_tables_cleaning)
-    if not _try_begin_maintenance_job("Cleaning"):
-        return
-    tables = list(tables_override) if tables_override is not None else list(selected_tables_cleaning)
     start_time = cleaning_start_time_entry.get()
     end_time = cleaning_end_time_entry.get()
     if not _valid_ticket_time_range(start_time, end_time):
-        _end_maintenance_job()
         return
+    if not _try_begin_maintenance_job("Cleaning"):
+        return
+    tables = list(tables_override) if tables_override is not None else list(selected_tables_cleaning)
     valid_tables, missing_tables = _resolve_tables(tables)
 
     if not valid_tables:
@@ -1914,13 +1914,25 @@ kibana_ui = kibana.build_kibana_ui(kibana_frame, root, on_back=show_menu)
 GAME_ISSUE_TYPES = [
     "Sensor malfunction TOP",
     "Sensor malfunction BOTTOM",
+    "Sensor malfunction BOTH",
     "Puck stuck",
     "Puck fell",
     "Puck not delivered to GH",
     "Elevator stopped working",
     "Puck landed at an angle",
-    "Sensor malfunction BOTH",
 ]
+
+# Backend issue IDs are independent of the order shown in the menu.
+GAME_ISSUE_IDS = {
+    "Sensor malfunction TOP": 0,
+    "Sensor malfunction BOTTOM": 1,
+    "Sensor malfunction BOTH": 7,
+    "Puck stuck": 2,
+    "Puck fell": 3,
+    "Puck not delivered to GH": 4,
+    "Elevator stopped working": 5,
+    "Puck landed at an angle": 6,
+}
 
 # Bacbo / Bacbo Lightning (Game Type contains "bacbo")
 BACBO_ISSUE_TYPES = [
@@ -2176,7 +2188,7 @@ def game_create_ticket():
         start_time,
         end_time,
         Path(images[0]).stem,
-        GAME_ISSUE_TYPES.index(issue_type),
+        GAME_ISSUE_IDS[issue_type],
         ImageRecognition.run(images[0]),
         images,
         description=description,
@@ -2597,7 +2609,7 @@ def signal_ticket_create():
         return
 
     if _signal_ticket_is_pachinko_game(game_type):
-        issue_type = GAME_ISSUE_TYPES.index(issue_label)
+        issue_type = GAME_ISSUE_IDS[issue_label]
     elif issue_label == "Dice on edge" and "bacbo" in game_type.casefold().replace(" ", ""):
         issue_type = "dice_on_edge"
     elif issue_label == "Shaker issue" and "bacbo" in game_type.casefold().replace(" ", ""):
@@ -3383,6 +3395,15 @@ ctk.CTkLabel(payouts_scroll, text="Select xlsx file:", font=ctk.CTkFont(weight="
 payouts_file_entry = ctk.CTkEntry(payouts_scroll, state="disabled")
 payouts_file_entry.pack(fill="x", pady=2)
 
+payouts_drop_zone = ctk.CTkFrame(
+    payouts_scroll, fg_color=("gray85", "gray25"), corner_radius=8,
+    border_width=1, border_color=("gray65", "gray40"), height=55,
+)
+payouts_drop_zone.pack(fill="x", pady=(4, 2))
+payouts_drop_zone.pack_propagate(False)
+payouts_drop_hint = ctk.CTkLabel(payouts_drop_zone, text="Drop an Excel file here or click to browse")
+payouts_drop_hint.pack(expand=True)
+
 payouts_browse_row = ctk.CTkFrame(payouts_scroll, fg_color="transparent")
 payouts_browse_row.pack(fill="x", pady=(2, 0))
 
@@ -3521,19 +3542,63 @@ def payouts_recheck_excel_file():
     payouts_update_action_buttons()
 
 
-def payouts_browse():
+def payouts_select_file(filepath):
+    if not filepath:
+        return
+    if not os.path.isfile(filepath) or Path(filepath).suffix.lower() not in (".xlsx", ".xls"):
+        messagebox.showerror("Payouts", "Select a valid Excel file (.xlsx or .xls).")
+        return
+    logger.info("File selected for payouts: %s", filepath)
+    payouts_selected_file["path"] = filepath
+    payouts_set_file_entry_text(filepath)
+    payouts_recheck_excel_file()
+
+
+def payouts_browse(event=None):
     filepath = filedialog.askopenfilename(
         title="Select xlsx file",
         filetypes=[("Excel files", "*.xlsx *.xls"), ("All files", "*.*")],
     )
-    if not filepath:
-        return
+    payouts_select_file(filepath)
 
-    logger.info("File selected for payouts: %s", filepath)
 
-    payouts_selected_file["path"] = filepath
-    payouts_set_file_entry_text(filepath)
-    payouts_recheck_excel_file()
+payouts_drop_queue = queue.SimpleQueue()
+
+
+def payouts_on_drop(files):
+    # Do not call Tk from the native Windows drop callback. Process it later
+    # from the regular Tk event loop, after the native callback has returned.
+    payouts_drop_queue.put(tuple(files))
+
+
+def payouts_poll_drops():
+    try:
+        while True:
+            files = payouts_drop_queue.get_nowait()
+            if len(files) != 1:
+                messagebox.showerror("Payouts", "Drop one Excel file at a time.")
+                continue
+            raw = files[0]
+            if isinstance(raw, bytes):
+                try:
+                    raw = raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    raw = raw.decode("mbcs", errors="replace")
+            payouts_select_file(os.fsdecode(raw))
+    except queue.Empty:
+        pass
+    finally:
+        root.after(100, payouts_poll_drops)
+
+
+payouts_drop_zone.bind("<Button-1>", payouts_browse)
+payouts_drop_hint.bind("<Button-1>", payouts_browse)
+try:
+    import windnd
+    windnd.hook_dropfiles(payouts_drop_zone, func=payouts_on_drop)
+    root.after(100, payouts_poll_drops)
+except Exception:
+    payouts_drop_hint.configure(text="Click to browse Excel files")
 
 
 def payouts_refresh():
