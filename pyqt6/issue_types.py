@@ -1,0 +1,153 @@
+"""Issue-type lists / ids (copied from main.pyw) and helpers. No Qt imports."""
+
+from __future__ import annotations
+
+from typing import Optional
+
+# Crazy Pachinko
+GAME_ISSUE_TYPES = [
+    "Sensor malfunction TOP",
+    "Sensor malfunction BOTTOM",
+    "Sensor malfunction BOTH",
+    "Puck stuck",
+    "Puck fell",
+    "Puck not delivered to GH",
+    "Elevator stopped working",
+    "Puck landed at an angle",
+]
+
+# Backend issue IDs are independent of the order shown in the menu.
+GAME_ISSUE_IDS = {
+    "Sensor malfunction TOP": 0,
+    "Sensor malfunction BOTTOM": 1,
+    "Sensor malfunction BOTH": 7,
+    "Puck stuck": 2,
+    "Puck fell": 3,
+    "Puck not delivered to GH": 4,
+    "Elevator stopped working": 5,
+    "Puck landed at an angle": 6,
+}
+
+# Bacbo / Bacbo Lightning (Game Type contains "bacbo")
+BACBO_ISSUE_TYPES = [
+    "Dice on edge",
+    "Dice recognition",
+    "Dice jumped out of shaker",
+    "Shaker issue",
+]
+
+# Balloon Race / Mega Ball
+BALL_GAME_ISSUE_TYPES = [
+    "Ball fell back into the bulb",
+    "Balls not floating",
+    "Ball stuck in valve",
+]
+
+STANDARD_ROULETTE_ISSUE_TYPES = [
+    "Wheel does not respond",
+    "Winning number not captured",
+    "Wrong winning number captured",
+]
+
+# Lightning Roulette
+ROULETTE_ISSUE_TYPES = [
+    "Ball launch fail",
+    "Sensor broken",
+    "Winning number not captured",
+    "Wrong winning number captured",
+]
+
+SENSOR_ISSUES = ("Sensor malfunction TOP", "Sensor malfunction BOTTOM", "Sensor malfunction BOTH")
+
+_PLACEHOLDER_GAME_TYPES = ("", "—", "-", "(notintables.csv)", "(notableonsignal)", "(notableonsignal)")
+
+
+def _norm(game_type: Optional[str]) -> str:
+    return (game_type or "").strip().casefold().replace(" ", "")
+
+
+def is_bacbo(game_type: str) -> bool:
+    return "bacbo" in _norm(game_type)
+
+
+def is_ball_game(game_type: str) -> bool:
+    gt = _norm(game_type)
+    return "balloonrace" in gt or "megaball" in gt
+
+
+def is_roulette(game_type: str) -> bool:
+    return "roulette" in _norm(game_type)
+
+
+def is_lightning_roulette(game_type: str) -> bool:
+    return is_roulette(game_type) and "lightning" in _norm(game_type)
+
+
+def is_pachinko(game_type: str) -> bool:
+    gt = _norm(game_type)
+    return "pachinko" in gt or "crazy" in gt
+
+
+def choices(game_type: str, roulette_variant: Optional[str] = None) -> list[str]:
+    """Issue-type dropdown values for a tables.csv Game Type.
+
+    roulette_variant: "Roulette" (standard) or "Lightning Roulette".
+    """
+    gt = _norm(game_type)
+    if gt in _PLACEHOLDER_GAME_TYPES or gt in ("(nottablesonsignal)", "(notableonsignal)", "(notintables.csv)"):
+        return ["(unknown game type)"]
+    if gt.startswith("(") and gt.endswith(")"):
+        return ["(unknown game type)"]
+    if "bacbo" in gt:
+        return list(BACBO_ISSUE_TYPES)
+    if "balloonrace" in gt or "megaball" in gt:
+        return list(BALL_GAME_ISSUE_TYPES)
+    if "roulette" in gt:
+        if roulette_variant == "Lightning Roulette":
+            return list(ROULETTE_ISSUE_TYPES)
+        return list(STANDARD_ROULETTE_ISSUE_TYPES)
+    if "pachinko" in gt or "crazy" in gt:
+        return list(GAME_ISSUE_TYPES)
+    return [f"(no issue types for {game_type})"]
+
+
+def sensor_description(issue: str, top: int, bottom: int) -> Optional[str]:
+    """Description for sensor issues; "" for other issues; None if zones are missing."""
+    if issue not in SENSOR_ISSUES:
+        return ""
+    if not bottom or (issue != "Sensor malfunction BOTTOM" and not top):
+        return None
+    if issue == "Sensor malfunction BOTTOM":
+        return f"Land zone {bottom} was not triggered and had to be entered manually."
+    first = (f"Drop zone {top} was not triggered." if issue == "Sensor malfunction TOP" else
+             f"Drop zone {top} and land zone {bottom} were not triggered.")
+    return f"{first}\n{top}-{bottom} were entered manually."
+
+
+def jira_issue_type(game_type: str, label: str, *, undo_balls: bool = True):
+    """Map (game type, label) to the backend ``issue_type`` value, or None if not supported."""
+    if is_pachinko(game_type):
+        return GAME_ISSUE_IDS.get(label)
+    if is_bacbo(game_type):
+        return {
+            "Dice on edge": "dice_on_edge",
+            "Shaker issue": "shaker_issue",
+            "Dice recognition": "dice_recognition",
+            "Dice jumped out of shaker": "dice_jumped",
+        }.get(label)
+    if is_ball_game(game_type):
+        if label == "Ball fell back into the bulb":
+            return "ball_fell_into_bulb"
+        if label == "Balls not floating":
+            return "balls_not_floating_undo" if undo_balls else "balls_not_floating"
+        if label == "Ball stuck in valve":
+            return "ball_stuck_valve"
+        return None
+    if is_roulette(game_type):
+        if label == "Ball launch fail":
+            return "roulette_launch"
+        if label == "Sensor broken":
+            return "roulette_sensor"
+        if label == "Wrong winning number captured":
+            return "roulette_wrong_number"
+    return None

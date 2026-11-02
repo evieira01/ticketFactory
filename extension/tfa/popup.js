@@ -9,31 +9,43 @@ const body = document.body;
 let selectedId = null;
 let currentSignals = [];
 
-function parseSignalTime(value) {
-  if (!value) return null;
-  const s = String(value).trim();
-  const d = Date.parse(s);
-  if (!Number.isNaN(d)) return d;
-  const m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
-  if (m) {
-    const now = new Date();
-    now.setHours(Number(m[1]), Number(m[2]), Number(m[3] || 0), 0);
-    return now.getTime();
+function captureTime(signal) {
+  const captured = signal && signal.capturedAt;
+  if (captured) {
+    const date = new Date(captured);
+    if (!Number.isNaN(date.getTime())) return date;
   }
-  return null;
+  const value = String((signal && signal.time) || "").trim();
+  if (!value || /^\d{1,2}:\d{2}(?::\d{2})?$/.test(value)) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function dayKey(date) {
+  if (!date) return null;
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function formatDayHeading(date) {
+  if (!date) return "Date unknown";
+  const today = new Date();
+  const startOf = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const day = startOf(date).getTime();
+  const todayStart = startOf(today).getTime();
+  const yesterdayStart = todayStart - 24 * 60 * 60 * 1000;
+  if (day === todayStart) return "TODAY";
+  if (day === yesterdayStart) return "YESTERDAY";
+  return date.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 }
 
 function sortBySignalTime(signals) {
   return [...signals].sort((a, b) => {
-    const ta = parseSignalTime(a && a.time);
-    const tb = parseSignalTime(b && b.time);
-    if (ta == null && tb == null) {
-      return String((b && b.id) || "").localeCompare(String((a && a.id) || ""));
-    }
-    if (ta == null) return 1;
-    if (tb == null) return -1;
-    if (tb !== ta) return tb - ta;
-    return String((b && b.id) || "").localeCompare(String((a && a.id) || ""));
+    const ta = captureTime(a);
+    const tb = captureTime(b);
+    if (!ta && !tb) return String((a && a.id) || "").localeCompare(String((b && b.id) || ""));
+    if (!ta) return 1;
+    if (!tb) return -1;
+    return tb.getTime() - ta.getTime() || String((a && a.id) || "").localeCompare(String((b && b.id) || ""));
   });
 }
 
@@ -66,7 +78,17 @@ function loadSignals() {
       selectedId = null;
     }
 
+    let previousDay = undefined;
     currentSignals.forEach((signal) => {
+      const date = captureTime(signal);
+      const day = dayKey(date);
+      if (day !== previousDay) {
+        const heading = document.createElement("div");
+        heading.className = "date-heading";
+        heading.textContent = formatDayHeading(date);
+        container.appendChild(heading);
+        previousDay = day;
+      }
       const row = document.createElement("div");
       row.className = "signal-row" + (signal.id === selectedId ? " selected" : "");
       row.dataset.id = signal.id;

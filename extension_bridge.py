@@ -544,11 +544,38 @@ def stop_bridge_server() -> None:
     _http_thread = None
 
 
+def signal_capture_datetime(signal: dict) -> Optional[datetime]:
+    """Return the local capture time, or a dated signal time for older records."""
+    captured = str(signal.get("capturedAt") or "").strip()
+    if captured:
+        try:
+            dt = datetime.fromisoformat(captured.replace("Z", "+00:00"))
+            return dt.astimezone().replace(tzinfo=None) if dt.tzinfo else dt
+        except (ValueError, OverflowError):
+            pass
+    value = str(signal.get("time") or "").strip()
+    if not value or re.fullmatch(r"\d{1,2}:\d{2}(?::\d{2})?", value):
+        return None
+    return parse_signal_time(value)
+
+
+def format_signal_day_heading(day) -> str:
+    """Section label for a signal day: TODAY / YESTERDAY / ``02 Nov 2026``."""
+    if day is None:
+        return "Date unknown"
+    today = datetime.now().date()
+    if day == today:
+        return "TODAY"
+    if day == today - timedelta(days=1):
+        return "YESTERDAY"
+    return day.strftime("%d %b %Y")
+
+
 def signal_sort_key(signal: dict) -> Tuple:
-    """Sort by signal `time` newest-first; unparsable last; tie-break by id."""
-    ts = parse_signal_time(signal.get("time"))
+    """Keep captures grouped by local day, with newest captures first."""
+    ts = signal_capture_datetime(signal)
     if ts is None:
-        return (1, 0.0, str(signal.get("id") or ""))
+        return (1, 0, str(signal.get("id") or ""))
     return (0, -ts.timestamp(), str(signal.get("id") or ""))
 
 

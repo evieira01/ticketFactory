@@ -2859,6 +2859,7 @@ signals_listbox = ttk.Treeview(
     selectmode="browse",
     style="Signals.Treeview",
 )
+signals_listbox.tag_configure("date_header", background="#303030", foreground="#bdbdbd", font=("Segoe UI", 10, "bold"))
 signals_listbox.column("table", width=_SIGNALS_W_TABLE, minwidth=50, stretch=False, anchor="w")
 signals_listbox.column(
     "signal", width=_SIGNALS_W_SIGNAL, minwidth=80, stretch=False, anchor="w"
@@ -2903,10 +2904,17 @@ def signals_refresh_list():
     for item in signals_listbox.get_children():
         signals_listbox.delete(item)
     select_sid = None
+    previous_day = object()
     for signal in extension_signals:
         sid = str(signal.get("id") or "")
         if not sid:
             continue
+        captured = extension_bridge.signal_capture_datetime(signal)
+        day = captured.date() if captured else None
+        if day != previous_day:
+            heading = extension_bridge.format_signal_day_heading(day)
+            signals_listbox.insert("", "end", values=("", heading, ""), tags=("date_header",))
+            previous_day = day
         signals_listbox.insert(
             "",
             "end",
