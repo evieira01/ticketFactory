@@ -33,6 +33,14 @@ WARN_TEXT = "orange"
 
 FONT_FAMILY = "Segoe UI"
 
+# Height/font scale only (width stays CTk px). 1.0 = exact CTk px now that QSS no longer clamps height.
+UI_SCALE = 1.0
+
+
+def u(px: int) -> int:
+    """Scale a CTk pixel size to the matching Qt size."""
+    return max(1, int(round(px * UI_SCALE)))
+
 def _make_assets() -> dict:
     """Draw the combo-box arrow and checkbox tick into temp PNGs (QSS needs image files)."""
     import tempfile
@@ -103,47 +111,30 @@ QLabel#warn {{ color: {WARN_TEXT}; font-size: 12px; }}
 QLabel#ok {{ color: {OK_TEXT}; }}
 QLabel#err {{ color: {ERR_TEXT}; }}
 
-/* ---------- buttons (CTk default width 140 / height 28) ---------- */
+/* ---------- buttons ----------
+   Height is set in code (RoundedButton + theme.u). Do NOT put height/min-height/max-height
+   here — QSS height clamps win over setFixedHeight and only roundness appeared to change. */
 QPushButton {{
-    background-color: {ACCENT}; color: #ffffff; border: none; border-radius: 6px;
-    padding: 2px 8px; min-height: 0px;
+    background-color: {ACCENT}; color: #ffffff; border: none; border-radius: 0px;
+    padding: 0px; font-size: 13px; font-weight: 400;
 }}
 QPushButton:hover {{ background-color: {ACCENT_HOVER}; }}
 QPushButton:pressed {{ background-color: {ACCENT_HOVER}; }}
 QPushButton:disabled {{ background-color: #4a4a4a; color: #8c8c8c; }}
-QPushButton#big {{
-    background-color: {ACCENT}; color: #ffffff; font-size: 15px; font-weight: 600;
-    padding: 2px 8px; min-height: 0px;
+QPushButton#big, QPushButton#bigTall, QPushButton#menuBtn, QPushButton#pill,
+QPushButton#secondary, QPushButton#offline, QPushButton#menuAction, QPushButton#danger,
+QPushButton#refresh {{
+    background-color: transparent; border: none; padding: 0px;
 }}
-QPushButton#big:hover {{ background-color: {ACCENT_HOVER}; }}
-/* Main-menu module buttons — CTk "bold" renders lighter than Qt Bold(700); use 600 */
-QPushButton#menuBtn {{
-    font-size: 14px; font-weight: 600; padding: 0px 8px;
-    min-height: 36px; max-height: 36px; height: 36px;
-}}
-QPushButton#pill {{ border-radius: 14px; }}
-QPushButton#secondary {{ background-color: {GRAY_BTN}; color: #e6e6e6; }}
-QPushButton#secondary:hover {{ background-color: {GRAY_BTN_HOVER}; }}
-QPushButton#offline {{
-    background-color: #4d4d4d; color: #9a9a9a; font-size: 14px; font-weight: 600;
-    padding: 0px 8px; min-height: 36px; max-height: 36px; height: 36px;
-}}
-QPushButton#offline:hover {{ background-color: #5c5c5c; }}
-/* Compact default actions (Select location / Update): CTk height 28 */
-QPushButton#menuAction {{
-    font-size: 13px; font-weight: 500; padding: 0px 8px;
-    min-height: 28px; max-height: 28px; height: 28px;
-}}
-QPushButton#danger {{ background-color: {DANGER}; color: #ffffff; }}
-QPushButton#danger:hover {{ background-color: {DANGER_HOVER}; }}
 QPushButton#deleteX {{
     background-color: {DANGER}; color: #ffffff; border: none; border-radius: 3px;
     font-family: Arial; font-size: 11pt; font-weight: bold; padding: 0px;
     min-width: 18px; max-width: 18px; min-height: 18px; max-height: 18px;
 }}
 QPushButton#deleteX:hover {{ background-color: {DANGER_HOVER}; color: #ffffff; }}
-QPushButton#refresh {{ font-size: 12pt; font-weight: bold; padding: 0px; min-width: 32px; max-width: 32px;
-    min-height: 28px; max-height: 28px; }}
+QPushButton#refresh {{
+    min-width: 32px; max-width: 32px;
+}}
 /* CTk: font=("Arial", 11, "bold") — CTk sizes are pixels, not points */
 QPushButton#descBtn {{
     background-color: #2e2e2e; border: 1px solid #555555; border-radius: 6px; color: #ffffff;
@@ -298,11 +289,14 @@ def set_pat_button_status(button, status: str) -> None:
         bg, hover = PAT_OK, PAT_OK_HOVER
     else:
         bg, hover = PAT_WARN, PAT_WARN_HOVER
-    button.setStyleSheet(
-        f"QPushButton {{ background-color: {bg}; color: #ffffff; border: none;"
-        f" border-radius: 6px; padding: 6px 14px; }}"
-        f"QPushButton:hover {{ background-color: {hover}; }}"
-    )
+    if hasattr(button, "set_chrome"):
+        button.set_chrome(radius=6, bg=bg, hover=hover)
+    else:
+        button.setStyleSheet(
+            f"QPushButton {{ background-color: {bg}; color: #ffffff; border: none;"
+            f" border-radius: 6px; padding: 6px 14px; }}"
+            f"QPushButton:hover {{ background-color: {hover}; }}"
+        )
     button.setProperty("patStatus", status)
 
 

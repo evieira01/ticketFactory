@@ -277,7 +277,7 @@ class KibanaPage(Page):
             lay.addSpacing(2)
             self.oc_events.append((name, cb))
         lay.addSpacing(12)
-        lay.addWidget(button("Search", self.open_close_search, "big", 200, 45), 0, center)
+        lay.addWidget(button("Search", self.open_close_search, "bigTall", 200, 45), 0, center)
         lay.addSpacing(8)
         lay.addWidget(label("\n".join(f"{n} - {e}" for n, e, _ in _OPEN_CLOSE_EVENTS), "muted", wrap=True))
         lay.addStretch(1)
@@ -374,7 +374,7 @@ class KibanaPage(Page):
         lay.addWidget(self.gid_frame)
 
         lay.addSpacing(6)
-        lay.addWidget(button("Search", self.card_search, "big", 200, 45), 0, center)
+        lay.addWidget(button("Search", self.card_search, "bigTall", 200, 45), 0, center)
         lay.addStretch(1)
         self.tabs.addTab(scroll, "Card Search")
         self._refresh_custom_ui()

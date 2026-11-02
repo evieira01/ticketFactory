@@ -217,6 +217,12 @@ class MenuPage(Page):
         name = "menuBtn" if connected else "offline"
         if self.signals_btn.objectName() != name:
             self.signals_btn.setObjectName(name)
+            if hasattr(self.signals_btn, "set_chrome"):
+                if connected:
+                    self.signals_btn.set_chrome(bg=theme.ACCENT, hover=theme.ACCENT_HOVER)
+                else:
+                    self.signals_btn.set_chrome(bg="#4d4d4d", hover="#5c5c5c",
+                                                text="#9a9a9a", disabled_text="#9a9a9a")
             _repolish(self.signals_btn)
 
     # ---------------- lifecycle ---------------- #

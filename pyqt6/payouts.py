@@ -235,7 +235,7 @@ class PayoutsPage(Page):
         # ---- requirements ----
         lay.addWidget(label("Check operator requirements, as app doesn't do this by itself.", "small", wrap=True))
         lay.addWidget(button("Operator Requirements", lambda: webbrowser.open_new_tab(_OPERATOR_URL),
-                             width=170, height=28), 0, Qt.AlignmentFlag.AlignLeft)
+                             width=160, height=28), 0, Qt.AlignmentFlag.AlignLeft)
         self.single_note = label(
             "Note: the transaction IDs are not present in the file of single game cancelation "
             "(as of this update). Please add them manually.", "small", wrap=True)

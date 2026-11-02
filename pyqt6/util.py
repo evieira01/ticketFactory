@@ -12,7 +12,8 @@ from typing import Callable, Iterable, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PyQt6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QRectF, QRunnable, Qt, QThreadPool, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QPainter
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -33,6 +34,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+import theme  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -205,16 +208,135 @@ def bold(text: str, align: Optional[Qt.AlignmentFlag] = None) -> QLabel:
     return label(text, "bold", align=align)
 
 
+class RoundedButton(QPushButton):
+    """CTk-like button. Paint rounded rects ourselves — Fusion QSS border-radius is unreliable."""
+
+    def __init__(self, text: str = "", parent: Optional[QWidget] = None):
+        super().__init__(text, parent)
+        self._radius = 6
+        self._bg = QColor(theme.ACCENT)
+        self._hover = QColor(theme.ACCENT_HOVER)
+        self._disabled_bg = QColor("#4a4a4a")
+        self._text = QColor("#ffffff")
+        self._disabled_text = QColor("#8c8c8c")
+        self.setFlat(True)
+        self.setAutoFillBackground(False)
+
+    def set_chrome(self, *, radius: Optional[int] = None, bg: Optional[str] = None,
+                   hover: Optional[str] = None, disabled_bg: Optional[str] = None,
+                   text: Optional[str] = None, disabled_text: Optional[str] = None) -> None:
+        if radius is not None:
+            self._radius = radius
+        if bg is not None:
+            self._bg = QColor(bg)
+        if hover is not None:
+            self._hover = QColor(hover)
+        if disabled_bg is not None:
+            self._disabled_bg = QColor(disabled_bg)
+        if text is not None:
+            self._text = QColor(text)
+        if disabled_text is not None:
+            self._disabled_text = QColor(disabled_text)
+        self.update()
+
+    def _backdrop(self) -> QColor:
+        """Color behind the rounded rect (parent page/surface), so corners aren't palette-blue."""
+        w = self.parentWidget()
+        while w is not None:
+            if w.autoFillBackground() or w.objectName() in {"page", "tabPage"}:
+                return w.palette().color(w.backgroundRole())
+            w = w.parentWidget()
+        return QColor(theme.BG)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        # Erase palette Button fill, then paint CTk-style rounded chrome
+        p.fillRect(self.rect(), self._backdrop())
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if not self.isEnabled():
+            bg, tc = self._disabled_bg, self._disabled_text
+        elif self.isDown() or self.underMouse():
+            bg, tc = self._hover, self._text
+        else:
+            bg, tc = self._bg, self._text
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(bg)
+        rad = min(float(self._radius), rect.height() / 2.0, rect.width() / 2.0)
+        p.drawRoundedRect(rect, rad, rad)
+        p.setPen(tc)
+        p.setFont(self.font())
+        p.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), self.text())
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        super().enterEvent(event)
+        self.update()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        super().leaveEvent(event)
+        self.update()
+
+
 def button(text: str, slot=None, name: Optional[str] = None, width: Optional[int] = None,
            height: Optional[int] = None) -> QPushButton:
-    b = QPushButton(text)
+    """CTkButton-like factory. CTk sizes are scaled via ``theme.u`` so Qt matches on-screen."""
+    b = RoundedButton(text)
     if name:
         b.setObjectName(name)
+
+    # CTk sizes / corner_radius / fonts per role (values are CTk px; scaled below)
+    radius = 6
+    font_px = 13
+    font = QFont(theme.FONT_FAMILY)
+    font.setWeight(QFont.Weight.Normal)
+    bg, hover = theme.ACCENT, theme.ACCENT_HOVER
+    disabled_bg, disabled_text = "#4a4a4a", "#8c8c8c"
+
+    if name == "pill":
+        radius = 20  # Browse / Refresh / Edit list / Create Ticket(s)
+        if width is None:
+            width = 140
+    elif name == "big":
+        font_px = 14
+        font.setWeight(QFont.Weight.DemiBold)
+    elif name == "bigTall":
+        font_px = 15
+        font.setWeight(QFont.Weight.DemiBold)
+    elif name == "menuBtn":
+        font_px = 14
+        font.setWeight(QFont.Weight.DemiBold)
+    elif name == "menuAction":
+        font_px = 13
+        font.setWeight(QFont.Weight.Medium)
+    elif name == "secondary":
+        bg, hover = theme.GRAY_BTN, theme.GRAY_BTN_HOVER
+    elif name == "danger":
+        bg, hover = theme.DANGER, theme.DANGER_HOVER
+    elif name == "offline":
+        bg, hover = "#4d4d4d", "#5c5c5c"
+        disabled_text = "#9a9a9a"
+        font_px = 14
+        font.setWeight(QFont.Weight.DemiBold)
+
+    font.setPixelSize(theme.u(font_px))
+    b.setFont(font)
+    if height is None:
+        height = 28
+    scaled_h = theme.u(height)
+    # Keep CTk relative roundness: pills = half height; others = 6/28 of height (not theme.u(radius))
+    if name == "pill":
+        draw_radius = scaled_h // 2
+    else:
+        draw_radius = max(1, int(round(scaled_h * (radius / 28.0))))
+    b.set_chrome(radius=draw_radius, bg=bg, hover=hover,
+                 disabled_bg=disabled_bg, disabled_text=disabled_text)
+
+    # Width stays at CTk px; height is scaled. Clear QSS size hints so Fixed height wins.
     if width:
         b.setFixedWidth(width)
-    if height:
-        b.setFixedHeight(height)
-    # Prevent layouts from stretching menu buttons into long flat bars
+    b.setMinimumHeight(0)
+    b.setMaximumHeight(16777215)
+    b.setFixedHeight(scaled_h)
     b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     if slot is not None:
@@ -441,8 +563,17 @@ class DateTimeEdit(QWidget):
         self.edit = QLineEdit(self._now_fn())
         if placeholder:
             self.edit.setPlaceholderText(placeholder)
-        self.btn = QPushButton("↻")
+        self.btn = RoundedButton("↻")
         self.btn.setObjectName("refresh")
+        rh = theme.u(28)
+        self.btn.set_chrome(radius=max(1, int(round(rh * (6 / 28.0)))), bg=theme.ACCENT, hover=theme.ACCENT_HOVER)
+        f = QFont(theme.FONT_FAMILY)
+        f.setPixelSize(theme.u(16))
+        f.setWeight(QFont.Weight.Bold)
+        self.btn.setFont(f)
+        self.btn.setMinimumHeight(0)
+        self.btn.setMaximumHeight(16777215)
+        self.btn.setFixedSize(32, rh)
         self.btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn.clicked.connect(lambda _c=False: self.reset())
         row.addWidget(self.edit, 1)
