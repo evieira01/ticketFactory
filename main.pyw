@@ -901,7 +901,7 @@ def _finish_maintenance_batch(
         logger.debug("Copied to clipboard: %s", message)
         pyperclip.copy(message)
 
-        if missing_tables:
+    if missing_tables:
         show_tables_not_found_popup(missing_tables, had_success=bool(succeeded))
 
     if timeouts:
@@ -914,7 +914,7 @@ def _finish_maintenance_batch(
         show_ticket_bad_request_popup(errors, on_retry=on_retry)
     elif not timeouts and not missing_tables and succeeded:
         play_sound()
-            show_tickets_created_popup()
+        show_tickets_created_popup()
     elif not timeouts and not missing_tables and not succeeded and not errors:
         # Nothing attempted (shouldn't happen often)
         pass
@@ -982,7 +982,7 @@ def mute_tables(tables_override=None):
 def close_tables(tables_override=None):
     if tables_override is None:
         logger.info("Button pressed: Close")
-        else:
+    else:
         logger.info("Retry pressed: Close (tables=%s)", tables_override)
     logger.info("Close requested for tables: %s", tables_override or selected_tables)
     if not _try_begin_maintenance_job("Close"):
@@ -1084,7 +1084,7 @@ def lr_auto_mode(tables_override=None):
                         "operating with no game host:"
                     )
                     for x in succeeded:
-            message = message + " " + x + ","
+                        message = message + " " + x + ","
                     return message[:-1] + ". Thank you!"
 
                 _finish_maintenance_batch(
@@ -1244,11 +1244,11 @@ def create_downtime():
         def finish():
             try:
                 if rc == 0:
-    table2_entry.delete(0, "end")
-    gameid_entry.delete(0, "end")
-    dt_description_entry.delete("1.0", "end")
+                    table2_entry.delete(0, "end")
+                    gameid_entry.delete(0, "end")
+                    dt_description_entry.delete("1.0", "end")
                     play_sound()
-    show_tickets_created_popup()
+                    show_tickets_created_popup()
                 elif rc == -2:
                     play_nudge_sound()
                     show_jira_timeout_popup([table], on_retry=lambda *_: create_downtime())
@@ -3281,18 +3281,18 @@ def payouts_start_casinos_refresh():
     payouts_update_action_buttons()
 
     def finish_failed(message: str):
-            payouts_casinos_fetch_ui["busy"] = False
-            payouts_casinos_fetch_ui["ready"] = False
-            payouts_casinos_fetch_ui["started_at"] = None
+        payouts_casinos_fetch_ui["busy"] = False
+        payouts_casinos_fetch_ui["ready"] = False
+        payouts_casinos_fetch_ui["started_at"] = None
         payouts_casinos_fetch_ui["last_error"] = message
-            _payouts_stop_casinos_timer()
-            try:
-                payouts_casinos_progress.stop()
-            except Exception:
-                pass
+        _payouts_stop_casinos_timer()
+        try:
+            payouts_casinos_progress.stop()
+        except Exception:
+            pass
         payouts_casinos_progress_wrap.pack_forget()
         payouts_set_casinos_status(False, message, show_retry=True)
-            payouts_update_action_buttons()
+        payouts_update_action_buttons()
 
     if not pat:
         root.after(0, lambda: finish_failed(_PAYOUTS_CASINOS_FAIL_PAT_MISSING))
@@ -3325,7 +3325,7 @@ def payouts_start_casinos_refresh():
                 payouts_casinos_progress.stop()
             except Exception:
                 pass
-                payouts_casinos_progress_wrap.pack_forget()
+            payouts_casinos_progress_wrap.pack_forget()
             if rc == 0:
                 payouts_set_casinos_status(
                     True,
@@ -4026,7 +4026,7 @@ def payouts_update_action_buttons():
     if payouts_create_busy:
         payouts_continue_btn.configure(state="disabled")
     else:
-    payouts_continue_btn.configure(state="normal" if payouts_fields_valid() else "disabled")
+        payouts_continue_btn.configure(state="normal" if payouts_fields_valid() else "disabled")
 
 
 def payouts_clear_form_after_success():
@@ -4209,32 +4209,32 @@ def payouts_continue():
 
     def work():
         global payouts_create_busy
-    try:
-        code = refunds.generateDescriptions(
-            excelFileLocation,
+        try:
+            code = refunds.generateDescriptions(
+                excelFileLocation,
                 ft_selected,
-            fullName,
-            description_for_letter,
+                fullName,
+                description_for_letter,
                 require_transaction_ids=require_tx,
                 transaction_ids_casinos=tx_selected,
-        )
-        backend.sendPayouts(
-            code,
-            tableNumber,
-            gameTimeStamp,
-            gameID,
-            relatedTo,
-            link,
+            )
+            backend.sendPayouts(
+                code,
+                tableNumber,
+                gameTimeStamp,
+                gameID,
+                relatedTo,
+                link,
                 open_individual_payout_tabs=open_tabs,
-        )
-    except Exception as e:
-        logger.error("Failed to process payouts: %s", e)
+            )
+        except Exception as e:
+            logger.error("Failed to process payouts: %s", e)
 
             def fail():
                 global payouts_create_busy
                 hide_creating_tickets_overlay(force=True)
                 payouts_create_busy = False
-        payouts_status_label.configure(text=f"Status: Error - {e}")
+                payouts_status_label.configure(text=f"Status: Error - {e}")
                 payouts_update_action_buttons()
 
             root.after(0, fail)
@@ -4274,7 +4274,7 @@ payouts_buttons_row.pack(pady=(10, 5))
 def payouts_on_payout_mode_change(*_):
     payouts_refresh_mode_fields()
     if payouts_manual_var.get():
-    payouts_recheck_excel_file()
+        payouts_recheck_excel_file()
     payouts_update_action_buttons()
 
 
