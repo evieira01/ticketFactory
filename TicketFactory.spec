@@ -5,7 +5,7 @@ a = Analysis(
     ['main.pyw'],
     pathex=['.'],
     binaries=[],
-    datas=[('myicon.ico', '.'), ('vendor/Tesseract-OCR', 'Tesseract-OCR')],
+    datas=[('myicon.ico', '.'), ('vendor/Tesseract-OCR', 'Tesseract-OCR'), ("descriptioncopy.py", ".")],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
