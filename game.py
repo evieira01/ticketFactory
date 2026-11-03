@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QComboBox, QVBoxLayout
+from PyQt6.QtWidgets import QComboBox, QCompleter, QVBoxLayout
 
 import backend  # noqa: E402
 
@@ -20,8 +20,15 @@ from util import ImagePicker, Page, SensorZones, bold, button, make_header, run_
 
 logger = logging.getLogger(__name__)
 
-GAME_SIZE = (420, 560)
-GAME_TABLE = "1208"
+GAME_SIZE = (420, 600)
+TABLE_ISSUE_TYPES = {
+    "1200": issue_types.BACBO_ISSUE_TYPES,
+    "1203": issue_types.BALL_GAME_ISSUE_TYPES,
+    "1207": issue_types.BALL_GAME_ISSUE_TYPES,
+    "1208": issue_types.GAME_ISSUE_TYPES,
+    "1650": issue_types.BACBO_ISSUE_TYPES,
+    "1655": issue_types.BACBO_ISSUE_TYPES,
+}
 
 
 class GamePage(Page):
@@ -35,10 +42,23 @@ class GamePage(Page):
         lay.addWidget(make_header("Game", button("Back", self.go_back.emit, width=80)))
         lay.addSpacing(8)
 
+        lay.addWidget(bold("Table"))
+        self.table = QComboBox()
+        self.table.setFixedWidth(280)
+        self.table.setEditable(True)
+        self.table.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.table.addItems(list(TABLE_ISSUE_TYPES))
+        completer = QCompleter(list(TABLE_ISSUE_TYPES), self.table)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.table.setCompleter(completer)
+        self.table.setCurrentText("1208")
+        lay.addWidget(self.table, 0, Qt.AlignmentFlag.AlignLeft)
+        lay.addSpacing(10)
+
         lay.addWidget(bold("Issue type"))
         self.issue = QComboBox()
         self.issue.setFixedWidth(280)
-        self.issue.addItems(issue_types.GAME_ISSUE_TYPES)
         self.issue.currentTextChanged.connect(lambda t: self.zones.set_issue(t))
         lay.addWidget(self.issue, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addSpacing(10)
@@ -55,11 +75,33 @@ class GamePage(Page):
         self.create_btn = button("Create Ticket", self.create_ticket, "big", 160, 36)
         lay.addWidget(self.create_btn, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addStretch(1)
+        self.table.currentIndexChanged.connect(lambda _i: self._on_table_changed())
+        self._on_table_changed()
+
+    def current_table(self) -> str | None:
+        text = self.table.currentText().strip()
+        return text if text in TABLE_ISSUE_TYPES else None
+
+    def _on_table_changed(self) -> None:
+        table = self.current_table()
+        if table is None:
+            return
+        self.issue.blockSignals(True)
+        try:
+            self.issue.clear()
+            self.issue.addItems(TABLE_ISSUE_TYPES[table])
+        finally:
+            self.issue.blockSignals(False)
+        self.zones.reset()
         self.zones.set_issue(self.issue.currentText())
 
     def create_ticket(self) -> None:
         logger.info("Button pressed: Create Ticket (Game)")
         if self._busy:
+            return
+        table = self.current_table()
+        if table is None:
+            util.warning(self, "Ticket", "Select a valid table (1200, 1203, 1207, 1208, 1650 or 1655).")
             return
         issue_type = self.issue.currentText()
         description = issue_types.sensor_description(issue_type, self.zones.top(), self.zones.bottom())
