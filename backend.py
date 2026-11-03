@@ -1185,7 +1185,7 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
             case 9: #dice_recognition
                 payload["fields"].update({
                     "customfield_31580": {"id": "72883"},
-                    "customfield_64553": [{"id": "92019"}],
+                    "customfield_64553": [{"id": "92023"}],
                     "customfield_64556": [{"id": "92035"}],
                     "customfield_64745": {"id": "92258"},
                     "customfield_64769": [{"id": "92603"}],
