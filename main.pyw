@@ -1,5 +1,3 @@
-"""Ticket Factory — PyQt6 port of main.pyw (CustomTkinter). Run:  python pyqt6/main.pyw"""
-
 from __future__ import annotations
 
 import sys
@@ -377,6 +375,13 @@ def main() -> int:
     win = Window()
     win.show()
     log.info("UI initialized (PyQt6)")
+
+    try:
+        import pyi_splash
+        pyi_splash.close()
+    except ImportError:
+        pass
+
     return app.exec()
 
 

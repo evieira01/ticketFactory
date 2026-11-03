@@ -8,3 +8,4 @@ pillow
 pytesseract
 windnd
 PyQt6
+PyInstaller
