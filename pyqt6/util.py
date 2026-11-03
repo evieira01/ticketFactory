@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
@@ -627,7 +628,7 @@ class DropZone(QFrame):
 
 
 class ImagePicker(QWidget):
-    """Drop zone + read-only path list. Holds absolute image paths in ``paths``."""
+    """Drop zone + scrollable filename list with ✕ remove. Holds absolute paths in ``paths``."""
 
     def __init__(self, zone_height: int = 110, box_height: int = 90):
         super().__init__()
@@ -638,12 +639,22 @@ class ImagePicker(QWidget):
         self.zone = DropZone("Drop images here\nor click to browse", zone_height)
         self.zone.clicked.connect(self.browse)
         self.zone.files_dropped.connect(self.add_paths)
-        self.box = QPlainTextEdit()
-        self.box.setObjectName("paths")
-        self.box.setReadOnly(True)
-        self.box.setFixedHeight(box_height)
+
+        self.list_host = QScrollArea()
+        self.list_host.setObjectName("imageList")
+        self.list_host.setWidgetResizable(True)
+        self.list_host.setFrameShape(QFrame.Shape.NoFrame)
+        self.list_host.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list_host.setFixedHeight(box_height)
+        self.list_body = QWidget()
+        self.list_body.setObjectName("imageListBody")
+        self.list_lay = QVBoxLayout(self.list_body)
+        self.list_lay.setContentsMargins(0, 0, 0, 0)
+        self.list_lay.setSpacing(2)
+        self.list_host.setWidget(self.list_body)
+
         lay.addWidget(self.zone)
-        lay.addWidget(self.box)
+        lay.addWidget(self.list_host)
         self._refresh()
 
     def browse(self) -> None:
@@ -675,8 +686,36 @@ class ImagePicker(QWidget):
         self.paths.clear()
         self._refresh()
 
+    def _remove(self, path: str) -> None:
+        if path in self.paths:
+            self.paths.remove(path)
+            logger.info("Image removed: %s", path)
+            self._refresh()
+
     def _refresh(self) -> None:
-        self.box.setPlainText("\n".join(self.paths) if self.paths else "(no images)")
+        while self.list_lay.count():
+            item = self.list_lay.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        for path in self.paths:
+            row = QWidget()
+            row_lay = QHBoxLayout(row)
+            row_lay.setContentsMargins(0, 1, 0, 1)
+            row_lay.setSpacing(6)
+            name = QLabel(os.path.basename(path))
+            name.setToolTip(path)
+            name.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            x = QPushButton("✕")
+            x.setObjectName("imageRemove")
+            x.setFixedSize(22, 22)
+            x.setCursor(Qt.CursorShape.PointingHandCursor)
+            x.setToolTip("Remove")
+            x.clicked.connect(lambda _c=False, p=path: self._remove(p))
+            row_lay.addWidget(name, 1)
+            row_lay.addWidget(x, 0)
+            self.list_lay.addWidget(row)
+        self.list_lay.addStretch(1)
 
 
 class SensorZones(QWidget):

@@ -167,7 +167,17 @@ QLineEdit, QPlainTextEdit, QTextEdit {{
     padding: 4px 6px; color: {TEXT}; selection-background-color: {ACCENT};
 }}
 QLineEdit:disabled, QLineEdit:read-only {{ color: #9a9a9a; background-color: #2f3133; }}
-QPlainTextEdit#paths {{ font-family: Consolas; font-size: 9pt; }}
+/* Image file list — no framed box, just a scroll area on the page bg */
+QScrollArea#imageList {{
+    background: transparent; border: none;
+}}
+QScrollArea#imageList > QWidget > QWidget {{ background: transparent; }}
+QWidget#imageListBody {{ background: transparent; }}
+QPushButton#imageRemove {{
+    background-color: {DANGER}; color: #ffffff; border: none; border-radius: 4px;
+    padding: 0px; font-size: 11px; font-weight: 700;
+}}
+QPushButton#imageRemove:hover {{ background-color: {DANGER_HOVER}; }}
 QComboBox {{
     background-color: {ACCENT}; border: none; border-radius: 6px; padding: 5px 10px;
     color: #ffffff; min-height: 28px;
