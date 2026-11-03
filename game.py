@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QComboBox, QCompleter, QVBoxLayout
+from PyQt6.QtWidgets import QComboBox, QCompleter, QProgressBar, QVBoxLayout
 
 import backend  # noqa: E402
 
@@ -79,6 +79,18 @@ class GamePage(Page):
         self.status = label("", "small")
         self.status.hide()
         lay.addWidget(self.status)
+
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)       # indeterminate: bounces back and forth
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(8)
+        self.progress.hide()
+        lay.addWidget(self.progress)
+        lay.addSpacing(4)
+
+        self.status = label("", "small")
+        self.status.hide()
+        lay.addWidget(self.status)
         lay.addSpacing(4)
 
         self.create_btn = button("Create Ticket", self.create_ticket, "big", 160, 36)
@@ -86,6 +98,17 @@ class GamePage(Page):
         lay.addStretch(1)
         self.table.currentIndexChanged.connect(lambda _i: self._on_table_changed())
         self._on_table_changed()
+
+    def _update_status(self) -> None:
+        done = len(self._created) + len(self._failed)
+        total = done + len(self._queue) + (1 if self._running else 0)
+        if total == 0:
+            self.status.hide()
+            self.progress.hide()
+            return
+        self.status.setText(f"Creating tickets: {done}/{total} done")
+        self.status.show()
+        self.progress.show()
 
     def current_table(self) -> str | None:
         text = self.table.currentText().strip()
@@ -200,9 +223,10 @@ class GamePage(Page):
         )
 
     def _on_done(self, job: dict, rc: int) -> None:
-        self._running = False
+       self._running = False
         if rc == 0:
             self._created.append(job)
+            util.play_sound()
         else:
             self._failed.append((job, rc))
         if self._queue:
@@ -225,10 +249,11 @@ class GamePage(Page):
         created, failed = self._created, self._failed
         self._created, self._failed = [], []
         self.status.hide()
+        self.status.hide()
+        self.progress.hide()
         logger.info("Batch finished: %d created, %d failed", len(created), len(failed))
 
         if not failed:
-            util.play_sound()
             util.show_tickets_created_popup()
             return
 
