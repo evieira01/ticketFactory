@@ -64,8 +64,8 @@ class GamePage(Page):
         issue_type = self.issue.currentText()
         description = issue_types.sensor_description(issue_type, self.zones.top(), self.zones.bottom())
         if description is None:
-            util.error(self, "Ticket", "Select the required sensor zones.")
-            return
+            logger.info("No sensor zones selected; creating ticket without a description")
+            description = ""
         images = list(self.images.paths)
 
         # Start/end time come from the two timestamped screenshots
