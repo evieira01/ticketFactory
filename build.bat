@@ -9,12 +9,6 @@ echo Using: %PY%
 echo Building TicketFactory from main.pyw ...
 echo.
 
-"%PY%" -m PyInstaller --noconfirm --onefile --windowed --name "TicketFactory" ^
-  --icon="myicon.ico" ^
-  --add-data "myicon.ico;." ^
-  --add-data "vendor\Tesseract-OCR;Tesseract-OCR" ^
-  --splash "splash.png" ^
-  --paths "." ^
-  main.pyw
+"%PY%" -m PyInstaller --noconfirm --clean TicketFactory.spec
 
 exit /b %ERRORLEVEL%

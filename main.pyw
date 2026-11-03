@@ -3,12 +3,27 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+try:
+    import pyi_splash
+except ImportError:
+    pyi_splash = None
+
+
+def splash_text(msg: str) -> None:
+    if pyi_splash:
+        try:
+            pyi_splash.update_text(msg)
+        except Exception:  # noqa: BLE001  (splash may already be closed)
+            pass
+
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import logger  # noqa: E402,F401  (parent repo: configures logging into Documents/factory)
+splash_text("Starting logger...")
+import logger  # noqa: E402,F401
 import logging  # noqa: E402
 
+splash_text("Loading Qt...")
 from PyQt6.QtCore import Qt, QTimer  # noqa: E402
 from PyQt6.QtGui import QAction, QFont, QIcon, QKeySequence, QShortcut  # noqa: E402
 from PyQt6.QtWidgets import (  # noqa: E402
@@ -24,9 +39,13 @@ from PyQt6.QtWidgets import (  # noqa: E402
     QWidget,
 )
 
+splash_text("Loading backend...")
 import backend  # noqa: E402
+
+splash_text("Connecting extension bridge...")
 import extension_bridge  # noqa: E402
 
+splash_text("Loading interface modules...")
 import theme  # noqa: E402
 import util  # noqa: E402
 from description_copy import DescriptionCopyPage  # noqa: E402
@@ -243,7 +262,7 @@ class Window(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Ticket Factory")
-        icon_path = Path(__file__).resolve().parent.parent / "myicon.ico"
+        icon_path = Path(__file__).resolve().parent / "myicon.ico"
         if icon_path.is_file():
             self.setWindowIcon(QIcon(str(icon_path)))
         util.set_main_window(self)
@@ -251,6 +270,7 @@ class Window(QMainWindow):
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
 
+        splash_text("Building pages...")
         self.menu = MenuPage()
         self.maintenance = MaintenancePage()
         self.payouts = PayoutsPage()
@@ -304,6 +324,7 @@ class Window(QMainWindow):
         self._presence.timeout.connect(self._presence_tick)
         self._presence.start()
 
+        splash_text("Starting extension listener...")
         self.signals.start_extension_inbox_poller()
         self.show_menu()
 
@@ -361,6 +382,7 @@ class Window(QMainWindow):
 
 
 def main() -> int:
+    splash_text("Applying theme...")
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setFont(QFont(theme.FONT_FAMILY, 10))
@@ -368,19 +390,17 @@ def main() -> int:
     app.setStyleSheet(theme.APP_STYLESHEET)
     util.init_ui_bus()
 
-    icon_path = Path(__file__).resolve().parent.parent / "myicon.ico"
+    icon_path = Path(__file__).resolve().parent / "myicon.ico"
     if icon_path.is_file():
         app.setWindowIcon(QIcon(str(icon_path)))
 
+    splash_text("Starting Ticket Factory...")
     win = Window()
     win.show()
     log.info("UI initialized (PyQt6)")
 
-    try:
-        import pyi_splash
+    if pyi_splash:
         pyi_splash.close()
-    except ImportError:
-        pass
 
     return app.exec()
 
