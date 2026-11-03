@@ -26,6 +26,10 @@ GAME_ISSUE_IDS = {
     "Puck not delivered to GH": 4,
     "Elevator stopped working": 5,
     "Puck landed at an angle": 6,
+    "Dice on edge": 8,
+    "Dice recognition": 9,
+    "Dice jumped out of shaker": 10,
+
 }
 
 # Bacbo / Bacbo Lightning (Game Type contains "bacbo")
@@ -33,7 +37,7 @@ BACBO_ISSUE_TYPES = [
     "Dice on edge",
     "Dice recognition",
     "Dice jumped out of shaker",
-    "Shaker issue",
+    #"Shaker issue",
 ]
 
 # Balloon Race / Mega Ball

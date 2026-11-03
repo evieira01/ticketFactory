@@ -1182,7 +1182,7 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                     "customfield_64750": {"id": "92417"}, #What happened with pachinko? -> angle
                     "customfield_64773": [{"id": "92641"}], #Affected component -> puck
                 })
-            case "dice_recognition":
+            case 9: #dice_recognition
                 payload["fields"].update({
                     "customfield_31580": {"id": "72883"},
                     "customfield_64553": [{"id": "92019"}],
@@ -1190,7 +1190,7 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                     "customfield_64745": {"id": "92258"},
                     "customfield_64769": [{"id": "92603"}],
                 })
-            case "dice_jumped":
+            case 10: #dice_jumped
                 payload["fields"].update({
                     "customfield_31580": {"id": "72883"},
                     "customfield_64553": [{"id": "92019"}],
@@ -1253,9 +1253,9 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                     "customfield_64746": {"id": "92379"},
                     "customfield_64763": [{"id": "92514"}],
                 })
-            case "dice_on_edge":
+            case 8: #dice on edge
                 payload["fields"].update({
-                    "customfield_31580": {"id": "72883"},
+                    "customfield_31580": {"id": "72883"}, 
                     "customfield_64553": [{"id": "92019"}],
                     "customfield_64745": {"id": "92254"},
                     "customfield_64769": [{"id": "92604"}],
