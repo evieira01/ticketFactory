@@ -3,3 +3,5 @@ __pycache__/
 /build/
 TicketFactory.spec
 test.py
+pyqt6\venv
+.venv
