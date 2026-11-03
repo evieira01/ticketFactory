@@ -7,3 +7,4 @@ openpyxl
 pillow
 pytesseract
 windnd
+PyQt6

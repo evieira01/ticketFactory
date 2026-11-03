@@ -1,6 +1,6 @@
 """Description copy screen: Incident / Shuffle issues / Custom (click a button = copy text).
 
-The built-in message dictionaries are read straight from ../descriptioncopy.py (parsed with ``ast``
+The built-in message dictionaries are read straight from ../descriptioncopy.py (parsed with ``ast`` -> changed to descriptioncopy.py after migration to QT
 so the PyQt port does not need customtkinter), and the Custom tab uses the same JSON file.
 """
 
@@ -46,7 +46,7 @@ _COPIED_QSS = (
 
 def _load_constants() -> tuple[dict, dict, int]:
     """Read CATEGORY1_MESSAGES / CATEGORY2_MESSAGES / _CUSTOM_LIMIT from descriptioncopy.py."""
-    src_path = Path(__file__).resolve().parent.parent / "descriptioncopy.py"
+    src_path = Path(__file__).resolve().parent / "descriptioncopy.py"
     found: dict = {}
     try:
         tree = ast.parse(src_path.read_text(encoding="utf-8"))

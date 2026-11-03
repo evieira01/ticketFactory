@@ -3,7 +3,7 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 
 set "VENV_PY=%~dp0.venv\Scripts\python.exe"
-set "APP=%~dp0pyqt6\main.pyw"
+set "APP=%~dp0main.pyw"
 
 if not exist "%VENV_PY%" (
   echo No venv found at "%~dp0.venv"
