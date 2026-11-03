@@ -88,11 +88,6 @@ class GamePage(Page):
         lay.addWidget(self.progress)
         lay.addSpacing(4)
 
-        self.status = label("", "small")
-        self.status.hide()
-        lay.addWidget(self.status)
-        lay.addSpacing(4)
-
         self.create_btn = button("Create Ticket", self.create_ticket, "big", 160, 36)
         lay.addWidget(self.create_btn, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addStretch(1)
@@ -223,7 +218,7 @@ class GamePage(Page):
         )
 
     def _on_done(self, job: dict, rc: int) -> None:
-       self._running = False
+        self._running = False
         if rc == 0:
             self._created.append(job)
             util.play_sound()
@@ -235,20 +230,10 @@ class GamePage(Page):
         else:
             self._finish_batch()
 
-    def _update_status(self) -> None:
-        done = len(self._created) + len(self._failed)
-        total = done + len(self._queue) + (1 if self._running else 0)
-        if total == 0:
-            self.status.hide()
-            return
-        self.status.setText(f"Creating tickets: {done}/{total} done")
-        self.status.show()
-
     # ---------------- summary ---------------- #
     def _finish_batch(self) -> None:
         created, failed = self._created, self._failed
         self._created, self._failed = [], []
-        self.status.hide()
         self.status.hide()
         self.progress.hide()
         logger.info("Batch finished: %d created, %d failed", len(created), len(failed))
@@ -265,37 +250,3 @@ class GamePage(Page):
             util.show_jira_timeout_popup(tables, on_retry=retry)
         else:
             util.show_ticket_bad_request_popup(tables, on_retry=retry)
-
-        def work():
-            try:
-                import ImageRecognition  # noqa: E402  (parent repo; needs pytesseract)
-
-                timestamp = ImageRecognition.run(images[0])
-            except Exception:  # noqa: BLE001
-                logger.exception("ImageRecognition failed; creating ticket without timestamp")
-                timestamp = ""
-            return backend.gameIssue(
-                GAME_TABLE, start_time, end_time, Path(images[0]).stem,
-                issue_types.GAME_ISSUE_IDS[issue_type], timestamp, images, description=description,
-            )
-
-        def finish(rc):
-            try:
-                if rc == 0:
-                    self.issue.setCurrentIndex(0)
-                    self.zones.reset()
-                    self.images.clear()
-                    util.play_sound()
-                    util.show_tickets_created_popup()
-                elif rc == -2:
-                    util.play_nudge_sound()
-                    util.show_jira_timeout_popup([GAME_TABLE], on_retry=lambda *_: self.create_ticket())
-                else:
-                    util.play_nudge_sound()
-                    util.show_ticket_bad_request_popup([GAME_TABLE], on_retry=lambda *_: self.create_ticket())
-            finally:
-                util.hide_creating_overlay(force=True)
-                self._busy = False
-                self.create_btn.setEnabled(True)
-
-        run_job(work, finish, lambda _e: finish(-1))
