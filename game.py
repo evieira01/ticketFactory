@@ -16,7 +16,8 @@ import backend  # noqa: E402
 
 import issue_types  # noqa: E402
 import util  # noqa: E402
-from util import ImagePicker, Page, SensorZones, bold, button, make_header, run_job  # noqa: E402
+from util import ImagePicker, Page, SensorZones, bold, button, label, make_header, run_job  # noqa: E402
+from collections import deque
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,10 @@ TABLE_ISSUE_TYPES = {
 class GamePage(Page):
     def __init__(self):
         super().__init__(GAME_SIZE)
-        self._busy = False
+        self._queue: deque[dict] = deque()
+        self._running = False
+        self._created: list[dict] = []
+        self._failed: list[tuple[dict, int]] = []
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 12, 16, 12)
@@ -72,6 +76,11 @@ class GamePage(Page):
         lay.addWidget(self.images)
         lay.addSpacing(4)
 
+        self.status = label("", "small")
+        self.status.hide()
+        lay.addWidget(self.status)
+        lay.addSpacing(4)
+
         self.create_btn = button("Create Ticket", self.create_ticket, "big", 160, 36)
         lay.addWidget(self.create_btn, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addStretch(1)
@@ -97,8 +106,6 @@ class GamePage(Page):
 
     def create_ticket(self) -> None:
         logger.info("Button pressed: Create Ticket (Game)")
-        if self._busy:
-            return
         table = self.current_table()
         if table is None:
             util.warning(self, "Ticket", "Select a valid table (1200, 1203, 1207, 1208, 1650 or 1655).")
@@ -141,9 +148,98 @@ class GamePage(Page):
                 images.insert(0, images.pop(i))
                 break
 
-        self._busy = True
-        self.create_btn.setEnabled(False)
-        util.show_creating_overlay()
+        job = {
+            "table": table,
+            "issue_type": issue_type,
+            "issue_id": issue_types.GAME_ISSUE_IDS[issue_type],
+            "description": description,
+            "start": start_time,
+            "end": end_time,
+            "images": images,
+        }
+
+        # Form is free for the next ticket right away
+        self.issue.setCurrentIndex(0)
+        self.zones.reset()
+        self.images.clear()
+
+        self._enqueue(job)
+
+    # ---------------- queue ---------------- #
+    def _enqueue(self, job: dict) -> None:
+        self._queue.append(job)
+        logger.info("Queued ticket for table %s (%d waiting)", job["table"], len(self._queue))
+        self._update_status()
+        self._pump()
+
+    def _pump(self) -> None:
+        if self._running or not self._queue:
+            return
+        job = self._queue.popleft()
+        self._running = True
+        self._update_status()
+        run_job(
+            lambda: self._execute(job),
+            lambda rc, j=job: self._on_done(j, rc),
+            lambda _e, j=job: self._on_done(j, -1),
+        )
+
+    @staticmethod
+    def _execute(job: dict) -> int:
+        """Runs in the worker thread. Uses only the job snapshot, never widgets."""
+        images = job["images"]
+        try:
+            import ImageRecognition  # noqa: E402
+            timestamp = ImageRecognition.run(images[0])
+        except Exception:  # noqa: BLE001
+            logger.exception("ImageRecognition failed; creating ticket without timestamp")
+            timestamp = ""
+        return backend.gameIssue(
+            job["table"], job["start"], job["end"], Path(images[0]).stem,
+            job["issue_id"], timestamp, images, description=job["description"],
+        )
+
+    def _on_done(self, job: dict, rc: int) -> None:
+        self._running = False
+        if rc == 0:
+            self._created.append(job)
+        else:
+            self._failed.append((job, rc))
+        if self._queue:
+            self._update_status()
+            self._pump()
+        else:
+            self._finish_batch()
+
+    def _update_status(self) -> None:
+        done = len(self._created) + len(self._failed)
+        total = done + len(self._queue) + (1 if self._running else 0)
+        if total == 0:
+            self.status.hide()
+            return
+        self.status.setText(f"Creating tickets: {done}/{total} done")
+        self.status.show()
+
+    # ---------------- summary ---------------- #
+    def _finish_batch(self) -> None:
+        created, failed = self._created, self._failed
+        self._created, self._failed = [], []
+        self.status.hide()
+        logger.info("Batch finished: %d created, %d failed", len(created), len(failed))
+
+        if not failed:
+            util.play_sound()
+            util.show_tickets_created_popup()
+            return
+
+        util.play_nudge_sound()
+        tables = sorted({j["table"] for j, _ in failed})
+        failed_jobs = [j for j, _ in failed]
+        retry = lambda *_: [self._enqueue(j) for j in failed_jobs]
+        if all(rc == -2 for _, rc in failed):
+            util.show_jira_timeout_popup(tables, on_retry=retry)
+        else:
+            util.show_ticket_bad_request_popup(tables, on_retry=retry)
 
         def work():
             try:
