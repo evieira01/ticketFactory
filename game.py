@@ -74,14 +74,18 @@ class GamePage(Page):
             t = util.parse_time_from_filename(image)
             if t:
                 timed.append((t, image))
-        if len(timed) != 2:
-            logger.warning("Expected 2 images with a timestamp in the name, found %d: %s",
+        timed.sort()
+        if len(timed) < 2:
+            logger.warning("Need at least 2 images with a timestamp in the name, found %d: %s",
                            len(timed), [Path(i).name for i in images])
             util.warning(self, "Ticket",
-                         "Add exactly 2 images with a timestamp in the file name "
+                         "Add at least 2 images with a timestamp in the file name "
                          "(e.g. 2026-01-31_12-30-45).")
             return
-        timed.sort()
+        if len(timed) > 2:
+            logger.info("%d timestamped images found; using the 2 earliest for downtime, "
+                        "the rest are only uploaded: %s",
+                        len(timed), [Path(img).name for _, img in timed[2:]])
         start_time = timed[0][0].strftime("%Y-%m-%d %H:%M")
         end_time = timed[1][0].strftime("%Y-%m-%d %H:%M")
         if not util.valid_time_range(self, start_time, end_time):
