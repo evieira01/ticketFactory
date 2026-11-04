@@ -4,18 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-# Crazy Pachinko
-GAME_ISSUE_TYPES = [
-    "Sensor malfunction TOP",
-    "Sensor malfunction BOTTOM",
-    "Sensor malfunction BOTH",
-    "Puck stuck",
-    "Puck fell",
-    "Puck not delivered to GH",
-    "Elevator stopped working",
-    "Puck landed at an angle",
-]
-
+#ISSUE IDS------------------------------------------------------
 # Backend issue IDs are independent of the order shown in the menu.
 GAME_ISSUE_IDS = {
     "Sensor malfunction TOP": 0,
@@ -29,22 +18,35 @@ GAME_ISSUE_IDS = {
     "Dice on edge": 8,
     "Dice recognition": 9,
     "Dice jumped out of shaker": 10,
-
+    "Balls not floating": 11,
+    "No ball at the top": 12,
+    "Ball fell back into the bulb": 13,
 }
 
-# Bacbo / Bacbo Lightning (Game Type contains "bacbo")
+#ISSUE NAMES------------------------------------------------------
+# Crazy Pachinko
+GAME_ISSUE_TYPES = [
+    "Sensor malfunction TOP",
+    "Sensor malfunction BOTTOM",
+    "Sensor malfunction BOTH",
+    "Puck stuck",
+    "Puck fell",
+    "Puck not delivered to GH",
+    "Elevator stopped working",
+    "Puck landed at an angle",
+]
+# Bacbo
 BACBO_ISSUE_TYPES = [
     "Dice on edge",
     "Dice recognition",
     "Dice jumped out of shaker",
     #"Shaker issue",
 ]
-
 # Balloon Race / Mega Ball
 BALL_GAME_ISSUE_TYPES = [
     "Ball fell back into the bulb",
     "Balls not floating",
-    "Ball stuck in valve",
+    "No ball at the top",
 ]
 
 STANDARD_ROULETTE_ISSUE_TYPES = [

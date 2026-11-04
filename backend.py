@@ -1199,59 +1199,26 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                     "customfield_64745": {"id": "92252"},
                     "customfield_64769": [{"id": "92604"}],
                 })
-            case "shaker_issue":
-                if not shakers or any(n not in (1, 2, 3, 4) for n in shakers):
-                    logger.error("Invalid shaker numbers: %s", shakers)
-                    return -1
-                payload["fields"].update({
-                    "customfield_31580": {"id": "72883"},
-                    "customfield_64553": [{"id": "92019"}],
-                    "customfield_64555": [{"id": "92029"}, {"id": "92030"}],
-                    "customfield_64556": [{"id": "92035"}],
-                    "customfield_64745": {"id": "92373"},
-                    "customfield_64769": [{"id": "92602"}],
-                    "customfield_66042": [{"id": str(94363 + n)} for n in shakers],
-                })
-            case "balls_not_floating" | "balls_not_floating_undo":
+            case 11: #balls_not_floating
                 payload["fields"].update({
                     "customfield_31580": {"id": "72875"},
-                    "customfield_64243": {"id": "91586" if issue_type == "balls_not_floating_undo" else "91584"},
+                    "customfield_64243": {"id": "91586"},
                     "customfield_64746": {"id": "92384"},
                     "customfield_64763": [{"id": "92514"}],
+                    "description": "Video turned off, balls were mixed, video turned back on. Game resumed.",
                 })
-                if issue_type == "balls_not_floating_undo":
-                    payload["fields"]["customfield_64854"] = [{"id": "92295"}]
-            case "ball_stuck_valve":
+            case 12: #No ball at top
                 payload["fields"].update({
-                    "customfield_31580": {"id": "72875"},
-                    "customfield_64746": {"id": "111861"},
-                    "customfield_64763": [{"id": "92514"}],
-                    "customfield_64854": [{"id": "92295"}],
+                    "customfield_31580": {"id": "72875"}, # Game incidentRequired -> Bingo Games
+                    "customfield_64746": {"id": "92396"},  # What happened with Bingo Games? -> No ball at the top
+                    "description": "No ball reached top valve. SSS resumed the game.",
                 })
-            case "roulette_wrong_number":
+            case 13: #ball fell back into the bulb
                 payload["fields"].update({
-                    "customfield_31580": {"id": "72890"},
-                    "customfield_64243": {"id": "91587"},
-                    "customfield_64741": {"id": "92204"},
-                    "customfield_64766": [{"id": "92560"}],
-                    "customfield_18140": [{"id": "18860"}],
-                })
-            case "roulette_launch" | "roulette_sensor":
-                payload["fields"].update({
-                    "customfield_31580": {"id": "72890"},
-                    "customfield_64741": {"id": "92198"},
-                    "customfield_64766": [{"id": "92550" if issue_type == "roulette_launch" else "92555"}],
-                })
-                if issue_type == "roulette_launch":
-                    payload["fields"]["customfield_18312"] = {"id": "19560"}
-                else:
-                    payload["fields"]["customfield_18316"] = {"id": "19568"}
-            case "ball_fell_into_bulb" | "ball_fell_into_bulb_resolved":
-                payload["fields"].update({
-                    "customfield_31580": {"id": "72875"},
-                    "customfield_64243": {"id": "91586" if issue_type == "ball_fell_into_bulb_resolved" else "91584"},
-                    "customfield_64746": {"id": "92379"},
-                    "customfield_64763": [{"id": "92514"}],
+                    "customfield_31580": {"id": "72875"},  # Game incidentRequired -> Bingo Games
+                    "customfield_64746": {"id": "92379"},  # What happened with Bingo Games?Required -> Ball fell back in to the BULB
+                    "customfield_64243": {"id": "91584"},  # Game ResolutionRequired -> Cancelled
+                    "description": "One ball reached the top valve but fell back into the bulb. The game was cancelled.",
                 })
             case 8: #dice on edge
                 payload["fields"].update({
