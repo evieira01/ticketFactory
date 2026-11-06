@@ -349,18 +349,18 @@ def _run_parallel_table_jobs(job_specs: list, on_table_done=None) -> dict:
     on_table_done: optional callback(table_num: str, rc: int) after each job finishes.
     Returns {"errors": [table_nums], "timeouts": [table_nums]}.
     """
-    results: dict[str, int] = {}
+    results: dict[int, int] = {}
     results_lock = threading.Lock()
-    threads: list[tuple[threading.Thread, str]] = []
+    threads: list[tuple[threading.Thread, str, int]] = []
 
-    for table_num, fn, args, kwargs in job_specs:
-        def run(tnum=table_num, func=fn, a=args, kw=kwargs):
+    for index, (table_num, fn, args, kwargs) in enumerate(job_specs):
+        def run(tnum=table_num, func=fn, a=args, kw=kwargs, job_index=index):
             rc = func(*a, **kw)
             if rc is None:
                 rc = -1
             rc = int(rc)
             with results_lock:
-                results[str(tnum)] = rc
+                results[job_index] = rc
             if on_table_done is not None:
                 try:
                     on_table_done(str(tnum), rc)
@@ -368,12 +368,12 @@ def _run_parallel_table_jobs(job_specs: list, on_table_done=None) -> dict:
                     logger.error("on_table_done failed for %s: %s", tnum, e)
 
         thread = threading.Thread(target=run, daemon=True)
-        threads.append((thread, str(table_num)))
+        threads.append((thread, str(table_num), index))
         thread.start()
 
     errors: list[str] = []
     timeouts: list[str] = []
-    for thread, table_num in threads:
+    for thread, table_num, index in threads:
         thread.join(timeout=_TABLE_JOB_JOIN_TIMEOUT_S)
         if thread.is_alive():
             logger.error(
@@ -383,7 +383,7 @@ def _run_parallel_table_jobs(job_specs: list, on_table_done=None) -> dict:
             )
             timeouts.append(table_num)
             continue
-        rc = results.get(table_num, -1)
+        rc = results.get(index, -1)
         if rc == -2:
             timeouts.append(table_num)
         elif rc != 0:

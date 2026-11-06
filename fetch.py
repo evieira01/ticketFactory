@@ -291,7 +291,7 @@ def fetchTables(studioList: list, pat: str) -> int:
 
 
 def find_table_on_demand(studio_keys: list[str], table_number: str, pat: str) -> tuple | None:
-    """Discover the table's floor in the selected studios, then verify the exact floor/table pair."""
+    """Look up one table in the selected studios and extract its fields from the response."""
     number = str(table_number).strip()
     keys = sorted(set(str(key).strip() for key in studio_keys))
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", number):
@@ -320,16 +320,8 @@ def find_table_on_demand(studio_keys: list[str], table_number: str, pat: str) ->
     floor = get_attr_by_id(candidate.get("attributes") or [], FLOOR_ID, use_key=True)
     if not re.fullmatch(r"BODATA-[0-9]+", floor or ""):
         raise ValueError(f"Table {number} has no valid floor code")
-    query = f'"Floor Code" IN ("{floor}") AND {table_filter} AND {studio_filter}'
-    verified = _fetch_all_iql_objects(pat, query, True, 100, deadline=deadline)
-    if verified is None:
-        raise RuntimeError("Jira floor verification failed")
-    verified = [obj for obj in verified if matching(obj)
-                and get_attr_by_id(obj.get("attributes") or [], FLOOR_ID, use_key=True) == floor
-                and obj.get("objectKey") == candidate.get("objectKey")]
-    if len(verified) != 1:
-        raise ValueError(f"Could not uniquely verify table {number} on floor {floor}")
-    obj = verified[0]; attrs = obj.get("attributes") or []
+    obj = candidate
+    attrs = obj.get("attributes") or []
     key = str(obj.get("objectKey") or "").strip()
     if not re.fullmatch(r"BODATA-[0-9]+", key):
         raise ValueError(f"Table {number} has no valid object key")

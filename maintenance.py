@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -15,6 +16,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLineEdit,
     QListWidget,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
@@ -92,6 +94,23 @@ class TableList(QWidget):
     def tables(self) -> list[str]:
         return [self.list.item(i).text() for i in range(self.list.count())]
 
+    def remove_one(self, table) -> None:
+        for index in range(self.list.count()):
+            if self.list.item(index).text() == str(table):
+                self.list.takeItem(index)
+                return
+
+    def remove_duplicates(self) -> None:
+        seen = set()
+        index = 0
+        while index < self.list.count():
+            value = self.list.item(index).text()
+            if value in seen:
+                self.list.takeItem(index)
+            else:
+                seen.add(value)
+                index += 1
+
     def remove(self, tables) -> None:
         drop = {str(t) for t in tables}
         for i in range(self.list.count() - 1, -1, -1):
@@ -112,6 +131,28 @@ def _resolve_tables(tables):
             current_table = -1
         (missing if current_table == -1 else valid).append(t)
     return valid, missing
+
+
+def _ask_duplicate_tables(parent, tables):
+    counts = Counter(tables)
+    duplicates = list(dict.fromkeys(table for table in tables if counts[table] > 1))
+    if not duplicates:
+        return "yes"
+    dialog = QMessageBox(parent)
+    dialog.setWindowTitle("Duplicate tables")
+    dialog.setIcon(QMessageBox.Icon.Question)
+    dialog.setText("These tables appear more than once:\n" + ", ".join(duplicates) + "\n\nProceed anyway?")
+    yes = dialog.addButton("Yes", QMessageBox.ButtonRole.AcceptRole)
+    remove = dialog.addButton("Remove duplicates", QMessageBox.ButtonRole.ActionRole)
+    no = dialog.addButton("No", QMessageBox.ButtonRole.RejectRole)
+    dialog.setDefaultButton(no)
+    dialog.setEscapeButton(no)
+    dialog.exec()
+    if dialog.clickedButton() is yes:
+        return "yes"
+    if dialog.clickedButton() is remove:
+        return "remove"
+    return "no"
 
 
 class MaintenancePage(Page):
@@ -175,13 +216,21 @@ class MaintenancePage(Page):
             logger.info("Button pressed: %s", name)
         else:
             logger.info("Retry pressed: %s (tables=%s)", name, tables_override)
-        if not self._begin(name):
+        if self._busy:
             return
         tables = list(tables_override) if tables_override is not None else table_list.tables()
+        choice = _ask_duplicate_tables(self, tables)
+        if choice == "no":
+            return
+        if choice == "remove":
+            tables = list(dict.fromkeys(tables))
+            table_list.remove_duplicates()
+        if not self._begin(name):
+            return
 
         def on_table_done(table_num, rc):
             if rc == 0:
-                run_on_ui(lambda: table_list.remove([table_num]))
+                run_on_ui(lambda t=table_num: table_list.remove_one(t))
 
         def work():
             valid, missing = _resolve_tables(tables)
@@ -211,9 +260,14 @@ class MaintenancePage(Page):
     def _finish_batch(self, valid, missing, result, table_list, sticky, retry) -> None:
         errors = list(result.get("errors") or [])
         timeouts = list(result.get("timeouts") or [])
-        failed_set = set(errors) | set(timeouts)
-        succeeded = [t for t in valid if str(t) not in failed_set and t not in failed_set]
-        table_list.remove(succeeded)
+        failed_counts = Counter(str(t) for t in errors + timeouts)
+        succeeded = []
+        for table in valid:
+            key = str(table)
+            if failed_counts[key]:
+                failed_counts[key] -= 1
+            else:
+                succeeded.append(table)
 
         if sticky and succeeded:
             message = sticky(succeeded)
