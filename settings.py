@@ -14,8 +14,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
+    QLabel,
+    QRadioButton,
     QDialog,
     QHBoxLayout,
     QLineEdit,
@@ -34,7 +38,7 @@ from util import Page, bold, button, label, make_header, run_job  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-SETTINGS_SIZE = (440, 520)
+SETTINGS_SIZE = (440, 380)
 _FETCH_WARNING = "Note: if tables update takes more than 1min 30s, Jira might be experiencing issues."
 
 
@@ -166,8 +170,9 @@ class LocationsPanel(QWidget):
 
     busy_changed = pyqtSignal(bool)
     locations_changed = pyqtSignal()
+    settings_requested = pyqtSignal()
 
-    def __init__(self, wrap: int = 350):
+    def __init__(self, wrap: int = 350, show_settings: bool = False):
         super().__init__()
         self._busy = False
         self._started_at = None
@@ -196,6 +201,12 @@ class LocationsPanel(QWidget):
         row.addWidget(self.select_btn)
         row.addSpacing(8)
         row.addWidget(self.update_btn)
+        if show_settings:
+            row.addSpacing(8)
+            self.settings_btn = button("⚙", self.settings_requested.emit, "menuAction", 32, 28)
+            self.settings_btn.setToolTip("Settings")
+            self.settings_btn.setAccessibleName("Settings")
+            row.addWidget(self.settings_btn)
         row.addStretch(1)
         lay.addLayout(row)
 
@@ -224,8 +235,11 @@ class LocationsPanel(QWidget):
             self.summary.setText("Location(s) selected: " + ", ".join(x["name"] for x in locs))
         else:
             self.summary.setText("Location(s) selected: none")
-        ts = fetch.format_tables_csv_mtime()
-        self.last_update.setText(f"Last update: {ts}" if ts else "Last update: —")
+        if backend.load_table_fetch_mode() == "on_demand":
+            self.last_update.setText("Tables: On Demand (experimental)")
+        else:
+            ts = fetch.format_tables_csv_mtime()
+            self.last_update.setText(f"Last update: {ts}" if ts else "Last update: —")
 
     @property
     def busy(self) -> bool:
@@ -271,6 +285,9 @@ class LocationsPanel(QWidget):
                                        "Close the tables.csv file if open")
 
     def update_tables(self) -> None:
+        if backend.load_table_fetch_mode() == "on_demand":
+            util.info(self, "Tables", "On Demand looks up tables as needed; no table download is required.")
+            return
         if self._busy:
             return
         pat = backend.getPAT()
@@ -335,15 +352,14 @@ class LocationsPanel(QWidget):
                 backend.reset_local_timezone_cache()
             except Exception:  # noqa: BLE001
                 pass
-            if picked:
+            if picked and backend.load_table_fetch_mode() == "download_all":
                 self.update_tables()
 
 
 class SettingsPage(Page):
-    """Studio location + update tables + PAT, usable from a menu."""
+    """Application settings available from the main menu."""
 
-    pat_status_changed = pyqtSignal(str)
-    locations_changed = pyqtSignal()
+    table_fetch_mode_changed = pyqtSignal()
 
     def __init__(self):
         super().__init__(SETTINGS_SIZE)
@@ -352,19 +368,58 @@ class SettingsPage(Page):
         lay.addWidget(make_header("Settings", button("Back", self.go_back.emit, width=80)))
         lay.addSpacing(10)
 
-        self.locations = LocationsPanel(wrap=380)
-        self.locations.locations_changed.connect(self.locations_changed.emit)
-        lay.addWidget(bold("Studio location"))
-        lay.addSpacing(4)
-        lay.addWidget(self.locations)
-        lay.addSpacing(24)
-
-        self.pat = PatSection()
-        self.pat.status_changed.connect(self.pat_status_changed.emit)
-        lay.addWidget(self.pat)
+        lay.addWidget(bold("Pachinko"))
+        lay.addWidget(label("Sensor malfunction description:"))
+        self.pachinko_modes = QButtonGroup(self)
+        choices = (("zones", "Zones"), ("description", "Description"), ("none", ""))
+        selected = backend.load_pachinko_description_mode()
+        row = QHBoxLayout()
+        row.setSpacing(24)
+        for mode, title in choices:
+            choice = QRadioButton(title)
+            choice.setStyleSheet("QRadioButton { spacing: 3px; }")
+            choice.setProperty("pachinko_mode", mode)
+            choice.setChecked(mode == selected)
+            self.pachinko_modes.addButton(choice)
+            choice.toggled.connect(lambda checked, value=mode: backend.save_pachinko_description_mode(value) if checked else None)
+            if mode == "none":
+                choice.setToolTip("Do nothing")
+                choice.setAccessibleName("Do nothing")
+                choice.setFixedWidth(16)
+                picture_option = QWidget()
+                picture_row = QHBoxLayout(picture_option)
+                picture_row.setContentsMargins(0, 0, 0, 0)
+                picture_row.setSpacing(4)
+                picture_row.addWidget(choice)
+                picture = QLabel()
+                picture.setToolTip("Do nothing")
+                root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+                image = QPixmap(str(root / "assets" / "pachinko-do-nothing.jpg"))
+                if not image.isNull():
+                    picture.setPixmap(image.scaled(48, 48, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                picture_row.addWidget(picture)
+                row.addWidget(picture_option)
+            else:
+                row.addWidget(choice)
+        row.addStretch(1)
+        lay.addLayout(row)
+        lay.addSpacing(20)
+        lay.addWidget(bold("Table Fetch Mode"))
+        self.table_fetch_modes = QButtonGroup(self)
+        fetch_row = QHBoxLayout()
+        for mode, title in (("download_all", "Download all"), ("on_demand", "On Demand (experimental)")):
+            option = QRadioButton(title)
+            option.setStyleSheet("QRadioButton { spacing: 3px; }")
+            option.setProperty("table_fetch_mode", mode)
+            option.setChecked(backend.load_table_fetch_mode() == mode)
+            self.table_fetch_modes.addButton(option)
+            option.toggled.connect(lambda checked, value=mode: self._set_table_fetch_mode(value) if checked else None)
+            fetch_row.addWidget(option)
+        fetch_row.addStretch(1)
+        lay.addLayout(fetch_row)
         lay.addStretch(1)
 
-    def on_show(self) -> None:
-        super().on_show()
-        self.locations.refresh()
-        self.pat.reload()
+
+    def _set_table_fetch_mode(self, mode: str) -> None:
+        backend.save_table_fetch_mode(mode)
+        self.table_fetch_mode_changed.emit()

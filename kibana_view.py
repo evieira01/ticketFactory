@@ -292,20 +292,18 @@ class KibanaPage(Page):
         if not events:
             util.error(self, "Kibana", "Select at least one event type.")
             return
-        table_id = backend.getTableInsightId(table_num)
-        if not table_id:
-            util.error(self, "Kibana",
-                       f"Table {table_num} not found in tables.csv, or it has no ID.\n"
-                       "Select locations and run Update on the main menu first.")
-            return
         start_iso, end_is_now, end_iso, err = self._parse_time_range()
         if err:
             util.error(self, "Kibana", err)
             return
-        url = _build_discover_url(start_iso, end_is_now, end_iso, _build_open_close_kql(table_id, events))
-        logger.info("Opening Kibana Open/Close discover for table %s (id=%s) events=%s",
-                    table_num, table_id, ",".join(events))
-        webbrowser.open_new_tab(url)
+        def open_result(table_id):
+            if not table_id:
+                util.error(self, "Kibana", f"Table {table_num} was not found or has no ID.")
+                return
+            url = _build_discover_url(start_iso, end_is_now, end_iso, _build_open_close_kql(table_id, events))
+            webbrowser.open_new_tab(url)
+        util.run_job(lambda: backend.getTableInsightId(table_num), open_result,
+                     lambda exc: util.error(self, "Table lookup", str(exc)))
 
     # ---------------- Card Search ---------------- #
     def _build_card_search(self) -> None:
@@ -432,12 +430,7 @@ class KibanaPage(Page):
             if not table_num:
                 util.error(self, "Kibana", "Enter a table number.")
                 return
-            id_value = backend.getTableInsightId(table_num)
-            if not id_value:
-                util.error(self, "Kibana",
-                           f"Table {table_num} not found in tables.csv, or it has no ID.\n"
-                           "Select locations and run Update on the main menu first.")
-                return
+            id_value = table_num
         else:
             id_value = self.card_gid.text().strip()
             if not id_value:
@@ -448,10 +441,18 @@ class KibanaPage(Page):
         if err:
             util.error(self, "Kibana", err)
             return
-        url = _build_card_search_url(search_by, id_value, game_type, start_iso, end_is_now, end_iso,
-                                     card_code=card_code)
-        logger.info("Opening Kibana Card Search (%s) id=%s game=%s card=%s",
-                    search_by, id_value, game_type, card_code or bacc_card_id or "all")
-        webbrowser.open_new_tab(url)
-        if bacc_card_id is not None:
-            util.info(self, "Kibana", f"Search for: attributes.cardId: {bacc_card_id}")
+        def open_result(resolved_id):
+            if not resolved_id:
+                util.error(self, "Kibana", f"Table {id_value} was not found or has no ID.")
+                return
+            url = _build_card_search_url(search_by, resolved_id, game_type, start_iso, end_is_now, end_iso,
+                                         card_code=card_code)
+            logger.info("Opening Kibana Card Search (%s) id=%s game=%s", search_by, resolved_id, game_type)
+            webbrowser.open_new_tab(url)
+            if bacc_card_id is not None:
+                util.info(self, "Kibana", f"Search for: attributes.cardId: {bacc_card_id}")
+        if search_by == "Table":
+            util.run_job(lambda: backend.getTableInsightId(id_value), open_result,
+                         lambda exc: util.error(self, "Table lookup", str(exc)))
+        else:
+            open_result(id_value)

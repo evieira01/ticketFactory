@@ -553,13 +553,16 @@ class TicketDialog(Page):
         if isinstance(sig, dict):
             table_num = str(sig.get("number") or "").strip()
             if table_num:
-                looked = backend.getTableName(table_num)
-                table_name = str(looked) if (looked != -1 and looked) else "(not in tables.csv)"
-                gt = backend.getTableGameType(table_num)
-                if gt != -1 and gt:
-                    game_type = str(gt)
-                elif table_name == "(not in tables.csv)":
-                    game_type = "(not in tables.csv)"
+                if backend.load_table_fetch_mode() == "on_demand":
+                    table_name = game_type = "Looking up table…"
+                else:
+                    looked = backend.getTableName(table_num)
+                    table_name = str(looked) if (looked != -1 and looked) else "(not in tables.csv)"
+                    gt = backend.getTableGameType(table_num)
+                    if gt != -1 and gt:
+                        game_type = str(gt)
+                    elif table_name == "(not in tables.csv)":
+                        game_type = "(not in tables.csv)"
             else:
                 table_name = game_type = "(no table on signal)"
         self.table_entry.setText(table_num or "—")
@@ -585,6 +588,31 @@ class TicketDialog(Page):
         self.downtime_cb.setChecked(bool(prefs.get("signal_ticket_downtime", False)))
         self.downtime_cb.blockSignals(False)
         self.dt_fields.setVisible(self.downtime_cb.isChecked())
+        self._lookup_generation = getattr(self, "_lookup_generation", 0) + 1
+        generation = self._lookup_generation
+        self.create_btn.setEnabled(not self._busy)
+        if table_num and backend.load_table_fetch_mode() == "on_demand":
+            self.create_btn.setEnabled(False)
+            def complete(entry):
+                if generation != self._lookup_generation:
+                    return
+                if not entry:
+                    self.name_entry.setText("(table not found)")
+                    self.game_type_entry.setText("—")
+                    self._apply_issue_types()
+                    return
+                self.name_entry.setText(entry[2] or "—")
+                self.game_type_entry.setText(entry[5] or "—")
+                self._apply_issue_types()
+                self.create_btn.setEnabled(not self._busy)
+            def failed(exc):
+                if generation != self._lookup_generation:
+                    return
+                self.name_entry.setText("(lookup failed)")
+                self.game_type_entry.setText("—")
+                self._apply_issue_types()
+                util.error(self, "Table lookup", f"Could not look up table {table_num}: {exc}")
+            run_job(lambda: backend._lookup_table(table_num), complete, failed)
 
     # ---------------- create ---------------- #
     def create_ticket(self) -> None:
@@ -623,7 +651,7 @@ class TicketDialog(Page):
         if issue_type == "shaker_issue" and not shakers:
             util.error(self, "Ticket", "Select at least one shaker number.")
             return
-        description = issue_types.sensor_description(issue_label, self.zones.top(), self.zones.bottom())
+        description = self.zones.description()
         if description is None:
             util.error(self, "Ticket", "Select the required sensor zones.")
             return

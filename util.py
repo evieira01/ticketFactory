@@ -12,7 +12,7 @@ from typing import Callable, Iterable, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PyQt6.QtCore import QObject, QRectF, QRunnable, Qt, QThreadPool, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QPointF, QRectF, QRunnable, Qt, QThreadPool, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter
 from PyQt6.QtWidgets import (
     QApplication,
@@ -267,7 +267,14 @@ class RoundedButton(QPushButton):
         p.drawRoundedRect(rect, rad, rad)
         p.setPen(tc)
         p.setFont(self.font())
-        p.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), self.text())
+        if self.objectName() in {"menuBtn", "offline"} and self.text():
+            # Center the visible glyphs, accounting for font bearings and baseline.
+            bounds = p.fontMetrics().tightBoundingRect(self.text())
+            center = QRectF(self.rect()).center()
+            p.drawText(QPointF(center.x() - bounds.center().x(),
+                               center.y() - bounds.center().y()), self.text())
+        else:
+            p.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), self.text())
 
     def enterEvent(self, event) -> None:  # noqa: N802
         super().enterEvent(event)
@@ -305,7 +312,7 @@ def button(text: str, slot=None, name: Optional[str] = None, width: Optional[int
         font.setWeight(QFont.Weight.DemiBold)
     elif name == "menuBtn":
         font_px = 14
-        font.setWeight(QFont.Weight.DemiBold)
+        font.setWeight(QFont.Weight.Bold)
     elif name == "menuAction":
         font_px = 13
         font.setWeight(QFont.Weight.Medium)
@@ -743,15 +750,36 @@ class SensorZones(QWidget):
                 num = QLabel(str(n))
                 num.setObjectName("small")
                 num.setFixedWidth(21)
-                grid.addWidget(num, 1, n - 1)
+                num.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                grid.addWidget(num, 1, n - 1, Qt.AlignmentFlag.AlignHCenter)
                 rb = QRadioButton("")
-                rb.setFixedWidth(21)
+                # The styled indicator is 12px plus two 2px borders.
+                rb.setFixedWidth(16)
                 group.addButton(rb, n)
-                grid.addWidget(rb, 2, n - 1)
+                grid.addWidget(rb, 2, n - 1, Qt.AlignmentFlag.AlignHCenter)
             lay.addWidget(row)
             self._groups[key] = group
             self._rows[key] = row
+        self._description_label = QLabel("Description")
+        self._description = QPlainTextEdit()
+        self._description.setPlaceholderText("Enter a description")
+        self._description.setFixedHeight(75)
+        lay.addWidget(self._description_label)
+        lay.addWidget(self._description)
+        self._issue = ""
         self.set_issue("")
+
+    def description(self):
+        import backend
+        import issue_types
+        if self._issue not in self.SENSOR_ISSUES:
+            return ""
+        mode = backend.load_pachinko_description_mode()
+        if mode == "description":
+            return self._description.toPlainText().strip()
+        if mode == "none":
+            return ""
+        return issue_types.sensor_description(self._issue, self.top(), self.bottom())
 
     def top(self) -> int:
         return max(0, self._groups["TOP"].checkedId())
@@ -760,6 +788,7 @@ class SensorZones(QWidget):
         return max(0, self._groups["BOTTOM"].checkedId())
 
     def reset(self) -> None:
+        self._description.clear()
         for g in self._groups.values():
             g.setExclusive(False)
             for b in g.buttons():
@@ -767,10 +796,15 @@ class SensorZones(QWidget):
             g.setExclusive(True)
 
     def set_issue(self, issue: str) -> None:
+        import backend
+        self._issue = issue
         sensor = issue in self.SENSOR_ISSUES
-        self.setVisible(sensor)
-        self._rows["TOP"].setVisible(sensor and issue != "Sensor malfunction BOTTOM")
-        self._rows["BOTTOM"].setVisible(sensor)
+        mode = backend.load_pachinko_description_mode()
+        self.setVisible(sensor and mode != "none")
+        self._rows["TOP"].setVisible(sensor and mode == "zones" and issue != "Sensor malfunction BOTTOM")
+        self._rows["BOTTOM"].setVisible(sensor and mode == "zones")
+        self._description_label.setVisible(sensor and mode == "description")
+        self._description.setVisible(sensor and mode == "description")
 
 
 # ------------------ creating overlay (ref-counted) ------------------ #

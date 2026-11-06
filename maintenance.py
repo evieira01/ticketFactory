@@ -107,6 +107,8 @@ def _resolve_tables(tables):
             current_table, _, __ = backend.getTable(t)
         except Exception as e:  # noqa: BLE001
             logger.error("Unexpected error calling getTable for %s: %s", t, e)
+            if backend.load_table_fetch_mode() == "on_demand":
+                raise
             current_table = -1
         (missing if current_table == -1 else valid).append(t)
     return valid, missing
@@ -199,9 +201,10 @@ class MaintenancePage(Page):
             finally:
                 self._end()
 
-        def failed(_exc):
-            logger.error("%s job failed", name)
+        def failed(exc):
+            logger.error("%s job failed: %s", name, exc)
             self._end()
+            util.error(self, "Table lookup", str(exc))
 
         run_job(work, done, failed)
 
@@ -396,6 +399,8 @@ class MaintenancePage(Page):
                 current_table, _, __ = backend.getTable(table)
             except Exception as e:  # noqa: BLE001
                 logger.error("Unexpected error calling getTable for %s: %s", table, e)
+                if backend.load_table_fetch_mode() == "on_demand":
+                    raise
                 current_table = -1
             if current_table == -1:
                 return "missing"
@@ -420,7 +425,10 @@ class MaintenancePage(Page):
             finally:
                 self._end()
 
-        run_job(work, done, lambda _e: self._end())
+        def failed(exc):
+            self._end()
+            util.error(self, "Table lookup", str(exc))
+        run_job(work, done, failed)
 
     # ---------------- tab 3: Daily Cleaning ---------------- #
     def _build_cleaning(self) -> None:
@@ -429,7 +437,7 @@ class MaintenancePage(Page):
         lay.setContentsMargins(20, 14, 20, 8)
         lay.setSpacing(0)
         center = Qt.AlignmentFlag.AlignHCenter
-        self.cleaning_tables = TableList(80)
+        self.cleaning_tables = TableList(120)
         lay.addWidget(self.cleaning_tables)
         lay.addSpacing(15)
         lay.addWidget(bold("Start Time (YYYY-MM-DD HH:MM)"), 0, center)

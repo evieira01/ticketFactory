@@ -126,6 +126,7 @@ QPushButton#secondary, QPushButton#offline, QPushButton#menuAction, QPushButton#
 QPushButton#refresh {{
     background-color: transparent; border: none; padding: 0px;
 }}
+QPushButton#menuBtn, QPushButton#offline {{ font-weight: 700; }}
 QPushButton#deleteX {{
     background-color: {DANGER}; color: #ffffff; border: none; border-radius: 3px;
     font-family: Arial; font-size: 11pt; font-weight: bold; padding: 0px;

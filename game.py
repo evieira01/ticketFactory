@@ -94,6 +94,10 @@ class GamePage(Page):
         self.table.currentIndexChanged.connect(lambda _i: self._on_table_changed())
         self._on_table_changed()
 
+    def on_show(self) -> None:
+        super().on_show()
+        self.zones.set_issue(self.issue.currentText())
+
     def _update_status(self) -> None:
         done = len(self._created) + len(self._failed)
         total = done + len(self._queue) + (1 if self._running else 0)
@@ -129,7 +133,7 @@ class GamePage(Page):
             util.warning(self, "Ticket", "Select a valid table (1200, 1203, 1207, 1208, 1650 or 1655).")
             return
         issue_type = self.issue.currentText()
-        description = issue_types.sensor_description(issue_type, self.zones.top(), self.zones.bottom())
+        description = self.zones.description()
         if description is None:
             logger.info("No sensor zones selected; creating ticket without a description")
             description = ""

@@ -3,6 +3,7 @@ import csv
 import logging
 import os
 import time
+import re
 
 logger = logging.getLogger(__name__)
 logger.debug("FETCH_TABLES module loaded")
@@ -287,6 +288,54 @@ def fetchTables(studioList: list, pat: str) -> int:
         rows=rows,
     )
     return 0
+
+
+def find_table_on_demand(studio_keys: list[str], table_number: str, pat: str) -> tuple | None:
+    """Discover the table's floor in the selected studios, then verify the exact floor/table pair."""
+    number = str(table_number).strip()
+    keys = sorted(set(str(key).strip() for key in studio_keys))
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", number):
+        raise ValueError("Invalid table number")
+    if not keys or any(not re.fullmatch(r"BODATA-[0-9]+", key) for key in keys):
+        raise ValueError("Select at least one valid studio location")
+    if not pat:
+        raise ValueError("Configure a PAT before looking up tables")
+    studios = ", ".join(f'"{key}"' for key in keys)
+    table_filter = f'"Table Number" IN ("{number}")'
+    studio_filter = f'"Studio Code" IN ({studios})'
+    deadline = time.monotonic() + 30
+    objects = _fetch_all_iql_objects(pat, f'{studio_filter} AND {table_filter}', True, 100, deadline=deadline)
+    if objects is None:
+        raise RuntimeError("Jira table lookup failed")
+    def matching(obj):
+        attrs = obj.get("attributes") or []
+        return (get_attr_by_id(attrs, TABLE_NUM_ID).strip() == number
+                and get_attr_by_id(attrs, STUDIO_CODE_ID, use_key=True) in keys)
+    objects = [obj for obj in objects if matching(obj)]
+    if not objects:
+        return None
+    if len(objects) != 1:
+        raise ValueError(f"Table {number} matches multiple selected studios or records")
+    candidate = objects[0]
+    floor = get_attr_by_id(candidate.get("attributes") or [], FLOOR_ID, use_key=True)
+    if not re.fullmatch(r"BODATA-[0-9]+", floor or ""):
+        raise ValueError(f"Table {number} has no valid floor code")
+    query = f'"Floor Code" IN ("{floor}") AND {table_filter} AND {studio_filter}'
+    verified = _fetch_all_iql_objects(pat, query, True, 100, deadline=deadline)
+    if verified is None:
+        raise RuntimeError("Jira floor verification failed")
+    verified = [obj for obj in verified if matching(obj)
+                and get_attr_by_id(obj.get("attributes") or [], FLOOR_ID, use_key=True) == floor
+                and obj.get("objectKey") == candidate.get("objectKey")]
+    if len(verified) != 1:
+        raise ValueError(f"Could not uniquely verify table {number} on floor {floor}")
+    obj = verified[0]; attrs = obj.get("attributes") or []
+    key = str(obj.get("objectKey") or "").strip()
+    if not re.fullmatch(r"BODATA-[0-9]+", key):
+        raise ValueError(f"Table {number} has no valid object key")
+    return (key, floor, str(obj.get("label") or ""),
+            get_attr_by_id(attrs, STUDIO_CODE_ID, use_key=True),
+            get_attr_by_id(attrs, ID), get_attr_by_id(attrs, GAME_TYPE_ID))
 
 
 def fetchStudios(pat: str) -> dict | None:

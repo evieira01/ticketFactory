@@ -213,8 +213,49 @@ def _get_table_index() -> dict:
     return _TABLE_CACHE["index"]
 
 
+_ON_DEMAND_CACHE = {}
+_ON_DEMAND_CACHE_LOCK = threading.Lock()
+
+
+def load_table_fetch_mode() -> str:
+    mode = _read_payout_preferences_raw().get("table_fetch_mode", "download_all")
+    return mode if mode in ("download_all", "on_demand") else "download_all"
+
+
+def save_table_fetch_mode(mode: str) -> None:
+    if mode not in ("download_all", "on_demand"):
+        raise ValueError("Invalid table fetch mode")
+    _write_payout_preferences_merged({"table_fetch_mode": mode})
+    with _ON_DEMAND_CACHE_LOCK:
+        _ON_DEMAND_CACHE.clear()
+
+
+def _lookup_table(table_number):
+    number = str(table_number).strip()
+    if load_table_fetch_mode() != "on_demand":
+        return _get_table_index().get(number)
+    studios = tuple(sorted(x["bodata_key"] for x in load_studio_locations()))
+    pat = getPAT()
+    if not studios:
+        raise ValueError("Select a studio location before looking up a table.")
+    if not pat:
+        raise ValueError("Configure a PAT before looking up a table.")
+    import hashlib
+    key = (studios, number, hashlib.sha256(pat.encode("utf-8")).digest())
+    with _ON_DEMAND_CACHE_LOCK:
+        cached = _ON_DEMAND_CACHE.get(key)
+        if cached and time.monotonic() - cached[0] < 30:
+            return cached[1]
+    import fetch
+    result = fetch.find_table_on_demand(list(studios), number, pat)
+    if result is not None:
+        with _ON_DEMAND_CACHE_LOCK:
+            _ON_DEMAND_CACHE[key] = (time.monotonic(), result)
+    return result
+
+
 def getTableName(table_number: str):
-    entry = _get_table_index().get(str(table_number))
+    entry = _lookup_table(table_number)
     if not entry:
         return -1
     _table_key, _floor_key, table_name, studio_code, *_rest = entry
@@ -223,7 +264,7 @@ def getTableName(table_number: str):
 
 def getTableInsightId(table_number: str) -> str | None:
     """Kibana table_id from tables.csv column ID, keyed by table number."""
-    entry = _get_table_index().get(str(table_number).strip())
+    entry = _lookup_table(table_number)
     if not entry or len(entry) < 5:
         return None
     insight_id = entry[4]
@@ -232,7 +273,7 @@ def getTableInsightId(table_number: str) -> str | None:
 
 def getTableGameType(table_number: str):
     """Game Type from tables.csv column G, keyed by table number. -1 if missing."""
-    entry = _get_table_index().get(str(table_number).strip())
+    entry = _lookup_table(table_number)
     if not entry or len(entry) < 6:
         return -1
     game_type = entry[5]
@@ -1657,6 +1698,18 @@ def save_open_individual_payout_tabs_preference(enabled: bool):
     _write_payout_preferences_merged({"open_individual_payout_tabs": bool(enabled)})
 
 
+def load_pachinko_description_mode() -> str:
+    """How Pachinko sensor descriptions are entered."""
+    mode = _read_payout_preferences_raw().get("pachinko_description_mode", "zones")
+    return mode if mode in ("zones", "description", "none") else "zones"
+
+
+def save_pachinko_description_mode(mode: str) -> None:
+    if mode not in ("zones", "description", "none"):
+        raise ValueError("Invalid Pachinko description mode")
+    _write_payout_preferences_merged({"pachinko_description_mode": mode})
+
+
 def load_signals_preferences():
     """Signals open mode (GAT|Ticket) and default downtime on signal tickets."""
     data = _read_payout_preferences_raw()
@@ -1875,12 +1928,12 @@ def getTable(x):
     logger.debug("Requested to get table %s", x)
     if(len(x) < 2):
         logger.warning("Table has less than 2 digits, ignoring")
-        return -1, None #prevent that numbers <2 digts crashes the app
+        return -1, None, None # prevent malformed table numbers
     table_key = str(x).strip()
-    entry = _get_table_index().get(table_key)
+    entry = _lookup_table(table_key)
     if entry is None:
         logger.warning("Table %s not found in tables.csv index", table_key)
-        return -1, None
+        return -1, None, None
     table_bodata_key, gf_key, _table_name, studio_code, *_rest = entry
     logger.debug("Found table '%s' => key=%s floor=%s studio=%s", table_key, table_bodata_key, gf_key, studio_code)
     return table_bodata_key, gf_key, studio_code

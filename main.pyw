@@ -155,7 +155,8 @@ class MenuPage(Page):
         shift_row.addStretch(1)
         bar.addLayout(shift_row)
 
-        self.locations = LocationsPanel(wrap=350)
+        self.locations = LocationsPanel(wrap=350, show_settings=True)
+        self.locations.settings_requested.connect(lambda: self.open_settings())
         bar.addWidget(self.locations)
         root.addLayout(bar)
 
@@ -236,7 +237,8 @@ class MenuPage(Page):
             self.signals_btn.setObjectName(name)
             if hasattr(self.signals_btn, "set_chrome"):
                 if connected:
-                    self.signals_btn.set_chrome(bg=theme.ACCENT, hover=theme.ACCENT_HOVER)
+                    self.signals_btn.set_chrome(bg=theme.ACCENT, hover=theme.ACCENT_HOVER,
+                                                text="#ffffff")
                 else:
                     self.signals_btn.set_chrome(bg="#4d4d4d", hover="#5c5c5c",
                                                 text="#9a9a9a", disabled_text="#9a9a9a")
@@ -302,6 +304,7 @@ class Window(QMainWindow):
         m.open_pat = self.open_pat_dialog
         m.open_settings = lambda: self.show_page(self.settings)
         m.locations.busy_changed.connect(self._on_menu_fetch_busy)
+        self.settings.table_fetch_mode_changed.connect(m.locations.refresh)
 
         self.payouts.open_divide.connect(lambda: self.show_page(self.divide))
         self.divide.go_back.disconnect()
@@ -309,8 +312,6 @@ class Window(QMainWindow):
         self.signals.open_ticket.connect(self.show_signal_ticket)
         self.ticket.go_back.disconnect()
         self.ticket.go_back.connect(self.show_signals)
-        self.settings.pat_status_changed.connect(lambda s: theme.set_pat_button_status(m.pat_btn, s))
-        self.settings.locations_changed.connect(m.locations.refresh)
 
         QShortcut(QKeySequence("Ctrl+,"), self, activated=lambda: self.show_page(self.settings))
 
