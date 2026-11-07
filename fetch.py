@@ -302,8 +302,6 @@ def find_tables_on_demand(studio_keys: list[str], table_numbers: list[str], pat:
         raise ValueError("Configure a PAT before looking up tables")
     if not numbers:
         return {}
-    studios = ", ".join(f'"{key}"' for key in keys)
-    studio_filter = f'"Studio Code" IN ({studios})'
     result = {}
     for offset in range(0, len(numbers), 40):
         chunk = numbers[offset:offset + 40]
@@ -311,7 +309,7 @@ def find_tables_on_demand(studio_keys: list[str], table_numbers: list[str], pat:
         terms = [f'"Table Number" IN ("{number}")' for number in chunk]
         table_filter = terms[0] if len(terms) == 1 else "(" + " OR ".join(terms) + ")"
         deadline = time.monotonic() + 30
-        objects = _fetch_all_iql_objects(pat, f'{studio_filter} AND {table_filter}', True, 100, deadline=deadline)
+        objects = _fetch_all_iql_objects(pat, table_filter, True, 100, deadline=deadline)
         if objects is None:
             raise RuntimeError("Jira table lookup failed")
         for obj in objects:
