@@ -201,6 +201,7 @@ def save_active_signals(signals: List[dict]) -> None:
                 "number": s.get("number"),
                 "time": str(s.get("time") or ""),
                 "capturedAt": str(s.get("capturedAt") or ""),
+                "gameId": str(s.get("gameId") or ""),
                 "ticketId": s.get("ticketId"),
                 "assigneeId": s.get("assigneeId"),
             }
@@ -220,7 +221,7 @@ def load_active_signals() -> List[dict]:
         return []
     out: list[dict] = []
     for s in raw:
-        if not isinstance(s, dict) or not s.get("id"):
+        if not isinstance(s, dict) or not s.get("id") or is_sos_dismissed(str(s["id"])):
             continue
         out.append(
             {
@@ -229,6 +230,7 @@ def load_active_signals() -> List[dict]:
                 "number": str(s["number"]) if s.get("number") not in (None, "") else None,
                 "time": str(s.get("time") or ""),
                 "capturedAt": str(s.get("capturedAt") or ""),
+                **({"gameId": str(s["gameId"])} if s.get("gameId") else {}),
                 **({"ticketId": s["ticketId"]} if s.get("ticketId") else {}),
                 **({"assigneeId": s["assigneeId"]} if s.get("assigneeId") else {}),
             }
@@ -270,6 +272,7 @@ def write_signal_payload(data: dict) -> Optional[Path]:
         "number": data.get("number"),
         "time": str(data.get("time") or ""),
         "capturedAt": str(data.get("capturedAt") or datetime.now().isoformat()),
+        "gameId": str(data.get("gameId") or ""),
     }
     path = inbox_dir() / f"signal_{sid}.json"
     _write_json_file(path, payload)
@@ -652,6 +655,38 @@ def delete_signal_files(signal_id: str) -> None:
     logger.info("Extension signal removed: id=%s", sid)
 
 
+def _dismissed_sos_path() -> Path:
+    return inbox_dir() / "dismissed_sos.json"
+
+
+def is_sos_dismissed(signal_id: str) -> bool:
+    sid = str(signal_id or "").strip()
+    if not sid.startswith("sos-"):
+        return False
+    path = _dismissed_sos_path()
+    if not path.is_file():
+        return False
+    data = _read_json(path) or {}
+    ids = data.get("ids", [])
+    return isinstance(ids, list) and sid in ids
+
+
+def dismiss_sos(signal_id: str) -> None:
+    """Persist a local SOS deletion to prevent a delayed extension sync restoring it."""
+    sid = str(signal_id or "").strip()
+    if not re.fullmatch(r"sos-[0-9a-f]+", sid):
+        raise ValueError("Invalid SOS signal ID")
+    path = _dismissed_sos_path()
+    data = _read_json(path) if path.is_file() else {"ids": []}
+    if data is None:
+        raise ValueError("Could not read SOS deletion list")
+    ids = data.get("ids", [])
+    if not isinstance(ids, list):
+        raise ValueError("Invalid SOS deletion list")
+    if sid not in ids:
+        _write_json_file(_dismissed_sos_path(), {"ids": ids + [sid]})
+
+
 def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
     """
     Process inbox files.
@@ -698,6 +733,10 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
             if not sid:
                 _safe_unlink(path)
                 continue
+            # The SOS X is a local deletion, including across extension restarts.
+            if is_sos_dismissed(sid):
+                _safe_unlink(path)
+                continue
             # Tombstone wins for this poll cycle only
             if sid in removed_ids:
                 logger.debug("Inbox signal skipped (removed this poll): %s", sid)
@@ -729,6 +768,7 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
                 "number": str(data["number"]) if data.get("number") not in (None, "") else None,
                 "time": str(data.get("time") or ""),
                 "capturedAt": str(data.get("capturedAt") or ""),
+                "gameId": str(data.get("gameId") or ""),
             }
             # Always upsert — never drop a written signal just because id was already known
             # (known-skip previously caused re-broadcasts to vanish after Clear/restore races)
@@ -876,6 +916,7 @@ def archive_signal(signal: dict) -> Optional[dict]:
         "number": signal.get("number"),
         "time": str(signal.get("time") or ""),
         "capturedAt": str(signal.get("capturedAt") or ""),
+        "gameId": str(signal.get("gameId") or ""),
         "ticketId": signal.get("ticketId"),
         "assigneeId": signal.get("assigneeId"),
         "archivedAt": datetime.now().isoformat(timespec="seconds"),
@@ -914,6 +955,8 @@ def restore_from_archive(signal_id: str) -> Optional[dict]:
         "time": str(found.get("time") or ""),
         "capturedAt": str(found.get("capturedAt") or ""),
     }
+    if found.get("gameId"):
+        restored["gameId"] = str(found["gameId"])
     if found.get("ticketId"):
         restored["ticketId"] = found["ticketId"]
     if found.get("assigneeId"):

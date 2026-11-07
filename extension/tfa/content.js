@@ -99,6 +99,27 @@ const savedGameIds = new Set();
 const savedTicketIds = new Set();
 const processedButtons = new WeakSet();
 
+function isSosSignal(signalName) {
+  return /(?:^|[^a-z0-9])sos(?:$|[^a-z0-9])/i.test(String(signalName || ""));
+}
+
+function captureSos(entry) {
+  if (!entry || !entry.ticketId || !isSosSignal(entry.name)) return false;
+  // A ticket-based ID keeps separate SOS events distinct even without a game ID.
+  const encoded = Array.from(new TextEncoder().encode(String(entry.ticketId)),
+    (byte) => byte.toString(16).padStart(2, "0")).join("");
+  saveSignal({
+    id: `sos-${encoded}`,
+    name: entry.name,
+    number: entry.number || null,
+    time: formatTime(entry.createdAt || entry.assignedAt),
+    gameId: entry.gameId || "",
+    ticketId: entry.ticketId,
+    capturedAt: new Date().toISOString(),
+  }, "WS-SOS");
+  return true;
+}
+
 function isIgnoredSignal(signalName) {
   if (!signalName) return false;
   return IGNORED_EVENTS.some((ignored) =>
@@ -133,7 +154,18 @@ let _saveChain = Promise.resolve();
 function saveSignal(data, source) {
   if (!data || !data.id) return;
   if (savedGameIds.has(data.id)) {
-    log("Already saved:", data.id);
+    // A later SOS event can fill in a game ID that was missing initially.
+    if (String(data.id).startsWith("sos-") && data.gameId) {
+      _saveChain = _saveChain.then(() => new Promise((resolve) => {
+        chrome.storage.local.get(["signals"], (result) => {
+          const signals = result.signals || [];
+          const index = signals.findIndex((signal) => signal && signal.id === data.id);
+          if (index < 0 || signals[index].gameId === data.gameId) return resolve();
+          signals[index] = { ...signals[index], gameId: data.gameId };
+          chrome.storage.local.set({ signals }, resolve);
+        });
+      })).catch((e) => error("SOS game ID update failed:", e));
+    }
     return;
   }
 
@@ -427,6 +459,11 @@ function clearPendingTake() {
 }
 
 function completeTakeFromEntry(entry, meta, source) {
+  if (entry && isSosSignal(entry.name)) {
+    const captured = captureSos(entry);
+    if (captured) clearPendingTake();
+    return captured;
+  }
   if (!entry || !entry.gameId) return false;
   const data = {
     id: entry.gameId,
@@ -642,6 +679,7 @@ function storeCreated(msg) {
     createdAt: args.createdAt || prev.createdAt || "",
   };
   ticketsById.set(ticketId, entry);
+  captureSos(entry);
   if (entry.gameId) {
     log("WS ticket.created cached:", entry.gameId, entry.name, entry.number || "");
   }
@@ -707,6 +745,10 @@ function storeAssigned(msg) {
 function tryFlushTicket(ticketId) {
   if (dead) return;
   const entry = ticketsById.get(ticketId);
+  if (entry && isSosSignal(entry.name)) {
+    captureSos(entry);
+    return;
+  }
   if (!entry || !entry.assignedToMe || !myUserId || !entry.gameId) return;
   if (isIgnoredSignal(entry.name)) return;
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -237,9 +238,17 @@ class LocationsPanel(QWidget):
             self.summary.setText("Location(s) selected: none")
         if backend.load_table_fetch_mode() == "on_demand":
             self.last_update.setText("Tables: On Demand (experimental)")
+            self.last_update.setStyleSheet("")
         else:
             ts = fetch.format_tables_csv_mtime()
-            self.last_update.setText(f"Last update: {ts}" if ts else "Last update: —")
+            try:
+                updated_at = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S") if ts else None
+            except (TypeError, ValueError):
+                updated_at = None
+            is_old = bool(updated_at and datetime.now() - updated_at > timedelta(weeks=2))
+            suffix = " (older than 2 weeks)" if is_old else ""
+            self.last_update.setText(f"Last update: {ts}{suffix}" if ts else "Last update: —")
+            self.last_update.setStyleSheet(f"color: {theme.WARN_TEXT};" if is_old else "")
 
     @property
     def busy(self) -> bool:

@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QListWidget,
     QScrollArea,
     QTreeWidget,
@@ -49,7 +50,7 @@ logger = logging.getLogger(__name__)
 SIGNALS_SIZE = (420, 520)
 TICKET_SIZE = (420, 620)
 
-W_TABLE, W_SIGNAL, W_TIME = 70, 220, 90
+W_TABLE, W_SIGNAL, W_TIME = 70, 190, 80
 GAT_URL = "https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/{id}"
 
 
@@ -100,14 +101,15 @@ class SignalsPage(Page):
         self.tree = QTreeWidget()
         self.tree.setObjectName("signals")
         self.tree.setHeaderHidden(True)
-        self.tree.setColumnCount(3)
+        self.tree.setColumnCount(4)
         self.tree.setRootIsDecorated(False)
         self.tree.setIndentation(0)
         self.tree.setUniformRowHeights(True)
         self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tree.setSelectionMode(QTreeWidget.SelectionMode.SingleSelection)
-        for i, w in enumerate((W_TABLE, W_SIGNAL, W_TIME)):
+        for i, w in enumerate((W_TABLE, W_SIGNAL, W_TIME, 28)):
             self.tree.setColumnWidth(i, w)
+        self.tree.header().setStretchLastSection(False)
         self.tree.itemSelectionChanged.connect(self._remember_selection)
         self.tree.itemDoubleClicked.connect(self._on_double_click)
         outer.addWidget(self.tree, 1)
@@ -180,6 +182,9 @@ class SignalsPage(Page):
                     continue
                 if extension_bridge.is_archived(sid):  # don't revive Clear/archive races
                     continue
+                previous = next((s for s in self.signals if str(s.get("id")) == sid), None)
+                if previous and previous.get("gameId") and not signal.get("gameId"):
+                    signal["gameId"] = previous["gameId"]
                 self.signals[:] = [s for s in self.signals if str(s.get("id")) != sid]
                 self.signals.append(signal)
                 changed = True
@@ -247,6 +252,17 @@ class SignalsPage(Page):
             ])
             item.setData(0, Qt.ItemDataRole.UserRole, sid)
             self.tree.addTopLevelItem(item)
+            if sid.startswith("sos-"):
+                for column in range(self.tree.columnCount()):
+                    item.setBackground(column, QBrush(QColor("#9b3333")))
+                    item.setForeground(column, QBrush(QColor("#ffffff")))
+                remove = QPushButton("×")
+                remove.setObjectName("deleteX")
+                remove.setFixedSize(22, 22)
+                remove.setToolTip("Remove SOS from your list")
+                remove.setAccessibleName("Remove SOS from your list")
+                remove.clicked.connect(lambda _checked=False, signal_id=sid: self.dismiss_sos(signal_id))
+                self.tree.setItemWidget(item, 3, remove)
             if prev_id and sid == str(prev_id):
                 select_item = item
         self.tree.blockSignals(False)
@@ -274,6 +290,21 @@ class SignalsPage(Page):
         self.refresh_list()
         logger.info("Cleared %s signal(s) into archive (TFA sync queued)", len(ids))
 
+    def dismiss_sos(self, signal_id: str) -> None:
+        """Remove this SOS locally without putting it in the archive."""
+        try:
+            extension_bridge.dismiss_sos(signal_id)
+            extension_bridge.delete_signal_files(signal_id)
+            extension_bridge.queue_extension_removal(signal_id)
+        except (OSError, ValueError):
+            logger.exception("Failed to remove SOS signal: %s", signal_id)
+            util.error(self, "Signals", "Could not remove the SOS signal. Please try again.")
+            return
+        self.signals[:] = [s for s in self.signals if str(s.get("id")) != signal_id]
+        if self._selected_id == signal_id:
+            self._selected_id = None
+        self.refresh_list()
+
     def archive_one(self, sig: dict) -> None:
         if not sig:
             return
@@ -295,6 +326,9 @@ class SignalsPage(Page):
         sig = self._selected_signal()
         if not sig or not sig.get("id"):
             logger.warning("Signals double-click: nothing selected")
+            return
+        if str(sig.get("id") or "").startswith("sos-"):
+            SosTicketDialog(sig, self).exec()
             return
         if (self.mode.value() or "GAT") == "Ticket":
             logger.info("Signals Ticket mode → Signal Ticket (id=%s)", sig.get("id"))
@@ -318,6 +352,80 @@ class SignalsPage(Page):
         self.refresh_list()
         logger.info("Reverted signal from archive: id=%s", sid)
         return True
+
+
+class SosTicketDialog(QDialog):
+    """Create an SOS downtime ticket using the table and game from the signal."""
+
+    def __init__(self, signal: dict, parent=None):
+        super().__init__(parent)
+        self.signal = dict(signal)
+        self._busy = False
+        self.setWindowTitle("SOS ticket")
+        self.setMinimumWidth(340)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.addWidget(bold("SOS — Table " + str(self.signal.get("number") or "—")))
+        lay.addWidget(bold("Start Time (YYYY-MM-DD HH:MM)"))
+        self.start_edit = DateTimeEdit()
+        lay.addWidget(self.start_edit)
+        lay.addWidget(bold("End Time (YYYY-MM-DD HH:MM)"))
+        self.end_edit = DateTimeEdit()
+        lay.addWidget(self.end_edit)
+        self.create_btn = button("Create Ticket", self.create_ticket, "big", 160, 36)
+        lay.addWidget(self.create_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+
+    def create_ticket(self) -> None:
+        if self._busy:
+            return
+        table = str(self.signal.get("number") or "").strip()
+        game_id = str(self.signal.get("gameId") or "").strip()
+        if not table or not game_id:
+            util.error(self, "SOS", "The signal is missing its table number or game ID. A ticket cannot be created from it.")
+            return
+        start, end = self.start_edit.text().strip(), self.end_edit.text().strip()
+        if not util.valid_time_range(self, start, end):
+            return
+        self._busy = True
+        self.create_btn.setEnabled(False)
+        util.show_creating_overlay()
+
+        def work():
+            return backend.dt(table, start, end, game_id, 0, "")
+
+        def finish(rc):
+            self._busy = False
+            self.create_btn.setEnabled(True)
+            if rc == 0:
+                self.accept()
+                util.play_sound()
+                util.show_tickets_created_popup()
+            elif rc == -2:
+                util.hide_creating_overlay(force=True)
+                util.play_nudge_sound()
+                util.show_jira_timeout_popup([table], on_retry=lambda *_: self.create_ticket())
+            else:
+                util.hide_creating_overlay(force=True)
+                util.play_nudge_sound()
+                util.show_ticket_bad_request_popup([table], on_retry=lambda *_: self.create_ticket())
+
+        def failed(exc):
+            self._busy = False
+            self.create_btn.setEnabled(True)
+            util.hide_creating_overlay(force=True)
+            util.error(self, "SOS ticket", str(exc))
+
+        run_job(work, finish, failed)
+
+    def reject(self) -> None:
+        if not self._busy:
+            super().reject()
+
+    def closeEvent(self, event) -> None:
+        if self._busy:
+            event.ignore()
+        else:
+            super().closeEvent(event)
 
 
 class ArchiveDialog(QDialog):

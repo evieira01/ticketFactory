@@ -101,16 +101,17 @@ async function nudgeOffscreenWs() {
 
 const writeInflight = new Set();
 
-async function writeSignalFile(signal) {
+async function writeSignalFile(signal, force = false) {
   if (!signal || !signal.id) return;
   const sid = String(signal.id);
-  const state = await storageGet(["syncedSignalIds", "pendingRemovals"]);
+  const state = await storageGet(["syncedSignalIds", "pendingRemovals", "signals"]);
+  if (force && !(state.signals || []).some((item) => item && String(item.id) === sid && item.gameId === signal.gameId)) return;
   const synced = new Set((state.syncedSignalIds || []).map(String));
   const pending = new Set(
     (Array.isArray(state.pendingRemovals) ? state.pendingRemovals : []).map(String)
   );
   // Skip if already synced, in-flight, or TF asked us to clear this id
-  if (synced.has(sid) || writeInflight.has(sid) || pending.has(sid)) return;
+  if ((!force && synced.has(sid)) || writeInflight.has(sid) || pending.has(sid)) return;
   writeInflight.add(sid);
   try {
     await postBridge("/signal", {
@@ -119,6 +120,7 @@ async function writeSignalFile(signal) {
       number: signal.number || null,
       time: signal.time || "",
       capturedAt: signal.capturedAt || new Date().toISOString(),
+      gameId: signal.gameId || "",
     });
     await addSyncedId(sid);
   } finally {
@@ -224,7 +226,15 @@ function syncInboxFromStorageChange(oldList, newList) {
   const nextById = new Map(next.filter((s) => s && s.id).map((s) => [String(s.id), s]));
 
   for (const [id, signal] of nextById) {
-    if (!prevById.has(id)) {
+    const previous = prevById.get(id);
+    if (previous && id.startsWith("sos-") && signal.gameId && signal.gameId !== previous.gameId) {
+      // Retry after a concurrent initial write completes; pending removals still win.
+      const syncUpdate = () => {
+        if (writeInflight.has(id)) return setTimeout(syncUpdate, 250);
+        writeSignalFile(signal, true).catch(() => removeSyncedId(id));
+      };
+      syncUpdate();
+    } else if (!prevById.has(id)) {
       writeSignalFile(signal).catch(() => {
         console.warn(
           "[TFA] TF not reachable — signal kept in extension, will broadcast when TF opens"

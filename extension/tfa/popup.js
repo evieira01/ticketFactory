@@ -152,7 +152,7 @@ function clearAllSignals() {
 
 function openSelectedGat() {
   const sig = selectedSignal();
-  if (!sig || !sig.id) return;
+  if (!sig || !sig.id || String(sig.id).startsWith("sos-")) return;
   window.open(
     `https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/${sig.id}`,
     "_blank"
