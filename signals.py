@@ -254,7 +254,8 @@ class SignalsPage(Page):
         sig = self._selected_signal()
         self._selected_id = sig.get("id") if sig else None
 
-    def refresh_list(self) -> None:
+    def refresh_list(self, *, preserve_scroll: bool = False) -> None:
+        scroll_value = self.tree.verticalScrollBar().value() if preserve_scroll else None
         self.signals[:] = extension_bridge.sort_signals(self.signals)
         try:
             extension_bridge.save_active_signals(self.signals)
@@ -318,7 +319,11 @@ class SignalsPage(Page):
         self.tree.blockSignals(False)
         if select_item is not None:
             self.tree.setCurrentItem(select_item)
-            self.tree.scrollToItem(select_item)
+            if not preserve_scroll:
+                self.tree.scrollToItem(select_item)
+        if scroll_value is not None:
+            self.tree.doItemsLayout()
+            self.tree.verticalScrollBar().setValue(scroll_value)
 
     # ---------------- actions ---------------- #
     def archive_day(self, day, heading: str | None = None) -> None:
@@ -382,7 +387,7 @@ class SignalsPage(Page):
         self.signals[:] = [s for s in self.signals if str(s.get("id")) != signal_id]
         if self._selected_id == signal_id:
             self._selected_id = None
-        self.refresh_list()
+        self.refresh_list(preserve_scroll=True)
 
     def archive_one_by_id(self, signal_id: str) -> None:
         sid = str(signal_id or "").strip()
@@ -390,9 +395,9 @@ class SignalsPage(Page):
             return
         sig = next((s for s in self.signals if str(s.get("id")) == sid), None)
         if sig:
-            self.archive_one(sig)
+            self.archive_one(sig, preserve_scroll=True)
 
-    def archive_one(self, sig: dict) -> None:
+    def archive_one(self, sig: dict, *, preserve_scroll: bool = False) -> None:
         if not sig:
             return
         sid = str(sig.get("id") or "").strip()
@@ -404,7 +409,7 @@ class SignalsPage(Page):
         self.signals[:] = [s for s in self.signals if str(s.get("id")) != sid]
         if self._selected_id == sid:
             self._selected_id = None
-        self.refresh_list()
+        self.refresh_list(preserve_scroll=preserve_scroll)
         logger.info("Archived signal from Signals list: id=%s", sid)
 
     def _on_double_click(self, item, _col=0) -> None:
