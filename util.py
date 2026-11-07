@@ -187,9 +187,73 @@ def error(parent, title: str, text: str) -> None:
     QMessageBox.critical(parent or _main_window, title, text)
 
 
-def confirm(parent, title: str, text: str) -> bool:
-    r = QMessageBox.question(parent or _main_window, title, text)
-    return r == QMessageBox.StandardButton.Yes
+def _choice_width(caption: str) -> int:
+    return max(90, min(200, 8 * len(caption) + 28))
+
+
+def ask(parent, title: str, text: str, choices: list,
+        *, detail: str = "", width: int = 400, default=None):
+    """Modal choice dialog with app-styled buttons.
+
+    ``choices`` entries are ``(caption, value)`` or ``(caption, value, role)``
+    where ``role`` is a ``button()`` object name (``secondary``, ``danger``, …).
+    Returns the clicked value, or ``default`` if the dialog is closed.
+    """
+    dlg = QDialog(parent or _main_window)
+    dlg.setWindowTitle(title)
+    dlg.setModal(True)
+    dlg.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
+    dlg.setMinimumWidth(width)
+    outer = QVBoxLayout(dlg)
+    outer.setContentsMargins(10, 10, 10, 10)
+    frame = QFrame()
+    frame.setObjectName("card")
+    outer.addWidget(frame)
+    lay = QVBoxLayout(frame)
+    lay.setContentsMargins(16, 16, 16, 14)
+    lay.setSpacing(12)
+    lb = QLabel(text)
+    lb.setObjectName("bold")
+    lb.setWordWrap(True)
+    lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    lay.addWidget(lb)
+    if detail:
+        d = QLabel(detail)
+        d.setWordWrap(True)
+        d.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(d)
+    result = {"value": default}
+
+    def pick(value):
+        result["value"] = value
+        dlg.accept()
+
+    row = QHBoxLayout()
+    row.setSpacing(10)
+    row.addStretch(1)
+    for choice in choices:
+        if len(choice) == 3:
+            caption, value, role = choice
+        else:
+            caption, value = choice
+            role = None
+        row.addWidget(button(caption, lambda v=value: pick(v), role, _choice_width(caption), 34))
+    row.addStretch(1)
+    lay.addLayout(row)
+    center_on(dlg, parent or _main_window)
+    dlg.exec()
+    return result["value"]
+
+
+def confirm(parent, title: str, text: str, *, danger: bool = False,
+            yes: str = "Yes", no: str = "No") -> bool:
+    """Yes/No confirm with styled buttons. ``danger=True`` paints Yes red."""
+    yes_role = "danger" if danger else None
+    return ask(
+        parent, title, text,
+        [(yes, True, yes_role), (no, False, "secondary")],
+        default=False,
+    ) is True
 
 
 # ------------------ small widget factories ------------------ #
@@ -963,20 +1027,17 @@ def _message_popup(title: str, text: str, buttons: list[tuple[str, Optional[Call
         d.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(d)
     row = QHBoxLayout()
+    row.setSpacing(10)
     row.addStretch(1)
     for caption, cb in buttons:
-        b = QPushButton(caption)
-        b.setFixedWidth(90)
-        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        role = "secondary" if (cb is None and caption.lower() in {"ok", "close", "no"}) else None
 
-        def clicked(_c=False, cb=cb):
+        def clicked(cb=cb):
             dlg.close()
             if cb is not None:
                 cb()
 
-        b.clicked.connect(clicked)
-        row.addWidget(b)
-        row.addSpacing(8)
+        row.addWidget(button(caption, clicked, role, _choice_width(caption), 34))
     row.addStretch(1)
     lay.addLayout(row)
     if modal:

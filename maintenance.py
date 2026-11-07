@@ -16,7 +16,6 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLineEdit,
     QListWidget,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
@@ -145,21 +144,18 @@ def _ask_duplicate_tables(parent, tables):
     duplicates = list(dict.fromkeys(table for table in tables if counts[table] > 1))
     if not duplicates:
         return "yes"
-    dialog = QMessageBox(parent)
-    dialog.setWindowTitle("Duplicate tables")
-    dialog.setIcon(QMessageBox.Icon.Question)
-    dialog.setText("These tables appear more than once:\n" + ", ".join(duplicates) + "\n\nProceed anyway?")
-    yes = dialog.addButton("Yes", QMessageBox.ButtonRole.AcceptRole)
-    remove = dialog.addButton("Remove duplicates", QMessageBox.ButtonRole.ActionRole)
-    no = dialog.addButton("No", QMessageBox.ButtonRole.RejectRole)
-    dialog.setDefaultButton(no)
-    dialog.setEscapeButton(no)
-    dialog.exec()
-    if dialog.clickedButton() is yes:
-        return "yes"
-    if dialog.clickedButton() is remove:
-        return "remove"
-    return "no"
+    return util.ask(
+        parent,
+        "Duplicate tables",
+        "These tables appear more than once:\n" + ", ".join(duplicates) + "\n\nProceed anyway?",
+        [
+            ("Yes", "yes"),
+            ("Remove duplicates", "remove", "secondary"),
+            ("No", "no", "secondary"),
+        ],
+        width=420,
+        default="no",
+    )
 
 
 class MaintenancePage(Page):

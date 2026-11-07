@@ -40,13 +40,14 @@ BACBO_ISSUE_TYPES = [
     "Dice on edge",
     "Dice recognition",
     "Dice jumped out of shaker",
-    #"Shaker issue",
+    "Shaker issue",
 ]
 # Balloon Race / Mega Ball
 BALL_GAME_ISSUE_TYPES = [
     "Ball fell back into the bulb",
     "Balls not floating",
     "No ball at the top",
+    "Ball stuck in valve",
 ]
 
 STANDARD_ROULETTE_ISSUE_TYPES = [
@@ -135,17 +136,16 @@ def jira_issue_type(game_type: str, label: str, *, undo_balls: bool = True):
     if is_pachinko(game_type):
         return GAME_ISSUE_IDS.get(label)
     if is_bacbo(game_type):
-        return {
-            "Dice on edge": "dice_on_edge",
-            "Shaker issue": "shaker_issue",
-            "Dice recognition": "dice_recognition",
-            "Dice jumped out of shaker": "dice_jumped",
-        }.get(label)
+        if label == "Shaker issue":
+            return "shaker_issue"
+        return GAME_ISSUE_IDS.get(label)  # Dice on edge / recognition / jumped → 8–10
     if is_ball_game(game_type):
         if label == "Ball fell back into the bulb":
             return "ball_fell_into_bulb"
         if label == "Balls not floating":
             return "balls_not_floating_undo" if undo_balls else "balls_not_floating"
+        if label == "No ball at the top":
+            return GAME_ISSUE_IDS.get(label)  # 12
         if label == "Ball stuck in valve":
             return "ball_stuck_valve"
         return None
@@ -154,6 +154,9 @@ def jira_issue_type(game_type: str, label: str, *, undo_balls: bool = True):
             return "roulette_launch"
         if label == "Sensor broken":
             return "roulette_sensor"
+        if label == "Wheel does not respond":
+            return "roulette_wheel"
         if label == "Wrong winning number captured":
             return "roulette_wrong_number"
+        # "Winning number not captured" still needs its own harvested Jira option id
     return None

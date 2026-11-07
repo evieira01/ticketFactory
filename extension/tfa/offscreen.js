@@ -107,6 +107,11 @@ async function connect() {
         void chrome.runtime.lastError;
       });
     }
+    if (msg.type === "sync_all") {
+      chrome.runtime.sendMessage({ type: "tfSyncAll" }, () => {
+        void chrome.runtime.lastError;
+      });
+    }
   };
 
   ws.onclose = () => {

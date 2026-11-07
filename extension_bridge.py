@@ -411,6 +411,8 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         try:
             pending = drain_extension_removals()
             client.send_dict({"type": "hello", "ok": True})
+            # Ask TFA to re-push its full list — recovers signals dropped by old TF caps / restarts
+            client.send_dict({"type": "sync_all"})
             if pending:
                 client.send_dict({"type": "remove", "ids": pending})
 

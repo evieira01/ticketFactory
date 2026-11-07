@@ -47,10 +47,11 @@ from util import (  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-SIGNALS_SIZE = (460, 520)
+SIGNALS_SIZE = (420, 520)
 TICKET_SIZE = (420, 620)
+ARCHIVE_SIZE = (440, 400)
 
-W_TABLE, W_SIGNAL, W_TIME, W_ACTION = 70, 190, 80, 88
+W_TABLE, W_SIGNAL, W_TIME, W_ACTION = 70, 190, 80, 28
 GAT_URL = "https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/{id}"
 _DAY_ROLE = Qt.ItemDataRole.UserRole + 1
 
@@ -63,10 +64,29 @@ def _signal_day(signal: dict):
 def _day_action_button(text: str, on_click) -> QPushButton:
     btn = QPushButton(text)
     btn.setObjectName("dayAction")
-    btn.setFixedSize(W_ACTION - 8, 22)
+    btn.setFixedSize(86, 22)
     btn.setCursor(Qt.CursorShape.PointingHandCursor)
     btn.clicked.connect(lambda _checked=False: on_click())
     return btn
+
+
+def _day_header_widget(heading: str, action_text: str, on_click) -> QWidget:
+    """Day label + Archive/Unarchive sitting right next to it (not shoved to the far edge)."""
+    wrap = QWidget()
+    wrap.setAutoFillBackground(True)
+    wrap.setStyleSheet("background-color: #303030;")
+    lay = QHBoxLayout(wrap)
+    lay.setContentsMargins(6, 0, 4, 0)
+    lay.setSpacing(10)
+    lb = QLabel(heading)
+    f = QFont(lb.font())
+    f.setBold(True)
+    lb.setFont(f)
+    lb.setStyleSheet("color: #bdbdbd; background: transparent;")
+    lay.addWidget(lb)
+    lay.addWidget(_day_action_button(action_text, on_click))
+    lay.addStretch(1)
+    return wrap
 
 
 def _row_action_button(text: str, on_click, *, danger: bool = False) -> QPushButton:
@@ -206,7 +226,7 @@ class SignalsPage(Page):
                 self.signals.append(signal)
                 changed = True
             if changed:
-                self.signals[:] = extension_bridge.sort_signals(self.signals)[:50]
+                self.signals[:] = extension_bridge.sort_signals(self.signals)
                 self.refresh_list()
         finally:
             self._poll_busy = False
@@ -251,19 +271,19 @@ class SignalsPage(Page):
             day = _signal_day(signal)
             if day != previous_day:
                 heading = extension_bridge.format_signal_day_heading(day)
-                hdr = QTreeWidgetItem(["", heading, "", ""])
+                hdr = QTreeWidgetItem(["", "", "", ""])
                 hdr.setFlags(Qt.ItemFlag.ItemIsEnabled)
                 hdr.setData(0, _DAY_ROLE, day.isoformat() if day else "")
-                f = QFont(hdr.font(1))
-                f.setBold(True)
                 for c in range(4):
-                    hdr.setFont(c, f)
                     hdr.setBackground(c, QBrush(QColor("#303030")))
-                    hdr.setForeground(c, QBrush(QColor("#bdbdbd")))
                 self.tree.addTopLevelItem(hdr)
+                hdr.setFirstColumnSpanned(True)
                 self.tree.setItemWidget(
-                    hdr, 3,
-                    _day_action_button("Archive", lambda d=day, h=heading: self.archive_day(d, h)),
+                    hdr, 0,
+                    _day_header_widget(
+                        heading, "Archive",
+                        lambda d=day, h=heading: self.archive_day(d, h),
+                    ),
                 )
                 previous_day = day
             item = QTreeWidgetItem([
@@ -282,6 +302,15 @@ class SignalsPage(Page):
                 remove.setToolTip("Remove SOS from your list")
                 remove.setAccessibleName("Remove SOS from your list")
                 self.tree.setItemWidget(item, 3, remove)
+            else:
+                archive_btn = _row_action_button(
+                    "×",
+                    lambda signal_id=sid: self.archive_one_by_id(signal_id),
+                    danger=True,
+                )
+                archive_btn.setToolTip("Archive signal")
+                archive_btn.setAccessibleName("Archive signal")
+                self.tree.setItemWidget(item, 3, archive_btn)
             if prev_id and sid == str(prev_id):
                 select_item = item
         self.tree.blockSignals(False)
@@ -353,6 +382,14 @@ class SignalsPage(Page):
             self._selected_id = None
         self.refresh_list()
 
+    def archive_one_by_id(self, signal_id: str) -> None:
+        sid = str(signal_id or "").strip()
+        if not sid:
+            return
+        sig = next((s for s in self.signals if str(s.get("id")) == sid), None)
+        if sig:
+            self.archive_one(sig)
+
     def archive_one(self, sig: dict) -> None:
         if not sig:
             return
@@ -395,7 +432,7 @@ class SignalsPage(Page):
             return False
         self.signals[:] = [s for s in self.signals if str(s.get("id")) != sid]
         self.signals.append(restored)
-        self.signals[:] = extension_bridge.sort_signals(self.signals)[:50]
+        self.signals[:] = extension_bridge.sort_signals(self.signals)
         self._selected_id = sid
         self.refresh_list()
         logger.info("Reverted signal from archive: id=%s", sid)
@@ -484,7 +521,7 @@ class ArchiveDialog(QDialog):
         self._page = page
         self._mode = None  # None | "revert" | "delete"
         self.setWindowTitle("Archive")
-        self.resize(560, 420)
+        self.resize(*ARCHIVE_SIZE)
         self.setModal(True)
 
         lay = QVBoxLayout(self)
@@ -564,19 +601,16 @@ class ArchiveDialog(QDialog):
             day = _signal_day(entry)
             if day != previous_day:
                 heading = extension_bridge.format_signal_day_heading(day)
-                hdr = QTreeWidgetItem(["", heading, "", ""])
+                hdr = QTreeWidgetItem(["", "", "", ""])
                 hdr.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                f = QFont(hdr.font(1))
-                f.setBold(True)
                 for c in range(4):
-                    hdr.setFont(c, f)
                     hdr.setBackground(c, QBrush(QColor("#303030")))
-                    hdr.setForeground(c, QBrush(QColor("#bdbdbd")))
                 self.tree.addTopLevelItem(hdr)
+                hdr.setFirstColumnSpanned(True)
                 self.tree.setItemWidget(
-                    hdr, 3,
-                    _day_action_button(
-                        "Unarchive",
+                    hdr, 0,
+                    _day_header_widget(
+                        heading, "Unarchive",
                         lambda d=day, h=heading: self._unarchive_day(d, h),
                     ),
                 )
@@ -628,6 +662,7 @@ class ArchiveDialog(QDialog):
             self,
             "Delete archived signal",
             "Permanently delete this archived signal? This cannot be undone.",
+            danger=True,
         ):
             return
         if extension_bridge.delete_from_archive(sid):

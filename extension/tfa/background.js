@@ -199,6 +199,40 @@ async function pushUnsyncedSignals() {
   }
 }
 
+async function pushAllSignals() {
+  // Re-send the whole extension list so TF can recover days dropped by old caps / restarts.
+  const result = await storageGet(["signals", "pendingRemovals", "syncedSignalIds"]);
+  const skip = new Set(
+    (Array.isArray(result.pendingRemovals) ? result.pendingRemovals : []).map(String)
+  );
+  const list = (Array.isArray(result.signals) ? result.signals : []).filter(
+    (s) => s && s.id && !skip.has(String(s.id))
+  );
+  if (!list.length) return;
+
+  const keepSynced = new Set(
+    (Array.isArray(result.syncedSignalIds) ? result.syncedSignalIds : [])
+      .map(String)
+      .filter((id) => skip.has(id) || !list.some((s) => String(s.id) === id))
+  );
+  await storageSet({ syncedSignalIds: [...keepSynced] });
+
+  let failed = 0;
+  for (const signal of list) {
+    try {
+      await writeSignalFile(signal);
+    } catch (e) {
+      failed += 1;
+    }
+  }
+  console.log(
+    "[TFA] full sync",
+    list.length - failed,
+    "signal(s) to Ticket Factory",
+    failed ? `(${failed} failed)` : ""
+  );
+}
+
 async function syncNow() {
   await nudgeOffscreenWs();
   await flushPendingRemovals();
@@ -326,6 +360,13 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     applyRemoteRemovals(message.ids || []);
     sendResponse({ ok: true });
     return;
+  }
+
+  if (message.type === "tfSyncAll") {
+    pushAllSignals()
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
   }
 
   if (message.type === "signalCaptured") {

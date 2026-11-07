@@ -193,7 +193,7 @@ class MenuPage(Page):
     # ---------------- shift ---------------- #
     def _on_shift_tz_selected(self, choice: str) -> None:
         if self._shift_updating:
-            return
+        return
         raw = (choice or "").strip()
         if raw.lower() in ("auto", "pc time") or not raw:
             backend.save_shift_timezone(None)
@@ -239,7 +239,7 @@ class MenuPage(Page):
                 if connected:
                     self.signals_btn.set_chrome(bg=theme.ACCENT, hover=theme.ACCENT_HOVER,
                                                 text="#ffffff")
-                else:
+    else:
                     self.signals_btn.set_chrome(bg="#4d4d4d", hover="#5c5c5c",
                                                 text="#9a9a9a", disabled_text="#9a9a9a")
             _repolish(self.signals_btn)
@@ -361,7 +361,7 @@ class Window(QMainWindow):
             self.menu.refresh_signals_button()
             util.warning(self, "Signals",
                          "Extension missing or not on. Please install/activate it in order to use this function.")
-            return
+        return
         log.info("Button pressed: Signals")
         self.show_page(self.signals)
 
@@ -369,7 +369,7 @@ class Window(QMainWindow):
         if not extension_bridge.extension_connected():
             util.warning(self, "Signals",
                          "Extension missing or not on. Please install/activate it in order to use this function.")
-            return
+        return
         self.show_page(self.signals)
 
     def show_signal_ticket(self, sig) -> None:
