@@ -19,7 +19,6 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
-    QListWidget,
     QScrollArea,
     QTreeWidget,
     QTreeWidgetItem,
@@ -31,6 +30,7 @@ import backend  # noqa: E402
 import extension_bridge  # noqa: E402
 
 import issue_types  # noqa: E402
+import theme  # noqa: E402
 import util  # noqa: E402
 from util import (  # noqa: E402
     DateTimeEdit,
@@ -47,18 +47,35 @@ from util import (  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-SIGNALS_SIZE = (420, 520)
+SIGNALS_SIZE = (460, 520)
 TICKET_SIZE = (420, 620)
 
-W_TABLE, W_SIGNAL, W_TIME = 70, 190, 80
+W_TABLE, W_SIGNAL, W_TIME, W_ACTION = 70, 190, 80, 88
 GAT_URL = "https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/{id}"
+_DAY_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
-def _row_text(signal: dict) -> str:
-    table = str(signal.get("number") or "—")[:6].ljust(6)
-    name = str(signal.get("name") or "Unknown")[:28].ljust(28)
-    stime = str(signal.get("time") or "—")
-    return f"{table}  {name}  {stime}"
+def _signal_day(signal: dict):
+    captured = extension_bridge.signal_capture_datetime(signal)
+    return captured.date() if captured else None
+
+
+def _day_action_button(text: str, on_click) -> QPushButton:
+    btn = QPushButton(text)
+    btn.setObjectName("dayAction")
+    btn.setFixedSize(W_ACTION - 8, 22)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.clicked.connect(lambda _checked=False: on_click())
+    return btn
+
+
+def _row_action_button(text: str, on_click, *, danger: bool = False) -> QPushButton:
+    btn = QPushButton(text)
+    btn.setObjectName("deleteX" if danger else "rowAction")
+    btn.setFixedSize(22, 22)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.clicked.connect(lambda _checked=False: on_click())
+    return btn
 
 
 # ====================================================================== #
@@ -107,7 +124,7 @@ class SignalsPage(Page):
         self.tree.setUniformRowHeights(True)
         self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tree.setSelectionMode(QTreeWidget.SelectionMode.SingleSelection)
-        for i, w in enumerate((W_TABLE, W_SIGNAL, W_TIME, 28)):
+        for i, w in enumerate((W_TABLE, W_SIGNAL, W_TIME, W_ACTION)):
             self.tree.setColumnWidth(i, w)
         self.tree.header().setStretchLastSection(False)
         self.tree.itemSelectionChanged.connect(self._remember_selection)
@@ -231,19 +248,23 @@ class SignalsPage(Page):
             sid = str(signal.get("id") or "")
             if not sid:
                 continue
-            captured = extension_bridge.signal_capture_datetime(signal)
-            day = captured.date() if captured else None
+            day = _signal_day(signal)
             if day != previous_day:
                 heading = extension_bridge.format_signal_day_heading(day)
-                hdr = QTreeWidgetItem(["", heading, ""])
+                hdr = QTreeWidgetItem(["", heading, "", ""])
                 hdr.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                hdr.setData(0, _DAY_ROLE, day.isoformat() if day else "")
                 f = QFont(hdr.font(1))
                 f.setBold(True)
-                for c in range(3):
+                for c in range(4):
                     hdr.setFont(c, f)
                     hdr.setBackground(c, QBrush(QColor("#303030")))
                     hdr.setForeground(c, QBrush(QColor("#bdbdbd")))
                 self.tree.addTopLevelItem(hdr)
+                self.tree.setItemWidget(
+                    hdr, 3,
+                    _day_action_button("Archive", lambda d=day, h=heading: self.archive_day(d, h)),
+                )
                 previous_day = day
             item = QTreeWidgetItem([
                 str(signal.get("number") or "—"),
@@ -256,12 +277,10 @@ class SignalsPage(Page):
                 for column in range(self.tree.columnCount()):
                     item.setBackground(column, QBrush(QColor("#9b3333")))
                     item.setForeground(column, QBrush(QColor("#ffffff")))
-                remove = QPushButton("×")
-                remove.setObjectName("deleteX")
-                remove.setFixedSize(22, 22)
+                remove = _row_action_button(
+                    "×", lambda signal_id=sid: self.dismiss_sos(signal_id), danger=True)
                 remove.setToolTip("Remove SOS from your list")
                 remove.setAccessibleName("Remove SOS from your list")
-                remove.clicked.connect(lambda _checked=False, signal_id=sid: self.dismiss_sos(signal_id))
                 self.tree.setItemWidget(item, 3, remove)
             if prev_id and sid == str(prev_id):
                 select_item = item
@@ -271,6 +290,35 @@ class SignalsPage(Page):
             self.tree.scrollToItem(select_item)
 
     # ---------------- actions ---------------- #
+    def archive_day(self, day, heading: str | None = None) -> None:
+        """Archive every active signal that belongs to the given calendar day."""
+        matches = [s for s in self.signals if _signal_day(s) == day]
+        if not matches:
+            return
+        label = heading or extension_bridge.format_signal_day_heading(day)
+        if not util.confirm(
+            self,
+            "Archive day",
+            f"Archive all {len(matches)} signal(s) from {label}?",
+        ):
+            return
+        ids = []
+        for sig in list(matches):
+            sid = str(sig.get("id") or "").strip()
+            if not sid:
+                continue
+            extension_bridge.archive_signal(sig)
+            extension_bridge.delete_signal_files(sid)
+            ids.append(sid)
+        if ids:
+            extension_bridge.queue_extension_removal(*ids)
+        id_set = set(ids)
+        self.signals[:] = [s for s in self.signals if str(s.get("id")) not in id_set]
+        if self._selected_id in id_set:
+            self._selected_id = None
+        self.refresh_list()
+        logger.info("Archived day %s (%s signal(s))", label, len(ids))
+
     def clear_all(self) -> None:
         """Move every active signal into the archive (kept 3 days) and sync the extension popup."""
         if not self.signals:
@@ -429,70 +477,158 @@ class SosTicketDialog(QDialog):
 
 
 class ArchiveDialog(QDialog):
-    """Browse archived signals — Revert or Delete."""
+    """Browse archived signals — day unarchive, plus Revert/Delete modes for per-row actions."""
 
     def __init__(self, page: SignalsPage):
         super().__init__(page)
         self._page = page
+        self._mode = None  # None | "revert" | "delete"
         self.setWindowTitle("Archive")
-        self.resize(560, 400)
+        self.resize(560, 420)
         self.setModal(True)
-        self._rows: list = []
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 14, 14, 14)
-        lay.addWidget(label("Archived signals (newest first)", "bold"))
-        lay.addWidget(label("Signals older than 3 days are deleted automatically when Ticket Factory starts.",
-                            "muted", wrap=True))
-        self.list = QListWidget()
-        self.list.setObjectName("archive")
-        lay.addWidget(self.list, 1)
+        lay.addWidget(label("Archived signals", "bold"))
+        lay.addWidget(label(
+            "Grouped by signal day. Older than 3 days are deleted automatically when Ticket Factory starts.",
+            "muted", wrap=True))
+
+        hdr = QWidget()
+        hl = QHBoxLayout(hdr)
+        hl.setContentsMargins(6, 0, 0, 0)
+        hl.setSpacing(0)
+        for text, w in (("Table", W_TABLE), ("Signal", W_SIGNAL), ("Time", W_TIME)):
+            lb = QLabel(text)
+            lb.setFixedWidth(w)
+            lb.setStyleSheet("font-weight: bold; font-size: 9pt; color: #a6a6a6;")
+            hl.addWidget(lb)
+        hl.addStretch(1)
+        lay.addWidget(hdr)
+
+        self.tree = QTreeWidget()
+        self.tree.setObjectName("archive")
+        self.tree.setHeaderHidden(True)
+        self.tree.setColumnCount(4)
+        self.tree.setRootIsDecorated(False)
+        self.tree.setIndentation(0)
+        self.tree.setUniformRowHeights(True)
+        self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tree.setSelectionMode(QTreeWidget.SelectionMode.NoSelection)
+        for i, w in enumerate((W_TABLE, W_SIGNAL, W_TIME, W_ACTION)):
+            self.tree.setColumnWidth(i, w)
+        self.tree.header().setStretchLastSection(False)
+        lay.addWidget(self.tree, 1)
+
         row = QHBoxLayout()
-        row.addWidget(button("Revert", self._revert, None, 100))
-        row.addWidget(button("Delete", self._delete, "danger", 100))
+        self.revert_btn = button("Revert", self._toggle_revert, "secondary", 100)
+        self.delete_btn = button("Delete", self._toggle_delete, "danger", 100)
+        row.addWidget(self.revert_btn)
+        row.addWidget(self.delete_btn)
         row.addStretch(1)
         row.addWidget(button("Close", self.accept, None, 80))
         lay.addLayout(row)
         self._refresh()
 
+    def _set_mode(self, mode: str | None) -> None:
+        self._mode = mode
+        if mode == "revert":
+            self.revert_btn.set_chrome(bg="#2d7d2d", hover="#236b23")
+        else:
+            self.revert_btn.set_chrome(bg=theme.GRAY_BTN, hover=theme.GRAY_BTN_HOVER)
+        if mode == "delete":
+            self.delete_btn.set_chrome(bg=theme.DANGER, hover=theme.DANGER_HOVER)
+        else:
+            self.delete_btn.set_chrome(bg=theme.DANGER, hover=theme.DANGER_HOVER)
+        self._refresh()
+
+    def _toggle_revert(self) -> None:
+        self._set_mode(None if self._mode == "revert" else "revert")
+
+    def _toggle_delete(self) -> None:
+        self._set_mode(None if self._mode == "delete" else "delete")
+
     def _refresh(self) -> None:
-        entries = extension_bridge.list_archive()
-        self.list.clear()
-        self._rows = []
+        entries = extension_bridge.sort_signals(extension_bridge.list_archive())
+        self.tree.clear()
         if not entries:
-            self.list.addItem("(empty)")
+            empty = QTreeWidgetItem(["", "(empty)", "", ""])
+            empty.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            self.tree.addTopLevelItem(empty)
             return
-        prev_day = None
+        previous_day = object()
         for entry in entries:
-            archived = str(entry.get("archivedAt") or "")[:19].replace("T", " ")
-            day = archived[:10] if len(archived) >= 10 else archived
-            if prev_day is not None and day != prev_day:
-                self.list.addItem("")
-                self._rows.append(None)
-            self.list.addItem(f"{archived}  {_row_text(entry)}")
-            self._rows.append(entry)
-            prev_day = day
+            sid = str(entry.get("id") or "")
+            if not sid:
+                continue
+            day = _signal_day(entry)
+            if day != previous_day:
+                heading = extension_bridge.format_signal_day_heading(day)
+                hdr = QTreeWidgetItem(["", heading, "", ""])
+                hdr.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                f = QFont(hdr.font(1))
+                f.setBold(True)
+                for c in range(4):
+                    hdr.setFont(c, f)
+                    hdr.setBackground(c, QBrush(QColor("#303030")))
+                    hdr.setForeground(c, QBrush(QColor("#bdbdbd")))
+                self.tree.addTopLevelItem(hdr)
+                self.tree.setItemWidget(
+                    hdr, 3,
+                    _day_action_button(
+                        "Unarchive",
+                        lambda d=day, h=heading: self._unarchive_day(d, h),
+                    ),
+                )
+                previous_day = day
+            item = QTreeWidgetItem([
+                str(entry.get("number") or "—"),
+                str(entry.get("name") or "Unknown"),
+                str(entry.get("time") or "—"),
+            ])
+            item.setData(0, Qt.ItemDataRole.UserRole, sid)
+            self.tree.addTopLevelItem(item)
+            if self._mode == "revert":
+                self.tree.setItemWidget(
+                    item, 3,
+                    _row_action_button("↩", lambda signal_id=sid: self._revert_one(signal_id)),
+                )
+            elif self._mode == "delete":
+                btn = _row_action_button(
+                    "×", lambda signal_id=sid: self._delete_one(signal_id), danger=True)
+                btn.setToolTip("Delete permanently")
+                self.tree.setItemWidget(item, 3, btn)
 
-    def _selected(self):
-        row = self.list.currentRow()
-        if row < 0 or row >= len(self._rows):
-            return None
-        return self._rows[row]
-
-    def _revert(self) -> None:
-        entry = self._selected()
-        if not entry:
+    def _unarchive_day(self, day, heading: str | None = None) -> None:
+        matches = [e for e in extension_bridge.list_archive() if _signal_day(e) == day]
+        if not matches:
             return
-        if self._page.revert(str(entry.get("id") or "")):
+        label = heading or extension_bridge.format_signal_day_heading(day)
+        if not util.confirm(
+            self,
+            "Unarchive day",
+            f"Unarchive all {len(matches)} signal(s) from {label}?",
+        ):
+            return
+        restored = 0
+        for entry in matches:
+            if self._page.revert(str(entry.get("id") or "")):
+                restored += 1
+        self._refresh()
+        logger.info("Unarchived day %s (%s signal(s))", label, restored)
+
+    def _revert_one(self, sid: str) -> None:
+        if self._page.revert(sid):
             self._refresh()
 
-    def _delete(self) -> None:
-        entry = self._selected()
-        if not entry:
+    def _delete_one(self, sid: str) -> None:
+        if not sid:
             return
-        sid = str(entry.get("id") or "")
-        if not util.confirm(self, "Delete archived signal",
-                            "Permanently delete this archived signal? This cannot be undone."):
+        if not util.confirm(
+            self,
+            "Delete archived signal",
+            "Permanently delete this archived signal? This cannot be undone.",
+        ):
             return
         if extension_bridge.delete_from_archive(sid):
             extension_bridge.queue_extension_removal(sid)

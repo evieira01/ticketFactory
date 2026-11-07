@@ -214,15 +214,25 @@ QListWidget#tableList {{
 }}
 QListWidget::item {{ padding: 2px 4px; }}
 QListWidget::item:selected {{ background-color: {ACCENT}; color: #ffffff; }}
-QListWidget#archive {{
-    background-color: {CARD}; border: none; border-radius: 6px; font-family: Consolas; font-size: 9pt;
-}}
-QTreeWidget#signals {{
+QTreeWidget#signals, QTreeWidget#archive {{
     background-color: {CARD}; border: none; border-radius: 6px; outline: none; padding: 2px;
     alternate-background-color: {CARD}; color: {TEXT};
 }}
-QTreeWidget#signals::item {{ height: 24px; }}
-QTreeWidget#signals::item:selected {{ background-color: {ACCENT}; color: #ffffff; }}
+QTreeWidget#signals::item, QTreeWidget#archive::item {{ height: 26px; }}
+QTreeWidget#signals::item:selected, QTreeWidget#archive::item:selected {{
+    background-color: {ACCENT}; color: #ffffff;
+}}
+QPushButton#dayAction {{
+    background-color: {GRAY_BTN}; color: {TEXT}; border: none; border-radius: 4px;
+    font-size: 11px; font-weight: 600; padding: 0px 6px;
+}}
+QPushButton#dayAction:hover {{ background-color: {GRAY_BTN_HOVER}; }}
+QPushButton#rowAction {{
+    background-color: {GRAY_BTN}; color: {TEXT}; border: none; border-radius: 3px;
+    font-size: 12px; font-weight: 700; padding: 0px;
+    min-width: 22px; max-width: 22px; min-height: 22px; max-height: 22px;
+}}
+QPushButton#rowAction:hover {{ background-color: {GRAY_BTN_HOVER}; }}
 
 /* ---------- check / radio ---------- */
 QCheckBox, QRadioButton {{ spacing: 8px; background: transparent; }}
