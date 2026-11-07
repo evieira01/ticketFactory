@@ -227,6 +227,16 @@ QPushButton#dayAction {{
     font-size: 11px; font-weight: 600; padding: 0px 6px;
 }}
 QPushButton#dayAction:hover {{ background-color: {GRAY_BTN_HOVER}; }}
+QPushButton#unarchiveAction {{
+    background-color: {ACCENT}; color: #ffffff; border: none; border-radius: 4px;
+    font-size: 11px; font-weight: 600; padding: 0px 6px;
+}}
+QPushButton#unarchiveAction:hover {{ background-color: {ACCENT_HOVER}; }}
+QPushButton#signalRemove {{
+    background-color: transparent; color: #cccccc; border: none; padding: 0px;
+    font-size: 14px; font-weight: 700;
+}}
+QPushButton#signalRemove:hover {{ background-color: transparent; color: #ffffff; }}
 QPushButton#rowAction {{
     background-color: {GRAY_BTN}; color: {TEXT}; border: none; border-radius: 3px;
     font-size: 12px; font-weight: 700; padding: 0px;

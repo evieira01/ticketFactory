@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
 
 SIGNALS_SIZE = (420, 520)
 TICKET_SIZE = (420, 620)
-ARCHIVE_SIZE = (440, 400)
+ARCHIVE_SIZE = (420, 400)
 
 W_TABLE, W_SIGNAL, W_TIME, W_ACTION = 70, 190, 80, 28
 GAT_URL = "https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/{id}"
@@ -63,7 +63,7 @@ def _signal_day(signal: dict):
 
 def _day_action_button(text: str, on_click) -> QPushButton:
     btn = QPushButton(text)
-    btn.setObjectName("dayAction")
+    btn.setObjectName("unarchiveAction" if text == "Unarchive" else "dayAction")
     btn.setFixedSize(86, 22)
     btn.setCursor(Qt.CursorShape.PointingHandCursor)
     btn.clicked.connect(lambda _checked=False: on_click())
@@ -74,7 +74,8 @@ def _day_header_widget(heading: str, action_text: str, on_click) -> QWidget:
     """Day label + Archive/Unarchive sitting right next to it (not shoved to the far edge)."""
     wrap = QWidget()
     wrap.setAutoFillBackground(True)
-    wrap.setStyleSheet("background-color: #303030;")
+    wrap.setObjectName("dayHeader")
+    wrap.setStyleSheet("QWidget#dayHeader { background-color: #303030; }")
     lay = QHBoxLayout(wrap)
     lay.setContentsMargins(6, 0, 4, 0)
     lay.setSpacing(10)
@@ -298,7 +299,8 @@ class SignalsPage(Page):
                     item.setBackground(column, QBrush(QColor("#9b3333")))
                     item.setForeground(column, QBrush(QColor("#ffffff")))
                 remove = _row_action_button(
-                    "×", lambda signal_id=sid: self.dismiss_sos(signal_id), danger=True)
+                    "×", lambda signal_id=sid: self.dismiss_sos(signal_id))
+                remove.setObjectName("signalRemove")
                 remove.setToolTip("Remove SOS from your list")
                 remove.setAccessibleName("Remove SOS from your list")
                 self.tree.setItemWidget(item, 3, remove)
@@ -306,8 +308,8 @@ class SignalsPage(Page):
                 archive_btn = _row_action_button(
                     "×",
                     lambda signal_id=sid: self.archive_one_by_id(signal_id),
-                    danger=True,
                 )
+                archive_btn.setObjectName("signalRemove")
                 archive_btn.setToolTip("Archive signal")
                 archive_btn.setAccessibleName("Archive signal")
                 self.tree.setItemWidget(item, 3, archive_btn)
@@ -521,7 +523,7 @@ class ArchiveDialog(QDialog):
         self._page = page
         self._mode = None  # None | "revert" | "delete"
         self.setWindowTitle("Archive")
-        self.resize(*ARCHIVE_SIZE)
+        self.setFixedSize(*ARCHIVE_SIZE)
         self.setModal(True)
 
         lay = QVBoxLayout(self)
