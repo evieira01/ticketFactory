@@ -121,6 +121,13 @@ class TableList(QWidget):
 def _resolve_tables(tables):
     """Split a list of tables into (valid_tables, missing_tables). Runs on a worker thread."""
     valid, missing = [], []
+    if backend.load_table_fetch_mode() == "on_demand":
+        # Resolve the entire list in one query (or bounded chunks), retaining duplicate entries.
+        numbers = [str(t).strip() for t in tables if len(str(t).strip()) >= 2]
+        found = backend._lookup_tables(numbers) if numbers else {}
+        for table in tables:
+            (valid if found.get(str(table).strip()) else missing).append(table)
+        return valid, missing
     for t in tables:
         try:
             current_table, _, __ = backend.getTable(t)

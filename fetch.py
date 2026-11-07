@@ -290,44 +290,53 @@ def fetchTables(studioList: list, pat: str) -> int:
     return 0
 
 
-def find_table_on_demand(studio_keys: list[str], table_number: str, pat: str) -> tuple | None:
-    """Look up one table in the selected studios and extract its fields from the response."""
-    number = str(table_number).strip()
+def find_tables_on_demand(studio_keys: list[str], table_numbers: list[str], pat: str) -> dict:
+    """Look up requested table numbers in the selected studios, in bounded batches."""
+    numbers = list(dict.fromkeys(str(number).strip() for number in table_numbers))
     keys = sorted(set(str(key).strip() for key in studio_keys))
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", number):
+    if any(not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", number) for number in numbers):
         raise ValueError("Invalid table number")
     if not keys or any(not re.fullmatch(r"BODATA-[0-9]+", key) for key in keys):
         raise ValueError("Select at least one valid studio location")
     if not pat:
         raise ValueError("Configure a PAT before looking up tables")
+    if not numbers:
+        return {}
     studios = ", ".join(f'"{key}"' for key in keys)
-    table_filter = f'"Table Number" IN ("{number}")'
     studio_filter = f'"Studio Code" IN ({studios})'
-    deadline = time.monotonic() + 30
-    objects = _fetch_all_iql_objects(pat, f'{studio_filter} AND {table_filter}', True, 100, deadline=deadline)
-    if objects is None:
-        raise RuntimeError("Jira table lookup failed")
-    def matching(obj):
-        attrs = obj.get("attributes") or []
-        return (get_attr_by_id(attrs, TABLE_NUM_ID).strip() == number
-                and get_attr_by_id(attrs, STUDIO_CODE_ID, use_key=True) in keys)
-    objects = [obj for obj in objects if matching(obj)]
-    if not objects:
-        return None
-    if len(objects) != 1:
-        raise ValueError(f"Table {number} matches multiple selected studios or records")
-    candidate = objects[0]
-    floor = get_attr_by_id(candidate.get("attributes") or [], FLOOR_ID, use_key=True)
-    if not re.fullmatch(r"BODATA-[0-9]+", floor or ""):
-        raise ValueError(f"Table {number} has no valid floor code")
-    obj = candidate
-    attrs = obj.get("attributes") or []
-    key = str(obj.get("objectKey") or "").strip()
-    if not re.fullmatch(r"BODATA-[0-9]+", key):
-        raise ValueError(f"Table {number} has no valid object key")
-    return (key, floor, str(obj.get("label") or ""),
-            get_attr_by_id(attrs, STUDIO_CODE_ID, use_key=True),
-            get_attr_by_id(attrs, ID), get_attr_by_id(attrs, GAME_TYPE_ID))
+    result = {}
+    for offset in range(0, len(numbers), 40):
+        chunk = numbers[offset:offset + 40]
+        requested = set(chunk)
+        terms = [f'"Table Number" IN ("{number}")' for number in chunk]
+        table_filter = terms[0] if len(terms) == 1 else "(" + " OR ".join(terms) + ")"
+        deadline = time.monotonic() + 30
+        objects = _fetch_all_iql_objects(pat, f'{studio_filter} AND {table_filter}', True, 100, deadline=deadline)
+        if objects is None:
+            raise RuntimeError("Jira table lookup failed")
+        for obj in objects:
+            attrs = obj.get("attributes") or []
+            number = get_attr_by_id(attrs, TABLE_NUM_ID).strip()
+            studio = get_attr_by_id(attrs, STUDIO_CODE_ID, use_key=True)
+            if number not in requested or studio not in keys:
+                continue
+            if number in result:
+                raise ValueError(f"Table {number} matches multiple selected studios or records")
+            floor = get_attr_by_id(attrs, FLOOR_ID, use_key=True)
+            if not re.fullmatch(r"BODATA-[0-9]+", floor or ""):
+                raise ValueError(f"Table {number} has no valid floor code")
+            key = str(obj.get("objectKey") or "").strip()
+            if not re.fullmatch(r"BODATA-[0-9]+", key):
+                raise ValueError(f"Table {number} has no valid object key")
+            result[number] = (key, floor, str(obj.get("label") or ""), studio,
+                              get_attr_by_id(attrs, ID), get_attr_by_id(attrs, GAME_TYPE_ID))
+    return result
+
+
+def find_table_on_demand(studio_keys: list[str], table_number: str, pat: str) -> tuple | None:
+    """Look up one table in the selected studios."""
+    number = str(table_number).strip()
+    return find_tables_on_demand(studio_keys, [number], pat).get(number)
 
 
 def fetchStudios(pat: str) -> dict | None:

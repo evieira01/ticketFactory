@@ -230,10 +230,12 @@ def save_table_fetch_mode(mode: str) -> None:
         _ON_DEMAND_CACHE.clear()
 
 
-def _lookup_table(table_number):
-    number = str(table_number).strip()
+def _lookup_tables(table_numbers):
+    """Resolve tables together; cache only verified results for the current studios and PAT."""
+    numbers = list(dict.fromkeys(str(number).strip() for number in table_numbers))
     if load_table_fetch_mode() != "on_demand":
-        return _get_table_index().get(number)
+        index = _get_table_index()
+        return {number: index.get(number) for number in numbers}
     studios = tuple(sorted(x["bodata_key"] for x in load_studio_locations()))
     pat = getPAT()
     if not studios:
@@ -241,17 +243,33 @@ def _lookup_table(table_number):
     if not pat:
         raise ValueError("Configure a PAT before looking up a table.")
     import hashlib
-    key = (studios, number, hashlib.sha256(pat.encode("utf-8")).digest())
+    fingerprint = hashlib.sha256(pat.encode("utf-8")).digest()
+    result = {}
+    missing = []
     with _ON_DEMAND_CACHE_LOCK:
-        cached = _ON_DEMAND_CACHE.get(key)
-        if cached and time.monotonic() - cached[0] < 30:
-            return cached[1]
-    import fetch
-    result = fetch.find_table_on_demand(list(studios), number, pat)
-    if result is not None:
+        for number in numbers:
+            key = (studios, number, fingerprint)
+            cached = _ON_DEMAND_CACHE.get(key)
+            if cached and time.monotonic() - cached[0] < 30:
+                result[number] = cached[1]
+            else:
+                missing.append(number)
+    if missing:
+        import fetch
+        fetched = fetch.find_tables_on_demand(list(studios), missing, pat)
         with _ON_DEMAND_CACHE_LOCK:
-            _ON_DEMAND_CACHE[key] = (time.monotonic(), result)
+            now = time.monotonic()
+            for number in missing:
+                entry = fetched.get(number)
+                result[number] = entry
+                if entry is not None:
+                    _ON_DEMAND_CACHE[(studios, number, fingerprint)] = (now, entry)
     return result
+
+
+def _lookup_table(table_number):
+    number = str(table_number).strip()
+    return _lookup_tables([number]).get(number)
 
 
 def getTableName(table_number: str):
