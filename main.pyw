@@ -193,7 +193,7 @@ class MenuPage(Page):
     # ---------------- shift ---------------- #
     def _on_shift_tz_selected(self, choice: str) -> None:
         if self._shift_updating:
-        return
+            return
         raw = (choice or "").strip()
         if raw.lower() in ("auto", "pc time") or not raw:
             backend.save_shift_timezone(None)
@@ -239,7 +239,7 @@ class MenuPage(Page):
                 if connected:
                     self.signals_btn.set_chrome(bg=theme.ACCENT, hover=theme.ACCENT_HOVER,
                                                 text="#ffffff")
-    else:
+                else:
                     self.signals_btn.set_chrome(bg="#4d4d4d", hover="#5c5c5c",
                                                 text="#9a9a9a", disabled_text="#9a9a9a")
             _repolish(self.signals_btn)
