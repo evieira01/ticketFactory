@@ -1294,6 +1294,12 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                     "customfield_64584": [{"id": "92821"}],
                     "customfield_64590": [{"id": "92837"}],
                 })
+            case "blackjack_card_change_blue":
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72876"},  # Card Games
+                    "customfield_64743": {"id": "92216"},  # Card change/Shuffle issues
+                    "customfield_64768": [{"id": "92587"}],  # Cards Blue
+                })
             case "shaker_issue":
                 if not shakers or any(n not in (1, 2, 3, 4) for n in shakers):
                     logger.error("Invalid shaker numbers: %s", shakers)
@@ -1805,7 +1811,7 @@ def load_signals_preferences():
         "signals_open_mode": mode,
         "signal_ticket_downtime": bool(data.get("signal_ticket_downtime", False)),
         "signal_downtime_from_screenshots": bool(data.get("signal_downtime_from_screenshots", False)),
-        "hide_game_stalled": bool(data.get("hide_game_stalled", False)),
+        "hide_custom_signals": bool(data.get("hide_custom_signals", data.get("hide_game_stalled", False))),
     }
 
 
@@ -1816,8 +1822,30 @@ def save_signals_open_mode(mode: str):
     _write_payout_preferences_merged({"signals_open_mode": cleaned})
 
 
-def save_hide_game_stalled_preference(enabled: bool):
-    _write_payout_preferences_merged({"hide_game_stalled": bool(enabled)})
+def save_hide_custom_signals_preference(enabled: bool):
+    _write_payout_preferences_merged({"hide_custom_signals": bool(enabled)})
+
+
+def normalize_signal_name(name: str) -> str:
+    """Use the same form for display names containing spaces or underscores."""
+    return "_".join(str(name or "").strip().upper().split())
+
+
+DEFAULT_HIDDEN_SIGNAL_NAMES = ("GAME_STALLED", "SCHEDULE_MISMATCH", "GP_INACTIVE", "GAME_STALLED_REMINDER")
+
+
+def load_hidden_signal_names() -> list[str]:
+    names = _read_payout_preferences_raw().get("hidden_signal_names", list(DEFAULT_HIDDEN_SIGNAL_NAMES))
+    if not isinstance(names, list):
+        names = list(DEFAULT_HIDDEN_SIGNAL_NAMES)
+    return list(dict.fromkeys(normalize_signal_name(name) for name in names
+                              if isinstance(name, str) and normalize_signal_name(name)))
+
+
+def save_hidden_signal_names(names: list[str]) -> None:
+    clean = list(dict.fromkeys(normalize_signal_name(name) for name in names
+                               if isinstance(name, str) and normalize_signal_name(name)))
+    _write_payout_preferences_merged({"hidden_signal_names": clean})
 
 
 def save_signal_ticket_downtime_preference(enabled: bool):

@@ -105,7 +105,9 @@ async function writeSignalFile(signal, force = false) {
   if (!signal || !signal.id) return;
   const sid = String(signal.id);
   const state = await storageGet(["syncedSignalIds", "pendingRemovals", "signals"]);
-  if (force && !(state.signals || []).some((item) => item && String(item.id) === sid && item.gameId === signal.gameId)) return;
+  const sosFields = ["name", "number", "time", "capturedAt", "gameId"];
+  if (force && !(state.signals || []).some((item) => item && String(item.id) === sid &&
+    sosFields.every((field) => String(item[field] || "") === String(signal[field] || "")))) return;
   const synced = new Set((state.syncedSignalIds || []).map(String));
   const pending = new Set(
     (Array.isArray(state.pendingRemovals) ? state.pendingRemovals : []).map(String)
@@ -261,7 +263,9 @@ function syncInboxFromStorageChange(oldList, newList) {
 
   for (const [id, signal] of nextById) {
     const previous = prevById.get(id);
-    if (previous && id.startsWith("sos-") && signal.gameId && signal.gameId !== previous.gameId) {
+    if (previous && id.startsWith("sos-") &&
+        ["name", "number", "time", "capturedAt", "gameId"].some(
+          (field) => String(signal[field] || "") !== String(previous[field] || ""))) {
       // Retry after a concurrent initial write completes; pending removals still win.
       const syncUpdate = () => {
         if (writeInflight.has(id)) return setTimeout(syncUpdate, 250);

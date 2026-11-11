@@ -1,12 +1,7 @@
-"""Description copy screen: Incident / Shuffle issues / Custom (click a button = copy text).
-
-The built-in message dictionaries are read straight from ../descriptioncopy.py (parsed with ``ast`` -> changed to descriptioncopy.py after migration to QT
-so the PyQt port does not need customtkinter), and the Custom tab uses the same JSON file.
-"""
+"""Description copy screen: Incident / Shuffle issues / Custom (click a button = copy text)."""
 
 from __future__ import annotations
 
-import ast
 import json
 import logging
 import os
@@ -44,23 +39,44 @@ _COPIED_QSS = (
 )
 
 
-def _load_constants() -> tuple[dict, dict, int]:
-    """Read CATEGORY1_MESSAGES / CATEGORY2_MESSAGES / _CUSTOM_LIMIT from descriptioncopy.py."""
-    src_path = Path(__file__).resolve().parent / "descriptioncopy.py"
-    found: dict = {}
-    try:
-        tree = ast.parse(src_path.read_text(encoding="utf-8"))
-        for node in tree.body:
-            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-                name = node.targets[0].id
-                if name in ("CATEGORY1_MESSAGES", "CATEGORY2_MESSAGES", "_CUSTOM_LIMIT"):
-                    found[name] = ast.literal_eval(node.value)
-    except Exception:  # noqa: BLE001
-        logger.exception("Could not read built-in descriptions from %s", src_path)
-    return found.get("CATEGORY1_MESSAGES", {}), found.get("CATEGORY2_MESSAGES", {}), found.get("_CUSTOM_LIMIT", 24)
+CATEGORY1_MESSAGES = {
+    "Extra Before Time 3+": "Extra dealt more than 3s before time. Card burned.",
+    "Extra Before Time -3": "Extra dealt less than 3s before time. Card re-scanned.",
+    "Extra Instead of Hidden": "Extra card dealt instead of scanning hidden card. Extra card used for the game.",
+    "Extra Card Different Phase": "Extra card dealt in different phase of game. Card burned.",
+    "Extra Previous seat": "Extra card dealt for previous seat. Card burned",
+    "Scattered During Shoe Change": "Cards got scattered during shoe change. SSS checked the cards for face-ups.",
+    "Game Before Time -3": "Game started less than 3s before time. Card re-scanned.",
+    "Game Before Time 3+": "Game started more than 3s before time. Card burned.",
+    "Less Boxes": "During initial cards, 1 seat got skipped. SSS replaced cards correctly.",
+    "Attempt Hidden Before Time": "HC scanned before time, not exposed.",
+    "Hidden Dealt Open": "HC was dealt open, game cancelled from DM",
+    "GBT Roulette": "GP made a spin before time without informing MCR. Issue observed through receiving an automatic signal.",
+    "Card on Floor": "Card fell during initial cards. Card burned and initial cards re-scanned.",
+    "Card on Floor Baccarat": "Card fell during initial cards. SSS picked up card and placed it correctly and instructed to continue.",
+    "Card on Floor While Cleaning Table": "Card fell while cleaning the table. SSS picked up the card and placed it in the holder.",
+    "Extra Game After CC": "One extra round dealt after CC came out of the shoe.",
+    "Dealers Hand Skipped": "During initial cards, dealers seat got skipped. SSS replaced cards correctly.",
+    "WA for Cleaning Table": "WA for cleaning the table before receiving instructions.",
+    "DM Inaccuracy": "GP did not start the shuffle while waiting for dealer change causing 8 minutes downtime. Issue found due to Game Stalled signal. ",
+    "Game Accident Login": "GP forgot to log in and the previous dealer was kicked out from the system when they logged in on a different table. Cards rescanned and game resolved correctly.",
+}
 
+CATEGORY2_MESSAGES = {
+    "Card Flipped Last Tower": "Card flipped during the last tower. 3rd tower re-shuffle followed.",
+    "1 Tower": "Only 1 tower was shuffled. Issue found due to unshuffled shoe signal. Games affected from:",
+    "2 Towers": "Only 2 towers were shuffled. Issue found due to bad shuffle signal. Games affected from:",
+    "4 Towers": "4 towers were shuffled. Issue found due to bad shuffle signal. Games affected from:",
+    "CC Limit": "CC was placed incorrectly exceeding limit. 252 Cards played.",
+    "No Strips": "Strips were not performed in the 3rd tower. Full re-shuffle followed.",
+    "Scattered During Shuffle": "Cards scattered during shuffle. Full re-shuffle followed.",
+    "Scattered After Shuffle": "Cards scattered after the tower was dropped, a full re-shuffle followed.",
+    "Incorrect CC position": "CC placed as blackjack on baccarat table.",
+    "Incorrect sequence": "Shuffle was done in incorrect sequence, full re-shuffle followed.",
+    "Extra shuffle": "Cards exposed during the extra shuffle. A full re-shuffle followed",
+}
 
-CATEGORY1_MESSAGES, CATEGORY2_MESSAGES, CUSTOM_LIMIT = _load_constants()
+CUSTOM_LIMIT = 24
 
 
 def _custom_path() -> Path:

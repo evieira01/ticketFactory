@@ -156,10 +156,10 @@ class SignalsPage(Page):
         row.addWidget(button("Clear", self.clear_all, "secondary", 90, 34))
         row.addWidget(button("Archive", self.open_archive_dialog, None, 90, 34))
         row.addStretch(1)
-        self.hide_game_stalled = QCheckBox("Hide GAME_STALLED")
-        self.hide_game_stalled.setChecked(prefs.get("hide_game_stalled", False))
-        self.hide_game_stalled.toggled.connect(self._hide_game_stalled_changed)
-        row.addWidget(self.hide_game_stalled)
+        self.hide_custom = QCheckBox("Hide Custom")
+        self.hide_custom.setChecked(prefs.get("hide_custom_signals", False))
+        self.hide_custom.toggled.connect(self._hide_custom_changed)
+        row.addWidget(self.hide_custom)
         outer.addLayout(row)
 
     # ---------------- lifecycle ---------------- #
@@ -244,8 +244,8 @@ class SignalsPage(Page):
             self.mode.set_value(mode)
         backend.save_signals_open_mode(mode)
 
-    def _hide_game_stalled_changed(self, checked: bool) -> None:
-        backend.save_hide_game_stalled_preference(checked)
+    def _hide_custom_changed(self, checked: bool) -> None:
+        backend.save_hide_custom_signals_preference(checked)
         self.refresh_list(preserve_scroll=True)
 
     def _selected_signal(self):
@@ -274,12 +274,12 @@ class SignalsPage(Page):
         self.tree.clear()
         select_item = None
         previous_day = object()
+        hidden_names = set(backend.load_hidden_signal_names()) if self.hide_custom.isChecked() else set()
         for signal in self.signals:
             sid = str(signal.get("id") or "")
             if not sid:
                 continue
-            name = "_".join(str(signal.get("name") or "").strip().upper().split())
-            if self.hide_game_stalled.isChecked() and name == "GAME_STALLED":
+            if backend.normalize_signal_name(signal.get("name")) in hidden_names:
                 continue
             day = _signal_day(signal)
             if day != previous_day:

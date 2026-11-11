@@ -88,8 +88,28 @@ const IGNORED_EVENTS = [
   "CHANGE",
   "SHOE",
   "SHUFFLER",
-  "SCHEDULE_MISMATCH",
 ];
+
+function normalizeSignalName(name) {
+  return String(name || "").trim().toUpperCase().replace(/\s+/g, "_");
+}
+
+let extraTrackedSignals = new Set();
+function updateExtraTrackedSignals(names) {
+  extraTrackedSignals = new Set((Array.isArray(names) ? names : [])
+    .filter((name) => typeof name === "string")
+    .map(normalizeSignalName).filter(Boolean));
+}
+let extraSignalsRevision = 0;
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.extraTrackedSignals) {
+    extraSignalsRevision++;
+    updateExtraTrackedSignals(changes.extraTrackedSignals.newValue);
+  }
+});
+safeStorageGet(["extraTrackedSignals"], (result) => {
+  if (extraSignalsRevision === 0) updateExtraTrackedSignals(result.extraTrackedSignals);
+});
 
 /** @type {string|null} */
 let myUserId = null;
@@ -122,6 +142,7 @@ function captureSos(entry) {
 
 function isIgnoredSignal(signalName) {
   if (!signalName) return false;
+  if (extraTrackedSignals.has(normalizeSignalName(signalName))) return false;
   return IGNORED_EVENTS.some((ignored) =>
     signalName.toLowerCase().includes(ignored.toLowerCase())
   );
@@ -154,14 +175,23 @@ let _saveChain = Promise.resolve();
 function saveSignal(data, source) {
   if (!data || !data.id) return;
   if (savedGameIds.has(data.id)) {
-    // A later SOS event can fill in a game ID that was missing initially.
-    if (String(data.id).startsWith("sos-") && data.gameId) {
+    // Later SOS events may supply details missing from the initial event.
+    if (String(data.id).startsWith("sos-")) {
       _saveChain = _saveChain.then(() => new Promise((resolve) => {
         chrome.storage.local.get(["signals"], (result) => {
           const signals = result.signals || [];
           const index = signals.findIndex((signal) => signal && signal.id === data.id);
-          if (index < 0 || signals[index].gameId === data.gameId) return resolve();
-          signals[index] = { ...signals[index], gameId: data.gameId };
+          // A removed SOS must not be restored by an update.
+          if (index < 0) return resolve();
+          const previous = signals[index];
+          const updated = { ...previous };
+          for (const field of ["number", "time"]) {
+            if (!previous[field] && data[field]) updated[field] = data[field];
+          }
+          if (data.gameId && data.gameId !== previous.gameId) updated.gameId = data.gameId;
+          if (updated.number === previous.number && updated.time === previous.time &&
+              updated.gameId === previous.gameId) return resolve();
+          signals[index] = updated;
           chrome.storage.local.set({ signals }, resolve);
         });
       })).catch((e) => error("SOS game ID update failed:", e));
@@ -633,7 +663,7 @@ function rememberProfile(profile) {
   reconcilePendingAssignments();
 }
 
-function extractGameIdFromCreatedArgs(args) {
+function extractGameIdFromCreatedArgs(args, allowGeneric = true) {
   if (!args || typeof args !== "object") return "";
   const attrs = args.attributes || {};
   const candidates = [
@@ -649,6 +679,7 @@ function extractGameIdFromCreatedArgs(args) {
     const s = c != null ? String(c).trim() : "";
     if (/^[a-f0-9]{20,32}$/i.test(s)) return s;
   }
+  if (!allowGeneric) return "";
   try {
     const m = JSON.stringify(args).match(/\b([a-f0-9]{24})\b/i);
     if (m) return m[1];
@@ -666,13 +697,18 @@ function storeCreated(msg) {
   const ticketId = String(args.ticketId);
   const table = args.table || {};
   const signal = args.signal || {};
-  const gameId = extractGameIdFromCreatedArgs(args);
-
   const prev = ticketsById.get(ticketId) || {};
+  // The ticket ID itself can look like a game ID. For SOS only accept a
+  // specifically named game-ID field, including on earlier unknown events.
+  const explicitGameId = extractGameIdFromCreatedArgs(args, false) || prev.explicitGameId || "";
+  const gameId = isSosSignal(signal.name || prev.name)
+    ? explicitGameId
+    : extractGameIdFromCreatedArgs(args) || prev.gameId || "";
   const entry = {
     ...prev,
     ticketId,
-    gameId: gameId || prev.gameId || "",
+    gameId,
+    explicitGameId,
     name: signal.name || prev.name || "Unknown",
     number: table.number != null ? String(table.number) : prev.number || null,
     signalId: signal.id != null ? String(signal.id) : prev.signalId || "",

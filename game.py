@@ -10,13 +10,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QComboBox, QCompleter, QProgressBar, QVBoxLayout
+from PyQt6.QtWidgets import QComboBox, QCompleter, QFrame, QProgressBar, QScrollArea, QVBoxLayout, QWidget
 
 import backend  # noqa: E402
 
 import issue_types  # noqa: E402
 import util  # noqa: E402
-from util import ImagePicker, Page, SensorZones, bold, button, label, make_header, run_job  # noqa: E402
+from util import DateTimeEdit, ImagePicker, Page, SensorZones, bold, button, label, make_header, run_job  # noqa: E402
 from collections import deque
 
 logger = logging.getLogger(__name__)
@@ -39,11 +39,23 @@ class GamePage(Page):
         self._running = False
         self._created: list[dict] = []
         self._failed: list[tuple[dict, int]] = []
+        self._lookup_generation = 0
+        self._lookup_pending = False
+        self._resolved_blackjack_table = None
 
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 12, 16, 12)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 12, 16, 12)
+        outer.addWidget(make_header("Game", button("Back", self.go_back.emit, width=80)))
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body = QWidget()
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(2)
-        lay.addWidget(make_header("Game", button("Back", self.go_back.emit, width=80)))
         lay.addSpacing(8)
 
         lay.addWidget(bold("Table"))
@@ -71,6 +83,21 @@ class GamePage(Page):
         lay.addWidget(self.zones)
         lay.addSpacing(8)
 
+        self.blackjack_downtime = QWidget()
+        dt_layout = QVBoxLayout(self.blackjack_downtime)
+        dt_layout.setContentsMargins(0, 0, 0, 0)
+        dt_layout.addWidget(label("Leave blank to use screenshot times.", "small"))
+        dt_layout.addWidget(bold("Start Time (optional)"))
+        self.start_edit = DateTimeEdit(placeholder="e.g. 2026-01-31 12:30")
+        self.start_edit.setText("")
+        dt_layout.addWidget(self.start_edit)
+        dt_layout.addWidget(bold("End Time (optional)"))
+        self.end_edit = DateTimeEdit(placeholder="e.g. 2026-01-31 12:45")
+        self.end_edit.setText("")
+        dt_layout.addWidget(self.end_edit)
+        lay.addWidget(self.blackjack_downtime)
+        self.blackjack_downtime.hide()
+
         lay.addWidget(bold("Images"))
         self.images = ImagePicker(110, 90)
         lay.addWidget(self.images)
@@ -91,7 +118,8 @@ class GamePage(Page):
         self.create_btn = button("Create Ticket", self.create_ticket, "big", 160, 36)
         lay.addWidget(self.create_btn, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addStretch(1)
-        self.table.currentIndexChanged.connect(lambda _i: self._on_table_changed())
+        self.table.currentTextChanged.connect(self._on_table_changed)
+        self.table.lineEdit().editingFinished.connect(self._lookup_entered_table)
         self._on_table_changed()
 
     def on_show(self) -> None:
@@ -111,26 +139,67 @@ class GamePage(Page):
 
     def current_table(self) -> str | None:
         text = self.table.currentText().strip()
-        return text if text in TABLE_ISSUE_TYPES else None
+        return text if text in TABLE_ISSUE_TYPES or text == self._resolved_blackjack_table else None
 
-    def _on_table_changed(self) -> None:
-        table = self.current_table()
-        if table is None:
-            return
+    def _on_table_changed(self, *_args) -> None:
+        self._lookup_generation += 1
+        self._lookup_pending = False
+        self._resolved_blackjack_table = None
+        self.create_btn.setEnabled(True)
+        table = self.table.currentText().strip()
         self.issue.blockSignals(True)
         try:
             self.issue.clear()
-            self.issue.addItems(TABLE_ISSUE_TYPES[table])
+            self.issue.addItems(TABLE_ISSUE_TYPES.get(table, []))
         finally:
             self.issue.blockSignals(False)
+        self.blackjack_downtime.hide()
+        self.start_edit.setText("")
+        self.end_edit.setText("")
         self.zones.reset()
         self.zones.set_issue(self.issue.currentText())
+
+    def _lookup_entered_table(self) -> None:
+        table = self.table.currentText().strip()
+        if not table or table in TABLE_ISSUE_TYPES or table == self._resolved_blackjack_table or self._lookup_pending:
+            return
+        self._lookup_generation += 1
+        generation = self._lookup_generation
+        self._lookup_pending = True
+        self.create_btn.setEnabled(False)
+        self.issue.clear()
+        self.issue.addItem("Looking up table…")
+
+        def complete(entry):
+            if generation != self._lookup_generation or self.table.currentText().strip() != table:
+                return
+            self._lookup_pending = False
+            self.create_btn.setEnabled(True)
+            self.issue.clear()
+            if not entry or len(entry) < 6 or not issue_types.is_blackjack(entry[5]):
+                self.issue.addItem("(Blackjack table not found)")
+                return
+            self._resolved_blackjack_table = table
+            self.issue.addItems(issue_types.BLACKJACK_ISSUE_TYPES)
+            self.blackjack_downtime.show()
+            self.zones.set_issue(self.issue.currentText())
+
+        def failed(exc):
+            if generation != self._lookup_generation:
+                return
+            self._lookup_pending = False
+            self.create_btn.setEnabled(True)
+            self.issue.clear()
+            self.issue.addItem("(table lookup failed)")
+            util.error(self, "Table lookup", f"Could not look up table {table}: {exc}")
+
+        run_job(lambda: backend._lookup_table(table), complete, failed)
 
     def create_ticket(self) -> None:
         logger.info("Button pressed: Create Ticket (Game)")
         table = self.current_table()
         if table is None:
-            util.warning(self, "Ticket", "Select a valid table (1200, 1203, 1207, 1208, 1650 or 1655).")
+            util.warning(self, "Ticket", "Select a supported table or enter a Blackjack table number and wait for lookup.")
             return
         issue_type = self.issue.currentText()
         description = self.zones.description()
@@ -159,6 +228,11 @@ class GamePage(Page):
                         len(timed), [Path(img).name for _, img in timed[2:]])
         start_time = timed[0][0].strftime("%Y-%m-%d %H:%M")
         end_time = timed[1][0].strftime("%Y-%m-%d %H:%M")
+        if table == self._resolved_blackjack_table:
+            manual_start = self.start_edit.text().strip()
+            manual_end = self.end_edit.text().strip()
+            if manual_start or manual_end:
+                start_time, end_time = manual_start, manual_end
         if not util.valid_time_range(self, start_time, end_time):
             return
         logger.info("Game times from file names: start=%s end=%s", start_time, end_time)
@@ -173,7 +247,8 @@ class GamePage(Page):
         job = {
             "table": table,
             "issue_type": issue_type,
-            "issue_id": issue_types.GAME_ISSUE_IDS[issue_type],
+            "issue_id": (issue_types.jira_issue_type("blackjack", issue_type)
+                         if table == self._resolved_blackjack_table else issue_types.GAME_ISSUE_IDS[issue_type]),
             "description": description,
             "start": start_time,
             "end": end_time,
@@ -184,6 +259,8 @@ class GamePage(Page):
         self.issue.setCurrentIndex(0)
         self.zones.reset()
         self.images.clear()
+        self.start_edit.setText("")
+        self.end_edit.setText("")
 
         self._enqueue(job)
 

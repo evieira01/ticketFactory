@@ -9,10 +9,14 @@ except ImportError:
     pyi_splash = None
 
 
+_splash_table_update = False
+
+
 def splash_text(msg: str) -> None:
     if pyi_splash:
         try:
-            pyi_splash.update_text(msg)
+            detail = "\nUpdating tables..." if _splash_table_update else ""
+            pyi_splash.update_text(msg + detail)
         except Exception:  # noqa: BLE001  (splash may already be closed)
             pass
 
@@ -274,6 +278,10 @@ class Window(QMainWindow):
 
         splash_text("Building pages...")
         self.menu = MenuPage()
+        self.menu.locations.busy_changed.connect(self._on_menu_fetch_busy)
+        global _splash_table_update
+        _splash_table_update = self.menu.locations.update_tables(automatic=True)
+        splash_text("Building pages...")
         self.maintenance = MaintenancePage()
         self.payouts = PayoutsPage()
         self.divide = DivideRefundsPage()
@@ -303,7 +311,6 @@ class Window(QMainWindow):
         m.desc_btn.clicked.connect(lambda: self.show_page(self.description))
         m.open_pat = self.open_pat_dialog
         m.open_settings = lambda: self.show_page(self.settings)
-        m.locations.busy_changed.connect(self._on_menu_fetch_busy)
         self.settings.table_fetch_mode_changed.connect(m.locations.refresh)
 
         self.payouts.open_divide.connect(lambda: self.show_page(self.divide))

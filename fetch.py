@@ -4,6 +4,7 @@ import logging
 import os
 import time
 import re
+import tempfile
 
 logger = logging.getLogger(__name__)
 logger.debug("FETCH_TABLES module loaded")
@@ -182,6 +183,33 @@ def _write_csv(filename: str, headers: list, rows: list[list]) -> None:
     logger.info("CSV written  |  path=%s  |  rows=%d", filename, len(rows))
 
 
+def _write_tables_csv_atomic(filename: str, headers: list, rows: list[list]) -> None:
+    """Replace the table list only after the entire new CSV has been written."""
+    directory = os.path.dirname(filename) or "."
+    os.makedirs(directory, exist_ok=True)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", newline="", encoding="utf-8", dir=directory,
+            prefix=".tables-", suffix=".tmp", delete=False,
+        ) as f:
+            temp_path = f.name
+            writer = csv.writer(f)
+            writer.writerow(headers)
+            writer.writerows(rows)
+        os.replace(temp_path, filename)
+        temp_path = None
+        logger.info("CSV written  |  path=%s  |  rows=%d", filename, len(rows))
+    finally:
+        if temp_path is not None:
+            try:
+                os.unlink(temp_path)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                logger.warning("Could not remove temporary tables CSV %s", temp_path, exc_info=True)
+
+
 def get_attr_by_id(attributes: list, attr_id: str, use_key: bool = False) -> str:
     """
     Finds an attribute value by its objectTypeAttributeId.
@@ -274,7 +302,7 @@ def fetchTables(studioList: list, pat: str) -> int:
         for obj in objects
     ]
 
-    _write_csv(
+    _write_tables_csv_atomic(
         filename=f"{FACTORY_FOLDER}/tables.csv",
         headers=[
             "Key",

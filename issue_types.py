@@ -50,6 +50,8 @@ BALL_GAME_ISSUE_TYPES = [
     "Ball stuck in valve",
 ]
 
+BLACKJACK_ISSUE_TYPES = ["Card change/Shuffle issues (Cards Blue)"]
+
 STANDARD_ROULETTE_ISSUE_TYPES = [
     "Wheel does not respond",
     "Winning number not captured",
@@ -95,6 +97,10 @@ def is_pachinko(game_type: str) -> bool:
     return "pachinko" in gt or "crazy" in gt
 
 
+def is_blackjack(game_type: str) -> bool:
+    return "blackjack" in _norm(game_type)
+
+
 def choices(game_type: str, roulette_variant: Optional[str] = None) -> list[str]:
     """Issue-type dropdown values for a tables.csv Game Type.
 
@@ -107,6 +113,8 @@ def choices(game_type: str, roulette_variant: Optional[str] = None) -> list[str]
         return ["(unknown game type)"]
     if "bacbo" in gt:
         return list(BACBO_ISSUE_TYPES)
+    if is_blackjack(game_type):
+        return list(BLACKJACK_ISSUE_TYPES)
     if "balloonrace" in gt or "megaball" in gt:
         return list(BALL_GAME_ISSUE_TYPES)
     if "roulette" in gt:
@@ -133,6 +141,8 @@ def sensor_description(issue: str, top: int, bottom: int) -> Optional[str]:
 
 def jira_issue_type(game_type: str, label: str, *, undo_balls: bool = True):
     """Map (game type, label) to the backend ``issue_type`` value, or None if not supported."""
+    if is_blackjack(game_type):
+        return "blackjack_card_change_blue" if label in BLACKJACK_ISSUE_TYPES else None
     if is_pachinko(game_type):
         return GAME_ISSUE_IDS.get(label)
     if is_bacbo(game_type):

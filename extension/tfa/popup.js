@@ -5,9 +5,67 @@ const statusLine = document.getElementById("status-line");
 const themeBtn = document.getElementById("theme-toggle");
 const clearBtn = document.getElementById("clear-all");
 const body = document.body;
+const extraForm = document.getElementById("extra-signals-form");
+const extraName = document.getElementById("extra-signal-name");
+const extraAdd = document.getElementById("extra-signal-add");
+const extraList = document.getElementById("extra-signals-list");
 
 let selectedId = null;
 let currentSignals = [];
+let extraTrackedSignals = [];
+let extraSignalsRevision = 0;
+
+function normalizeSignalName(name) {
+  return String(name || "").trim().toUpperCase().replace(/\s+/g, "_");
+}
+
+function renderExtraSignals() {
+  extraList.replaceChildren();
+  extraTrackedSignals.forEach((name) => {
+    const row = document.createElement("div");
+    row.className = "extra-row";
+    const label = document.createElement("span");
+    label.textContent = name;
+    const remove = document.createElement("button");
+    remove.className = "row-x";
+    remove.type = "button";
+    remove.textContent = "✕";
+    remove.title = `Remove ${name} from extra signals`;
+    remove.setAttribute("aria-label", remove.title);
+    remove.addEventListener("click", () => {
+      saveExtraSignals(extraTrackedSignals.filter((item) => item !== name));
+    });
+    row.append(label, remove);
+    extraList.appendChild(row);
+  });
+}
+
+function setExtraSignals(names) {
+  extraTrackedSignals = [...new Set((Array.isArray(names) ? names : [])
+    .filter((name) => typeof name === "string")
+    .map(normalizeSignalName).filter(Boolean))];
+  renderExtraSignals();
+}
+
+function saveExtraSignals(names) {
+  setExtraSignals(names);
+  browser.storage.local.set({ extraTrackedSignals });
+}
+
+extraForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const name = normalizeSignalName(extraName.value);
+  if (!name) return;
+  saveExtraSignals([...extraTrackedSignals, name]);
+  extraName.value = "";
+  extraName.focus();
+});
+
+browser.storage.local.get(["extraTrackedSignals"], (result) => {
+  if (extraSignalsRevision === 0) setExtraSignals(result.extraTrackedSignals);
+  extraName.disabled = false;
+  extraAdd.disabled = false;
+});
 
 function captureTime(signal) {
   const captured = signal && signal.capturedAt;
@@ -186,6 +244,10 @@ browser.storage.local.get(["dark"], (result) => {
 
 browser.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.signals) loadSignals();
+  if (area === "local" && changes.extraTrackedSignals) {
+    extraSignalsRevision++;
+    setExtraSignals(changes.extraTrackedSignals.newValue);
+  }
 });
 
 loadSignals();

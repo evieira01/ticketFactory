@@ -32,6 +32,7 @@ from PyQt6.QtWidgets import (
 
 import backend  # noqa: E402
 import fetch  # noqa: E402
+import extension_bridge  # noqa: E402
 
 import theme  # noqa: E402
 import util  # noqa: E402
@@ -293,24 +294,28 @@ class LocationsPanel(QWidget):
             util.error(self, "Tables", "Failed to download tables. Check if PAT is expired if Jira has issues. "
                                        "Close the tables.csv file if open")
 
-    def update_tables(self) -> None:
+    def update_tables(self, *, automatic: bool = False) -> bool:
         if backend.load_table_fetch_mode() == "on_demand":
-            util.info(self, "Tables", "On Demand looks up tables as needed; no table download is required.")
-            return
+            if not automatic:
+                util.info(self, "Tables", "On Demand looks up tables as needed; no table download is required.")
+            return False
         if self._busy:
-            return
+            return False
         pat = backend.getPAT()
         if not pat:
-            util.error(self, "PAT", "Configure PAT first (PAT button).")
-            return
+            if not automatic:
+                util.error(self, "PAT", "Configure PAT first (PAT button).")
+            return False
         locs = backend.load_studio_locations()
         if not locs:
-            util.info(self, "Tables", "Select at least one location first.")
-            return
+            if not automatic:
+                util.info(self, "Tables", "Select at least one location first.")
+            return False
         keys = [x["bodata_key"] for x in locs if x.get("bodata_key")]
         if not keys:
-            util.info(self, "Tables", "No studio keys in saved preferences.")
-            return
+            if not automatic:
+                util.info(self, "Tables", "No studio keys in saved preferences.")
+            return False
         self._start_ui()
 
         def work():
@@ -321,6 +326,7 @@ class LocationsPanel(QWidget):
                 return -1
 
         run_job(work, self._finish_ui, lambda _e: self._finish_ui(-1))
+        return True
 
     # ---------------- location pick ---------------- #
     def select_location(self) -> None:
@@ -363,6 +369,72 @@ class LocationsPanel(QWidget):
                 pass
             if picked and backend.load_table_fetch_mode() == "download_all":
                 self.update_tables()
+
+
+class HiddenSignalsDialog(QDialog):
+    """Choose signal names to hide when the Signals filter is enabled."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Custom hidden signals list")
+        self.resize(400, 400)
+        self._boxes: dict[str, QCheckBox] = {}
+        selected = set(backend.load_hidden_signal_names())
+        names = {*backend.DEFAULT_HIDDEN_SIGNAL_NAMES, *selected}
+        try:
+            names.update(s.get("name", "") for s in extension_bridge.load_active_signals())
+            names.update(s.get("name", "") for s in extension_bridge._read_archive_entries())
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not load signal names for hidden signals settings")
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 12, 16, 12)
+        outer.addWidget(label("Select the signals to hide:"))
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        self._list = QVBoxLayout(body)
+        self._list.setContentsMargins(4, 4, 4, 4)
+        self._list.addStretch(1)
+        for name in sorted((str(name or "") for name in names), key=str.casefold):
+            normalized = backend.normalize_signal_name(name)
+            self._add_name(name, checked=normalized in selected)
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
+
+        add_row = QHBoxLayout()
+        self.name_entry = QLineEdit()
+        self.name_entry.setPlaceholderText("Signal name")
+        self.name_entry.returnPressed.connect(self._add_entered_name)
+        add_row.addWidget(self.name_entry, 1)
+        add_row.addWidget(button("Add", self._add_entered_name, width=70))
+        outer.addLayout(add_row)
+        actions = QHBoxLayout()
+        actions.addStretch(1)
+        actions.addWidget(button("Save", self._save, width=90))
+        actions.addWidget(button("Cancel", self.reject, width=90))
+        outer.addLayout(actions)
+
+    def _add_name(self, name: str, *, checked: bool = False) -> None:
+        name = backend.normalize_signal_name(name)
+        if not name or name == "UNKNOWN":
+            return
+        if name in self._boxes:
+            if checked:
+                self._boxes[name].setChecked(True)
+            return
+        box = QCheckBox(name)
+        box.setChecked(checked)
+        self._boxes[name] = box
+        self._list.insertWidget(max(0, self._list.count() - 1), box)
+
+    def _add_entered_name(self) -> None:
+        self._add_name(self.name_entry.text(), checked=True)
+        self.name_entry.clear()
+
+    def _save(self) -> None:
+        backend.save_hidden_signal_names([name for name, box in self._boxes.items() if box.isChecked()])
+        self.accept()
 
 
 class SettingsPage(Page):
@@ -426,8 +498,13 @@ class SettingsPage(Page):
             fetch_row.addWidget(option)
         fetch_row.addStretch(1)
         lay.addLayout(fetch_row)
+        lay.addSpacing(16)
+        lay.addWidget(button("Custom hidden signals list", self._open_hidden_signals, width=220),
+                      0, Qt.AlignmentFlag.AlignLeft)
         lay.addStretch(1)
 
+    def _open_hidden_signals(self) -> None:
+        HiddenSignalsDialog(self).exec()
 
     def _set_table_fetch_mode(self, mode: str) -> None:
         backend.save_table_fetch_mode(mode)
