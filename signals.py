@@ -156,6 +156,10 @@ class SignalsPage(Page):
         row.addWidget(button("Clear", self.clear_all, "secondary", 90, 34))
         row.addWidget(button("Archive", self.open_archive_dialog, None, 90, 34))
         row.addStretch(1)
+        self.hide_game_stalled = QCheckBox("Hide GAME_STALLED")
+        self.hide_game_stalled.setChecked(prefs.get("hide_game_stalled", False))
+        self.hide_game_stalled.toggled.connect(self._hide_game_stalled_changed)
+        row.addWidget(self.hide_game_stalled)
         outer.addLayout(row)
 
     # ---------------- lifecycle ---------------- #
@@ -240,6 +244,10 @@ class SignalsPage(Page):
             self.mode.set_value(mode)
         backend.save_signals_open_mode(mode)
 
+    def _hide_game_stalled_changed(self, checked: bool) -> None:
+        backend.save_hide_game_stalled_preference(checked)
+        self.refresh_list(preserve_scroll=True)
+
     def _selected_signal(self):
         items = self.tree.selectedItems()
         if not items:
@@ -269,6 +277,9 @@ class SignalsPage(Page):
         for signal in self.signals:
             sid = str(signal.get("id") or "")
             if not sid:
+                continue
+            name = "_".join(str(signal.get("name") or "").strip().upper().split())
+            if self.hide_game_stalled.isChecked() and name == "GAME_STALLED":
                 continue
             day = _signal_day(signal)
             if day != previous_day:
@@ -726,8 +737,8 @@ class TicketDialog(Page):
         lay.addSpacing(10)
 
         # ---- downtime ----
-        self.downtime_cb = QCheckBox("Downtime")
-        self.downtime_cb.setChecked(bool(prefs.get("signal_ticket_downtime", False)))
+        self.downtime_cb = QCheckBox("Downtime from screenshots")
+        self.downtime_cb.setChecked(bool(prefs.get("signal_downtime_from_screenshots", False)))
         self.downtime_cb.toggled.connect(self._on_downtime_toggle)
         lay.addWidget(self.downtime_cb)
         self.dt_fields = QWidget()
@@ -735,14 +746,16 @@ class TicketDialog(Page):
         dl.setContentsMargins(0, 4, 0, 6)
         dl.setSpacing(2)
         dl.addWidget(bold("Start Time (YYYY-MM-DD HH:MM)"))
-        self.start_edit = DateTimeEdit()
+        self.start_edit = DateTimeEdit(placeholder="e.g. 2026-01-31 12:30")
+        self.start_edit.setText("")
         dl.addWidget(self.start_edit)
         dl.addSpacing(6)
         dl.addWidget(bold("End Time (YYYY-MM-DD HH:MM)"))
-        self.end_edit = DateTimeEdit()
+        self.end_edit = DateTimeEdit(placeholder="e.g. 2026-01-31 12:45")
+        self.end_edit.setText("")
         dl.addWidget(self.end_edit)
         lay.addWidget(self.dt_fields)
-        self.dt_fields.setVisible(self.downtime_cb.isChecked())
+        self.dt_fields.setEnabled(not self.downtime_cb.isChecked())
 
         # ---- issue type ----
         self.roulette_sel = SegmentedButton(["Roulette", "Lightning Roulette"], "Roulette")
@@ -810,9 +823,8 @@ class TicketDialog(Page):
         return self.game_type_entry.text().strip()
 
     def _on_downtime_toggle(self, enabled: bool) -> None:
-        backend.save_signal_ticket_downtime_preference(bool(enabled))
-        self.dt_fields.setVisible(bool(enabled))
-        self.size_request.emit(*TICKET_SIZE)
+        backend.save_signal_downtime_from_screenshots_preference(enabled)
+        self.dt_fields.setEnabled(not enabled)
 
     def _issue_changed(self, *_args) -> None:
         issue = self.issue_combo.currentText()
@@ -867,13 +879,13 @@ class TicketDialog(Page):
         self.undo_cb.setChecked(True)
         for cb in self.shaker_cbs:
             cb.setChecked(False)
-        self.start_edit.reset()
-        self.end_edit.reset()
+        self.start_edit.setText("")
+        self.end_edit.setText("")
         prefs = backend.load_signals_preferences()
         self.downtime_cb.blockSignals(True)
-        self.downtime_cb.setChecked(bool(prefs.get("signal_ticket_downtime", False)))
+        self.downtime_cb.setChecked(bool(prefs.get("signal_downtime_from_screenshots", False)))
         self.downtime_cb.blockSignals(False)
-        self.dt_fields.setVisible(self.downtime_cb.isChecked())
+        self.dt_fields.setEnabled(not self.downtime_cb.isChecked())
         self._lookup_generation = getattr(self, "_lookup_generation", 0) + 1
         generation = self._lookup_generation
         self.create_btn.setEnabled(not self._busy)
@@ -913,13 +925,21 @@ class TicketDialog(Page):
             util.error(self, "Ticket", "Signal is missing table number or game id.")
             return
 
-        include_dt = self.downtime_cb.isChecked()
-        if include_dt:
-            start_time, end_time = self.start_edit.text().strip(), self.end_edit.text().strip()
+        images = list(self.images.paths)
+        if self.downtime_cb.isChecked():
+            times = sorted(t for image in images if (t := util.parse_time_from_filename(image)))
+            if len(times) < 2:
+                util.warning(self, "Ticket", "Add at least 2 images with a timestamp in the file name "
+                             "(e.g. 2026-01-31_12-30-45) for downtime.")
+                return
+            start_time, end_time = (t.strftime("%Y-%m-%d %H:%M") for t in times[:2])
         else:
-            start_time = end_time = util.now()  # same start/end → Jira "table not affected" path
+            start_time, end_time = self.start_edit.text().strip(), self.end_edit.text().strip()
+            if not start_time and not end_time:
+                start_time = end_time = util.now()  # Jira "table not affected" path
         if not util.valid_time_range(self, start_time, end_time):
             return
+        include_dt = start_time != end_time
 
         game_type = self._game_type()
         issue_label = self.issue_combo.currentText()
@@ -946,7 +966,6 @@ class TicketDialog(Page):
             description = "Game resumed as the ball was still in the tube."
 
         timestamp = extension_bridge.format_payout_timestamp(sig) or str(sig.get("time") or "")
-        images = list(self.images.paths)
         gat_url = GAT_URL.format(id=game_id)
         logger.info("Signal ticket create: table=%s game_type=%s game_id=%s issue=%s downtime=%s",
                     table, game_type, game_id, issue_label, include_dt)

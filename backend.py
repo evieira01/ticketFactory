@@ -1796,7 +1796,7 @@ def save_pachinko_description_mode(mode: str) -> None:
 
 
 def load_signals_preferences():
-    """Signals open mode (GAT|Ticket) and default downtime on signal tickets."""
+    """Load Signals display and ticket preferences."""
     data = _read_payout_preferences_raw()
     mode = str(data.get("signals_open_mode", "GAT") or "GAT").strip()
     if mode not in ("GAT", "Ticket"):
@@ -1804,6 +1804,8 @@ def load_signals_preferences():
     return {
         "signals_open_mode": mode,
         "signal_ticket_downtime": bool(data.get("signal_ticket_downtime", False)),
+        "signal_downtime_from_screenshots": bool(data.get("signal_downtime_from_screenshots", False)),
+        "hide_game_stalled": bool(data.get("hide_game_stalled", False)),
     }
 
 
@@ -1814,8 +1816,16 @@ def save_signals_open_mode(mode: str):
     _write_payout_preferences_merged({"signals_open_mode": cleaned})
 
 
+def save_hide_game_stalled_preference(enabled: bool):
+    _write_payout_preferences_merged({"hide_game_stalled": bool(enabled)})
+
+
 def save_signal_ticket_downtime_preference(enabled: bool):
     _write_payout_preferences_merged({"signal_ticket_downtime": bool(enabled)})
+
+
+def save_signal_downtime_from_screenshots_preference(enabled: bool):
+    _write_payout_preferences_merged({"signal_downtime_from_screenshots": bool(enabled)})
 
 
 def load_studio_locations():
