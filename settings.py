@@ -279,8 +279,8 @@ class LocationsPanel(QWidget):
         self.busy_changed.emit(True)
 
     def adopt_startup_update(self, update) -> None:
-        """Show the already-running startup download until its result is ready."""
-        if self._busy:
+        """Attach the splash-started download and keep progress visible into the main UI."""
+        if update is None or self._busy:
             return
         self._startup_update = update
         self._start_ui(started_at=update.started_at)
@@ -289,12 +289,16 @@ class LocationsPanel(QWidget):
         self._startup_poll.setInterval(100)
         self._startup_poll.timeout.connect(self._check_startup_update)
         self._startup_poll.start()
+        # Finish immediately if the splash-phase download already completed.
+        self._check_startup_update()
 
     def _check_startup_update(self) -> None:
         update = self._startup_update
         if update is None or not update.done.is_set():
             return
-        self._startup_poll.stop()
+        poll = getattr(self, "_startup_poll", None)
+        if poll is not None:
+            poll.stop()
         self._startup_update = None
         self._finish_ui(update.result)
 

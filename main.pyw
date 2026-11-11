@@ -12,16 +12,21 @@ except ImportError:
 
 
 _startup_table_update = None
+_last_splash_msg = "Starting Ticket Factory..."
 
 
 def splash_text(msg: str) -> None:
-    if pyi_splash:
-        try:
-            detail = ("\nUpdating tables..." if _startup_table_update is not None
-                      and not _startup_table_update.done.is_set() else "")
-            pyi_splash.update_text(msg + detail)
-        except Exception:  # noqa: BLE001  (splash may already be closed)
-            pass
+    """Update the PyInstaller splash. Keeps an 'Updating tables...' line while the download runs."""
+    global _last_splash_msg
+    _last_splash_msg = msg
+    if not pyi_splash:
+        return
+    try:
+        detail = ("\nUpdating tables..." if _startup_table_update is not None
+                  and not _startup_table_update.done.is_set() else "")
+        pyi_splash.update_text(msg + detail)
+    except Exception:  # noqa: BLE001  (splash may already be closed)
+        pass
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -36,7 +41,7 @@ import fetch  # noqa: E402
 
 
 class _StartupTableUpdate:
-    """Download the table list independently of Qt while the splash is visible."""
+    """Download tables.csv in the background so it overlaps splash + Qt import + UI startup."""
 
     def __init__(self, keys, pat):
         self.done = threading.Event()
@@ -47,6 +52,12 @@ class _StartupTableUpdate:
 
     def start(self):
         threading.Thread(target=self._run, name="StartupTableUpdate", daemon=True).start()
+        threading.Thread(target=self._splash_heartbeat, name="StartupTableSplash", daemon=True).start()
+
+    def _splash_heartbeat(self):
+        """Re-paint the splash while imports run so 'Updating tables...' stays visible."""
+        while not self.done.wait(0.4):
+            splash_text(_last_splash_msg)
 
     def _run(self):
         try:
@@ -57,10 +68,11 @@ class _StartupTableUpdate:
         finally:
             self._pat = None
             self.done.set()
+            splash_text(_last_splash_msg)
 
 
 def _start_startup_table_update():
-    """Start only when a download is configured; never show startup dialogs."""
+    """Start as soon as PAT + locations exist; no dialogs during splash."""
     try:
         if backend.load_table_fetch_mode() != "download_all":
             return None
@@ -72,12 +84,14 @@ def _start_startup_table_update():
             return None
         update = _StartupTableUpdate(keys, pat)
         update.start()
+        logging.getLogger(__name__).info("Startup table update started for %s studio key(s)", len(keys))
         return update
     except Exception:  # noqa: BLE001
         logging.getLogger(__name__).exception("Could not start background table update")
         return None
 
 
+# Start the download before Qt / UI imports so it overlaps splash load time.
 if __name__ == "__main__":
     _startup_table_update = _start_startup_table_update()
 
