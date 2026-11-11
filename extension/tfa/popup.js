@@ -211,8 +211,13 @@ function clearAllSignals() {
 function openSelectedGat() {
   const sig = selectedSignal();
   if (!sig || !sig.id || String(sig.id).startsWith("sos-")) return;
+  const gameId = String(sig.id).startsWith("extra-") ? String(sig.gameId || "").trim() : String(sig.id);
+  if (!gameId) {
+    alert("This signal has no game ID, so its GAT cannot be opened.");
+    return;
+  }
   window.open(
-    `https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/${sig.id}`,
+    `https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/${encodeURIComponent(gameId)}`,
     "_blank"
   );
 }

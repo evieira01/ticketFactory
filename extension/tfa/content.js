@@ -123,6 +123,28 @@ function isSosSignal(signalName) {
   return /(?:^|[^a-z0-9])sos(?:$|[^a-z0-9])/i.test(String(signalName || ""));
 }
 
+function isExtraSignal(signalName) {
+  return !isSosSignal(signalName) && extraTrackedSignals.has(normalizeSignalName(signalName));
+}
+
+function captureExtraSignal(entry, meta, source) {
+  const ticketId = String((entry && entry.ticketId) || (meta && meta.ticketId) || "");
+  const name = (meta && meta.name) || (entry && entry.name) || "";
+  if (!ticketId || !isExtraSignal(name)) return false;
+  const encoded = Array.from(new TextEncoder().encode(ticketId),
+    (byte) => byte.toString(16).padStart(2, "0")).join("");
+  saveSignal({
+    id: `extra-${encoded}`,
+    name,
+    number: (entry && entry.number) || (meta && meta.number) || null,
+    time: (meta && meta.time) || formatTime(entry && (entry.createdAt || entry.assignedAt)),
+    gameId: (entry && entry.explicitGameId) || "",
+    ticketId,
+    capturedAt: new Date().toISOString(),
+  }, source);
+  return true;
+}
+
 function captureSos(entry) {
   if (!entry || !entry.ticketId || !isSosSignal(entry.name)) return false;
   // A ticket-based ID keeps separate SOS events distinct even without a game ID.
@@ -175,8 +197,8 @@ let _saveChain = Promise.resolve();
 function saveSignal(data, source) {
   if (!data || !data.id) return;
   if (savedGameIds.has(data.id)) {
-    // Later SOS events may supply details missing from the initial event.
-    if (String(data.id).startsWith("sos-")) {
+    // Later events may supply details missing from the initial signal.
+    if (String(data.id).startsWith("sos-") || String(data.id).startsWith("extra-")) {
       _saveChain = _saveChain.then(() => new Promise((resolve) => {
         chrome.storage.local.get(["signals"], (result) => {
           const signals = result.signals || [];
@@ -480,6 +502,16 @@ function findCachedTicketForTake(meta) {
   return best;
 }
 
+function findCachedExtraForTake(meta) {
+  if (meta.ticketId) return ticketsById.get(String(meta.ticketId)) || null;
+  if (meta.number == null || !meta.name) return null;
+  const matches = [...ticketsById.values()].filter((entry) =>
+    entry && entry.ticketId && entry.number != null &&
+    String(entry.number) === String(meta.number) &&
+    normalizeSignalName(entry.name) === normalizeSignalName(meta.name));
+  return matches.length === 1 ? matches[0] : null;
+}
+
 function clearPendingTake() {
   pendingTakeMeta = null;
   if (pendingTakeTimer) {
@@ -491,6 +523,11 @@ function clearPendingTake() {
 function completeTakeFromEntry(entry, meta, source) {
   if (entry && isSosSignal(entry.name)) {
     const captured = captureSos(entry);
+    if (captured) clearPendingTake();
+    return captured;
+  }
+  if (isExtraSignal((meta && meta.name) || (entry && entry.name))) {
+    const captured = captureExtraSignal(entry, meta, source);
     if (captured) clearPendingTake();
     return captured;
   }
@@ -548,6 +585,16 @@ function pendingMatchesTicket(entry, signalName) {
   return want === got;
 }
 
+function pendingExtraMatchesTicket(entry) {
+  if (!pendingTakeMeta || !entry) return false;
+  if (pendingTakeMeta.ticketId) {
+    return String(pendingTakeMeta.ticketId) === String(entry.ticketId || "");
+  }
+  if (normalizeSignalName(pendingTakeMeta.name) !== normalizeSignalName(entry.name)) return false;
+  return pendingTakeMeta.number != null && entry.number != null &&
+    String(pendingTakeMeta.number) === String(entry.number);
+}
+
 function handleTakeButton(btn) {
   if (dead || !btn) return;
   if (buttonLabel(btn) !== "TAKE") return;
@@ -562,6 +609,13 @@ function handleTakeButton(btn) {
   meta.ticketId = ticketIdFromButton(btn);
   if (isIgnoredSignal(meta.name)) {
     log("Signal ignored by configuration:", meta.name);
+    return;
+  }
+
+  if (isExtraSignal(meta.name)) {
+    const entry = findCachedExtraForTake(meta);
+    if (captureExtraSignal(entry, meta, "TAKE-extra")) return;
+    armPendingTake(meta);
     return;
   }
 
@@ -701,7 +755,7 @@ function storeCreated(msg) {
   // The ticket ID itself can look like a game ID. For SOS only accept a
   // specifically named game-ID field, including on earlier unknown events.
   const explicitGameId = extractGameIdFromCreatedArgs(args, false) || prev.explicitGameId || "";
-  const gameId = isSosSignal(signal.name || prev.name)
+  const gameId = (isSosSignal(signal.name || prev.name) || isExtraSignal(signal.name || prev.name))
     ? explicitGameId
     : extractGameIdFromCreatedArgs(args) || prev.gameId || "";
   const entry = {
@@ -716,12 +770,17 @@ function storeCreated(msg) {
   };
   ticketsById.set(ticketId, entry);
   captureSos(entry);
+  if (isExtraSignal(entry.name) && savedTicketIds.has(ticketId)) {
+    captureExtraSignal(entry, null, "WS-extra-update");
+  }
   if (entry.gameId) {
     log("WS ticket.created cached:", entry.gameId, entry.name, entry.number || "");
   }
 
   // Complete a TAKE that was armed without DOM gameId (created may also arrive after TAKE)
-  if (pendingTakeMeta && entry.gameId && pendingMatchesTicket(entry, signal.name)) {
+  if (pendingTakeMeta && (entry.gameId || isExtraSignal(pendingTakeMeta.name)) &&
+      (isExtraSignal(pendingTakeMeta.name)
+        ? pendingExtraMatchesTicket(entry) : pendingMatchesTicket(entry, signal.name))) {
     completeTakeFromEntry(entry, pendingTakeMeta, "TAKE+WS-created");
   }
 
@@ -753,6 +812,7 @@ function storeAssigned(msg) {
   // TAKE click → assigned usually follows within seconds; bind ticketId even before profile loads
   if (
     pendingTakeMeta &&
+    !isExtraSignal(pendingTakeMeta.name) &&
     !pendingTakeMeta.ticketId &&
     pendingTakeMeta.armedAt &&
     Date.now() - pendingTakeMeta.armedAt < 12000
@@ -760,9 +820,10 @@ function storeAssigned(msg) {
     pendingTakeMeta.ticketId = ticketId;
   }
 
-  if (pendingTakeMeta && entry && entry.gameId) {
+  if (pendingTakeMeta && entry && (entry.gameId || isExtraSignal(pendingTakeMeta.name))) {
     if (
-      pendingMatchesTicket(entry, entry.name) ||
+      (isExtraSignal(pendingTakeMeta.name)
+        ? pendingExtraMatchesTicket(entry) : pendingMatchesTicket(entry, entry.name)) ||
       (pendingTakeMeta.ticketId &&
         String(pendingTakeMeta.ticketId) === String(ticketId))
     ) {
@@ -783,6 +844,10 @@ function tryFlushTicket(ticketId) {
   const entry = ticketsById.get(ticketId);
   if (entry && isSosSignal(entry.name)) {
     captureSos(entry);
+    return;
+  }
+  if (entry && entry.assignedToMe && myUserId && isExtraSignal(entry.name)) {
+    captureExtraSignal(entry, null, "WS-assigned-extra");
     return;
   }
   if (!entry || !entry.assignedToMe || !myUserId || !entry.gameId) return;

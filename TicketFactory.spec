@@ -39,7 +39,7 @@ splash = Splash(
     'splash.png',
     binaries=a.binaries,
     datas=a.datas,
-    text_pos=(20, 40),        # (x, y) from top-left of the image
+    text_pos=(20, 70),        # room for the loading status and table-update line
     text_size=14,
     text_color='white',
     text_default='Unpacking files...',

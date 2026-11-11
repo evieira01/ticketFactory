@@ -266,10 +266,10 @@ class LocationsPanel(QWidget):
             self._warned = True
             self.warn.setText(_FETCH_WARNING)
 
-    def _start_ui(self) -> None:
+    def _start_ui(self, *, started_at: float | None = None) -> None:
         self._busy = True
         self._warned = False
-        self._started_at = time.monotonic()
+        self._started_at = started_at if started_at is not None else time.monotonic()
         self.progress_label.setText("Updating tables… (00:00)")
         self.warn.setText("")
         self.progress.show()
@@ -277,6 +277,26 @@ class LocationsPanel(QWidget):
         self.select_btn.setEnabled(False)
         self.update_btn.setEnabled(False)
         self.busy_changed.emit(True)
+
+    def adopt_startup_update(self, update) -> None:
+        """Show the already-running startup download until its result is ready."""
+        if self._busy:
+            return
+        self._startup_update = update
+        self._start_ui(started_at=update.started_at)
+        self._tick()
+        self._startup_poll = QTimer(self)
+        self._startup_poll.setInterval(100)
+        self._startup_poll.timeout.connect(self._check_startup_update)
+        self._startup_poll.start()
+
+    def _check_startup_update(self) -> None:
+        update = self._startup_update
+        if update is None or not update.done.is_set():
+            return
+        self._startup_poll.stop()
+        self._startup_update = None
+        self._finish_ui(update.result)
 
     def _finish_ui(self, rc: int) -> None:
         self._busy = False
@@ -402,13 +422,6 @@ class HiddenSignalsDialog(QDialog):
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
 
-        add_row = QHBoxLayout()
-        self.name_entry = QLineEdit()
-        self.name_entry.setPlaceholderText("Signal name")
-        self.name_entry.returnPressed.connect(self._add_entered_name)
-        add_row.addWidget(self.name_entry, 1)
-        add_row.addWidget(button("Add", self._add_entered_name, width=70))
-        outer.addLayout(add_row)
         actions = QHBoxLayout()
         actions.addStretch(1)
         actions.addWidget(button("Save", self._save, width=90))
@@ -427,10 +440,6 @@ class HiddenSignalsDialog(QDialog):
         box.setChecked(checked)
         self._boxes[name] = box
         self._list.insertWidget(max(0, self._list.count() - 1), box)
-
-    def _add_entered_name(self) -> None:
-        self._add_name(self.name_entry.text(), checked=True)
-        self.name_entry.clear()
 
     def _save(self) -> None:
         backend.save_hidden_signal_names([name for name, box in self._boxes.items() if box.isChecked()])

@@ -61,6 +61,13 @@ def _signal_day(signal: dict):
     return captured.date() if captured else None
 
 
+def _signal_game_id(signal: dict) -> str:
+    signal_id = str(signal.get("id") or "").strip()
+    if signal_id.startswith("extra-"):
+        return str(signal.get("gameId") or "").strip()
+    return signal_id
+
+
 def _day_action_button(text: str, on_click) -> QPushButton:
     btn = QPushButton(text)
     btn.setObjectName("unarchiveAction" if text == "Unarchive" else "dayAction")
@@ -433,11 +440,15 @@ class SignalsPage(Page):
         if str(sig.get("id") or "").startswith("sos-"):
             SosTicketDialog(sig, self).exec()
             return
+        game_id = _signal_game_id(sig)
+        if not game_id:
+            util.warning(self, "Signal", "This signal has no game ID, so its GAT or ticket cannot be opened.")
+            return
         if (self.mode.value() or "GAT") == "Ticket":
             logger.info("Signals Ticket mode → Signal Ticket (id=%s)", sig.get("id"))
             self.open_ticket.emit(sig)
             return
-        webbrowser.open(GAT_URL.format(id=sig["id"]))
+        webbrowser.open(GAT_URL.format(id=game_id))
         self.archive_one(sig)
 
     def open_archive_dialog(self) -> None:
@@ -920,7 +931,7 @@ class TicketDialog(Page):
             return
         sig = self._signal or {}
         table = str(sig.get("number") or "").strip()
-        game_id = str(sig.get("id") or "").strip()
+        game_id = _signal_game_id(sig)
         if not table or not game_id:
             util.error(self, "Ticket", "Signal is missing table number or game id.")
             return

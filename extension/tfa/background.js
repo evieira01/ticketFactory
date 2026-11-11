@@ -263,7 +263,7 @@ function syncInboxFromStorageChange(oldList, newList) {
 
   for (const [id, signal] of nextById) {
     const previous = prevById.get(id);
-    if (previous && id.startsWith("sos-") &&
+    if (previous && (id.startsWith("sos-") || id.startsWith("extra-")) &&
         ["name", "number", "time", "capturedAt", "gameId"].some(
           (field) => String(signal[field] || "") !== String(previous[field] || ""))) {
       // Retry after a concurrent initial write completes; pending removals still win.
