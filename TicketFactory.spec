@@ -1,4 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
+# Onedir app payload. Wrapped by build_launcher.py into a single EXE that
+# installs once into Documents\factory\bin and reuses that copy on later launches.
 
 from pathlib import Path
 
@@ -39,21 +41,19 @@ splash = Splash(
     'splash.png',
     binaries=a.binaries,
     datas=a.datas,
-    text_pos=(20, 70),        # room for the loading status and table-update line
+    text_pos=(20, 70),
     text_size=14,
     text_color='white',
-    text_default='Unpacking files...',
+    text_default='Starting Ticket Factory...',
     always_on_top=True,
 )
 
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     splash,
-    splash.binaries,
     [],
+    exclude_binaries=True,
     name='TicketFactory',
     debug=False,
     bootloader_ignore_signals=False,
@@ -68,4 +68,15 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=['myicon.ico'],
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    splash.binaries,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    name='TicketFactory',
 )

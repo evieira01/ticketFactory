@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import sys
-import threading
-import time
 from pathlib import Path
 
 try:
@@ -11,22 +9,12 @@ except ImportError:
     pyi_splash = None
 
 
-_startup_table_update = None
-_last_splash_msg = "Starting Ticket Factory..."
-
-
 def splash_text(msg: str) -> None:
-    """Update the PyInstaller splash. Keeps an 'Updating tables...' line while the download runs."""
-    global _last_splash_msg
-    _last_splash_msg = msg
-    if not pyi_splash:
-        return
-    try:
-        detail = ("\nUpdating tables..." if _startup_table_update is not None
-                  and not _startup_table_update.done.is_set() else "")
-        pyi_splash.update_text(msg + detail)
-    except Exception:  # noqa: BLE001  (splash may already be closed)
-        pass
+    if pyi_splash:
+        try:
+            pyi_splash.update_text(msg)
+        except Exception:  # noqa: BLE001  (splash may already be closed)
+            pass
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -34,66 +22,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 splash_text("Starting logger...")
 import logger  # noqa: E402,F401
 import logging  # noqa: E402
-
-splash_text("Loading backend...")
-import backend  # noqa: E402
-import fetch  # noqa: E402
-
-
-class _StartupTableUpdate:
-    """Download tables.csv in the background so it overlaps splash + Qt import + UI startup."""
-
-    def __init__(self, keys, pat):
-        self.done = threading.Event()
-        self.result = -1
-        self.started_at = time.monotonic()
-        self._keys = keys
-        self._pat = pat
-
-    def start(self):
-        threading.Thread(target=self._run, name="StartupTableUpdate", daemon=True).start()
-        threading.Thread(target=self._splash_heartbeat, name="StartupTableSplash", daemon=True).start()
-
-    def _splash_heartbeat(self):
-        """Re-paint the splash while imports run so 'Updating tables...' stays visible."""
-        while not self.done.wait(0.4):
-            splash_text(_last_splash_msg)
-
-    def _run(self):
-        try:
-            self.result = fetch.fetchTables(self._keys, self._pat)
-        except Exception:  # noqa: BLE001
-            logging.getLogger(__name__).exception("Startup table update failed")
-            self.result = -1
-        finally:
-            self._pat = None
-            self.done.set()
-            splash_text(_last_splash_msg)
-
-
-def _start_startup_table_update():
-    """Start as soon as PAT + locations exist; no dialogs during splash."""
-    try:
-        if backend.load_table_fetch_mode() != "download_all":
-            return None
-        pat = backend.getPAT()
-        if not pat:
-            return None
-        keys = [x["bodata_key"] for x in backend.load_studio_locations() if x.get("bodata_key")]
-        if not keys:
-            return None
-        update = _StartupTableUpdate(keys, pat)
-        update.start()
-        logging.getLogger(__name__).info("Startup table update started for %s studio key(s)", len(keys))
-        return update
-    except Exception:  # noqa: BLE001
-        logging.getLogger(__name__).exception("Could not start background table update")
-        return None
-
-
-# Start the download before Qt / UI imports so it overlaps splash load time.
-if __name__ == "__main__":
-    _startup_table_update = _start_startup_table_update()
 
 splash_text("Loading Qt...")
 from PyQt6.QtCore import Qt, QTimer  # noqa: E402
@@ -110,6 +38,9 @@ from PyQt6.QtWidgets import (  # noqa: E402
     QVBoxLayout,
     QWidget,
 )
+
+splash_text("Loading backend...")
+import backend  # noqa: E402
 
 splash_text("Connecting extension bridge...")
 import extension_bridge  # noqa: E402
@@ -344,8 +275,6 @@ class Window(QMainWindow):
         splash_text("Building pages...")
         self.menu = MenuPage()
         self.menu.locations.busy_changed.connect(self._on_menu_fetch_busy)
-        if _startup_table_update is not None:
-            self.menu.locations.adopt_startup_update(_startup_table_update)
         self.maintenance = MaintenancePage()
         self.payouts = PayoutsPage()
         self.divide = DivideRefundsPage()
