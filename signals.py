@@ -511,6 +511,9 @@ class SosTicketDialog(QDialog):
             self._busy = False
             self.create_btn.setEnabled(True)
             if rc == 0:
+                page = self.parent()
+                if page is not None and hasattr(page, "archive_one"):
+                    page.archive_one(self.signal)
                 self.accept()
                 util.play_sound()
                 util.show_tickets_created_popup()
@@ -707,6 +710,7 @@ class TicketDialog(Page):
     """Ticket form for a signal. Shown as a page (same as the original app's screen)."""
 
     open_signals = pyqtSignal()
+    ticket_created = pyqtSignal(object)  # archived by SignalsPage after a successful create
 
     def __init__(self):
         super().__init__(TICKET_SIZE)
@@ -997,6 +1001,8 @@ class TicketDialog(Page):
                     util.show_tickets_created_popup()
                     self._apply_issue_types()
                     self.images.clear()
+                    if isinstance(sig, dict) and sig.get("id"):
+                        self.ticket_created.emit(dict(sig))
                 elif rc == -2:
                     util.hide_creating_overlay(force=True)
                     util.play_nudge_sound()

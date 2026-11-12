@@ -93,18 +93,13 @@ def main() -> int:
             cmd.insert(4, f"/win32icon:{icon}")
         subprocess.run(cmd, cwd=ROOT, check=True)
 
-        # Confirm resources were embedded before publishing.
-        import ctypes
-        from ctypes import wintypes
-
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.LoadLibraryExW.argtypes = [wintypes.LPCWSTR, wintypes.HANDLE, wintypes.DWORD]
-        kernel32.LoadLibraryExW.restype = wintypes.HMODULE
-        LOAD_LIBRARY_AS_DATAFILE = 0x00000002
-        handle = kernel32.LoadLibraryExW(str(staged_exe), None, LOAD_LIBRARY_AS_DATAFILE)
-        if not handle:
-            raise RuntimeError("Built launcher could not be opened for resource verification.")
-        kernel32.FreeLibrary(handle)
+        # Sanity-check: launcher must exist and be larger than the embedded payload.
+        if not staged_exe.is_file():
+            raise RuntimeError("Launcher EXE was not produced.")
+        if staged_exe.stat().st_size <= archive.stat().st_size:
+            raise RuntimeError(
+                "Launcher EXE looks too small — payload resources may not have been embedded."
+            )
 
         destination = ROOT / "dist" / "TicketFactory.exe"
         destination.parent.mkdir(exist_ok=True)

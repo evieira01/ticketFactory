@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -14,6 +15,9 @@ internal static class TicketFactoryLauncher
     private const string PayloadResource = "TicketFactory.Payload.zip";
     private const string DigestResource = "TicketFactory.Payload.sha256";
     private const string MarkerName = ".ticketfactory-installed";
+
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(int dwProcessId);
 
     [STAThread]
     private static void Main()
@@ -44,9 +48,13 @@ internal static class TicketFactoryLauncher
             start.FileName = Path.Combine(installed, "TicketFactory.exe");
             start.Arguments = ForwardedArguments();
             start.WorkingDirectory = installed;
-            start.UseShellExecute = true;
-            if (Process.Start(start) == null)
+            start.UseShellExecute = false;
+            Process child = Process.Start(start);
+            if (child == null)
                 throw new InvalidOperationException("Could not start Ticket Factory.");
+            // Explorer keeps focus after double-click unless we hand it to the real app.
+            try { AllowSetForegroundWindow(child.Id); }
+            catch (InvalidOperationException) { }
         }
         catch (Exception ex)
         {

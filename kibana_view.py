@@ -1,4 +1,4 @@
-"""Kibana filters screen (Open/Close + Card Search). URL building mirrors kibana.py."""
+"""Kibana filters screen (Open/Close + Card Search)."""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ _BACCARAT_LETTER_TABLE = {
 }
 
 
-# ---------------- URL building (same as kibana.py) ---------------- #
+# ---------------- URL building ---------------- #
 def _utc_now_str() -> str:
     return datetime.now(timezone.utc).strftime(_UTC_FMT)
 

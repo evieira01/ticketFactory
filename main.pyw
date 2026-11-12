@@ -310,6 +310,7 @@ class Window(QMainWindow):
         self.divide.go_back.disconnect()
         self.divide.go_back.connect(lambda: self.show_page(self.payouts))
         self.signals.open_ticket.connect(self.show_signal_ticket)
+        self.ticket.ticket_created.connect(self.signals.archive_one)
         self.ticket.go_back.disconnect()
         self.ticket.go_back.connect(self.show_signals)
 
@@ -397,11 +398,23 @@ def main() -> int:
 
     splash_text("Starting Ticket Factory...")
     win = Window()
-    win.show()
-    log.info("UI initialized (PyQt6)")
-
     if pyi_splash:
-        pyi_splash.close()
+        try:
+            pyi_splash.close()
+        except Exception:  # noqa: BLE001
+            pass
+    win.show()
+    win.raise_()
+    win.activateWindow()
+    # After launcher/Explorer handoff, don't open behind the folder window.
+    try:
+        import ctypes
+        hwnd = int(win.winId())
+        ctypes.windll.user32.SetForegroundWindow(hwnd)
+        ctypes.windll.user32.BringWindowToTop(hwnd)
+    except Exception:  # noqa: BLE001
+        pass
+    log.info("UI initialized (PyQt6)")
 
     return app.exec()
 

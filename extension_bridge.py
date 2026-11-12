@@ -50,6 +50,15 @@ _removal_lock = threading.Lock()
 _inbox_io_lock = threading.Lock()
 _ws_clients: Set[Any] = set()
 _ws_lock = threading.Lock()
+# Offscreen probes /health then opens /ws; keep a short grace so reconnect flaps
+# don't flash the Signals button offline while the socket is mid-handshake.
+_EXTENSION_SEEN_GRACE_S = 12.0
+_last_extension_seen = 0.0
+
+
+def _mark_extension_seen() -> None:
+    global _last_extension_seen
+    _last_extension_seen = time.monotonic()
 
 
 def _ws_accept_key(sec_key: str) -> str:
@@ -178,9 +187,18 @@ def bridge_url() -> str:
 
 
 def extension_connected() -> bool:
-    """True when at least one TFA WebSocket client is connected."""
-    with _ws_lock:
-        return len(_ws_clients) > 0
+    """True when TFA has a live WebSocket, or hit the bridge very recently.
+
+    Probes sockets (drops half-open ones) so a dead Chrome session cannot leave
+    Signals lit forever. Grace covers the offscreen health→WS reconnect window.
+    """
+    if _http_server is None:
+        return False
+    # Ping prunes dead clients via broadcast_ws OSError handling
+    if broadcast_ws({"type": "ping"}) > 0:
+        _mark_extension_seen()
+        return True
+    return (time.monotonic() - _last_extension_seen) < _EXTENSION_SEEN_GRACE_S
 
 
 def extension_client_count() -> int:
@@ -352,6 +370,8 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             self._handle_websocket()
             return
         if path in ("/", "/health"):
+            # Offscreen always probes /health before opening WS — treat as presence
+            _mark_extension_seen()
             with _ws_lock:
                 n_ws = len(_ws_clients)
             self._send(
@@ -367,6 +387,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             return
         if path == "/removals":
             # Legacy poll fallback (WS push is preferred)
+            _mark_extension_seen()
             ids = drain_extension_removals()
             self._send(200, {"ok": True, "ids": ids})
             return
@@ -401,6 +422,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             stale = [c for c in _ws_clients if c is not client]
             _ws_clients.clear()
             _ws_clients.add(client)
+        _mark_extension_seen()
         for old in stale:
             try:
                 old.sock.close()
@@ -466,6 +488,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/signal":
+            _mark_extension_seen()
             written = write_signal_payload(data)
             if not written:
                 self._send(400, {"ok": False, "error": "missing id"})
@@ -474,6 +497,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/remove":
+            _mark_extension_seen()
             sid = str(data.get("id") or "").strip()
             written = write_remove_payload(sid)
             if not written:
