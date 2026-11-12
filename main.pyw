@@ -362,7 +362,7 @@ class Window(QMainWindow):
             self.menu.refresh_signals_button()
             util.warning(self, "Signals",
                          "Extension missing or not on. Please install/activate it in order to use this function.")
-        return
+            return
         log.info("Button pressed: Signals")
         self.show_page(self.signals)
 
