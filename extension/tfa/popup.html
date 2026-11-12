@@ -252,31 +252,6 @@
     line-height: 1.35;
   }
 
-  .extra-signals {
-    margin: 10px 14px 0;
-    padding: 8px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface);
-    font-size: 12px;
-  }
-  .extra-signals summary { cursor: pointer; font-weight: 700; }
-  .extra-signals p { margin: 8px 0; color: var(--muted); line-height: 1.4; }
-  .extra-entry { display: flex; gap: 6px; }
-  .extra-entry input {
-    min-width: 0;
-    flex: 1;
-    padding: 5px 7px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--card);
-    color: var(--ink);
-    font: inherit;
-  }
-  .extra-list { max-height: 120px; overflow-y: auto; margin-top: 6px; }
-  .extra-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 2px; }
-  .extra-row span { overflow-wrap: anywhere; }
-  .extra-row button { min-width: 22px; }
 </style>
 </head>
 <body class="dark">
@@ -303,16 +278,6 @@
     </div>
     <div id="signals-container"></div>
   </section>
-
-  <details class="extra-signals">
-    <summary>Add/Remove signals</summary>
-    <p>Add signal types to record when you take them in backoffice. Removing a name removes the extra tracking rule; normally tracked signals remain tracked.</p>
-    <form class="extra-entry" id="extra-signals-form">
-      <input id="extra-signal-name" aria-label="Signal name" placeholder="Signal name" autocomplete="off" disabled>
-      <button class="ghost" id="extra-signal-add" type="submit" disabled>Add</button>
-    </form>
-    <div class="extra-list" id="extra-signals-list"></div>
-  </details>
 
   <p class="footnote">
     Double-click a row to open GAT · synced to Ticket Factory when it is open
