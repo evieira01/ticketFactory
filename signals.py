@@ -987,7 +987,6 @@ class TicketDialog(Page):
             description = "Game resumed as the ball was still in the tube."
 
         timestamp = extension_bridge.format_payout_timestamp(sig) or str(sig.get("time") or "")
-        gat_url = GAT_URL.format(id=game_id)
         logger.info("Signal ticket create: table=%s game_type=%s game_id=%s issue=%s downtime=%s",
                     table, game_type, game_id, issue_label, include_dt)
 
@@ -1002,7 +1001,7 @@ class TicketDialog(Page):
         def finish(rc):
             try:
                 if rc == 0:
-                    webbrowser.open(gat_url)
+                    # GAT already opened on signal double-click — don't open again here.
                     util.play_sound()
                     util.show_tickets_created_popup()
                     self._apply_issue_types()
