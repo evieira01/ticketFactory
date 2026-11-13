@@ -74,7 +74,7 @@ Use this to create individual cleaning tickets for multiple tables at once.
 
 Unpacked extension in [`extension/tfa`](extension/tfa) captures **TAKE** on live-casino backoffice and lists signals in a Ticket Factory–style popup.
 
-* **Load in Chrome:** `chrome://extensions` → Developer mode → **Load unpacked** → select `extension/tfa` (remove any old “tfassist” / “Signal to GAT” load first).
+* **Load in Chrome:** `chrome://extensions` → Developer mode → **Load unpacked** → select `extension/tfa` (remove any older unpacked load of this extension first).
 * **Bridge:** each TAKE (assigned to your BO profile) POSTs to Ticket Factory’s local bridge (`http://127.0.0.1:8765`), which writes `Documents\factory\inbox\signal_<gameId>.json`. Ticket Factory polls that folder onto the **Signals** screen.
 * **Clear** moves all active signals into `Documents\factory\inbox\archive.jsonl` and syncs the TFA popup. **Archive** opens a dialog (by date/time) with **Revert** / **Delete**. Rows older than **3 days** are purged when Ticket Factory starts. Double-click a row to open GAT.
 * Lists are sorted by the signal’s own `time` from backoffice, newest first.

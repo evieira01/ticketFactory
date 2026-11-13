@@ -189,7 +189,8 @@ class PayoutsPage(Page):
         sf = QVBoxLayout(self.cas_status_frame)
         sf.setContentsMargins(0, 4, 0, 6)
         self.cas_status = label("", wrap=True)
-        self.cas_retry = button("Retry", self.start_casinos_refresh, width=70, height=26)
+        self.cas_retry = button("Retry", lambda: self.start_casinos_refresh(force=True),
+                                width=70, height=26)
         sf.addWidget(self.cas_status)
         sf.addWidget(self.cas_retry, 0, Qt.AlignmentFlag.AlignLeft)
         self.cas_status_frame.hide()
@@ -324,7 +325,7 @@ class PayoutsPage(Page):
     # ---------------- lifecycle ---------------- #
     def on_show(self) -> None:
         super().on_show()
-        self.start_casinos_refresh()
+        self.start_casinos_refresh(force=False)
 
     # ---------------- casinos refresh ---------------- #
     def _tick_casinos(self) -> None:
@@ -361,9 +362,17 @@ class PayoutsPage(Page):
             self._set_cas_status(False, message, show_retry=retry)
         self.update_action_buttons()
 
-    def start_casinos_refresh(self) -> None:
+    def start_casinos_refresh(self, force: bool = False) -> None:
         if self._cas["busy"]:
             return
+        if not force and not backend.casinos_refresh_due():
+            logger.info("Casinos CSV still fresh — skipping download")
+            self._cas.update(busy=False, ready=True, started_at=None, warned=False)
+            self.prog_wrap.hide()
+            self._set_cas_status(True, "Casinos up to date.")
+            self.update_action_buttons()
+            return
+
         pat = backend.getPAT()
         self._cas.update(busy=True, ready=False, started_at=time.monotonic(), warned=False)
         self._clear_cas_status()
@@ -380,7 +389,7 @@ class PayoutsPage(Page):
         import fetch  # noqa: E402
 
         def work():
-            status = backend.verifyPatStatus()
+            status = backend.verifyPatStatus(force=force)
             if status == "empty":
                 return "empty"
             if status != "ok":
@@ -581,22 +590,34 @@ class PayoutsPage(Page):
 
     # ---------------- extension signal ---------------- #
     def apply_extension_signal(self, signal: dict) -> None:
-        import extension_bridge  # noqa: E402
+        """Fill table + game ID from a TFA signal. Does NOT set game timestamp —
+        signal ``time`` is TAKE/created time, not game start (fill that from GAT/Excel).
 
+        Also opens the GAT page for that game so the timestamp can be copied.
+        """
         if not signal:
             return
+        from signals import GAT_URL, _signal_game_id
+
         table = (signal.get("number") or "").strip()
-        game_id = (signal.get("id") or "").strip()
-        ts = extension_bridge.format_payout_timestamp(signal)
+        # Prefer real gameId when present (SOS rows may use a synthetic id=sos-…).
+        game_id = (signal.get("gameId") or signal.get("id") or "").strip()
+        if game_id.lower().startswith("sos-"):
+            game_id = (signal.get("gameId") or "").strip()
         if table:
             self.table_entry.setText(table)
         if game_id:
             self.game_id_entry.setText(game_id)
-        if ts:
-            self.ts_entry.setText(ts)
         short_id = f"{game_id[:8]}…" if game_id else "—"
-        self.status_label.setText(f"Status: Applied extension signal #{table or '—'} / {short_id}")
+        self.status_label.setText(
+            f"Status: Applied signal #{table or '—'} / {short_id} "
+            f"(enter game timestamp from GAT/Excel).")
         self.update_action_buttons()
+
+        gat_id = _signal_game_id(signal)
+        sid = str(signal.get("id") or "")
+        if gat_id and not sid.startswith("sos-"):
+            webbrowser.open(GAT_URL.format(id=gat_id))
 
     # ---------------- validation / buttons ---------------- #
     def fields_valid(self) -> bool:

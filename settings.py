@@ -19,6 +19,7 @@ from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
+    QComboBox,
     QLabel,
     QRadioButton,
     QDialog,
@@ -36,11 +37,12 @@ import extension_bridge  # noqa: E402
 
 import theme  # noqa: E402
 import util  # noqa: E402
+from app_info import CREDITS, VERSION  # noqa: E402
 from util import Page, bold, button, label, make_header, run_job  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-SETTINGS_SIZE = (440, 380)
+SETTINGS_SIZE = (440, 520)
 _FETCH_WARNING = "Note: if tables update takes more than 1min 30s, Jira might be experiencing issues."
 
 
@@ -111,7 +113,7 @@ class PatSection(QWidget):
             self.status.setStyleSheet(f"color: {color};")
             self.status_changed.emit(status)
 
-        run_job(backend.verifyPatStatus, done, lambda _e: done("invalid"))
+        run_job(lambda: backend.verifyPatStatus(force=True), done, lambda _e: done("invalid"))
 
 
 class PatDialog(QDialog):
@@ -238,7 +240,7 @@ class LocationsPanel(QWidget):
         else:
             self.summary.setText("Location(s) selected: none")
         if backend.load_table_fetch_mode() == "on_demand":
-            self.last_update.setText("Tables: On Demand (experimental)")
+            self.last_update.setText("Tables: On Demand (slower)")
             self.last_update.setStyleSheet("")
         else:
             ts = fetch.format_tables_csv_mtime()
@@ -297,7 +299,8 @@ class LocationsPanel(QWidget):
     def update_tables(self, *, automatic: bool = False) -> bool:
         if backend.load_table_fetch_mode() == "on_demand":
             if not automatic:
-                util.info(self, "Tables", "On Demand looks up tables as needed; no table download is required.")
+                util.info(self, "Tables",
+                          "On Demand (slower) looks up tables as needed; no table download is required.")
             return False
         if self._busy:
             return False
@@ -477,7 +480,7 @@ class SettingsPage(Page):
         lay.addWidget(bold("Table Fetch Mode"))
         self.table_fetch_modes = QButtonGroup(self)
         fetch_row = QHBoxLayout()
-        for mode, title in (("download_all", "Download all"), ("on_demand", "On Demand (experimental)")):
+        for mode, title in (("download_all", "Download all"), ("on_demand", "On Demand (slower)")):
             option = QRadioButton(title)
             option.setStyleSheet("QRadioButton { spacing: 3px; }")
             option.setProperty("table_fetch_mode", mode)
@@ -490,7 +493,59 @@ class SettingsPage(Page):
         lay.addSpacing(16)
         lay.addWidget(button("Custom hidden signals list", self._open_hidden_signals, width=220),
                       0, Qt.AlignmentFlag.AlignLeft)
+
+        lay.addSpacing(16)
+        lay.addWidget(bold("Theme"))
+        from app_info import (
+            CLASSIC_ACCENT_CHOICES,
+            CLASSIC_ACCENT_LABELS,
+            UI_SHELL_CLASSIC,
+            UI_SHELL_LABELS,
+            UI_SHELL_TABBED,
+        )
+        self._look_group = QButtonGroup(self)
+        look_row = QHBoxLayout()
+        # Show the shell that is actually running (not a stale preference).
+        current_look = util.active_ui_shell()
+        for value in (UI_SHELL_CLASSIC, UI_SHELL_TABBED):
+            opt = QRadioButton(UI_SHELL_LABELS[value])
+            opt.setChecked(current_look == value)
+            self._look_group.addButton(opt)
+            opt.toggled.connect(
+                lambda checked, v=value: self._set_ui_shell(v) if checked else None)
+            opt.toggled.connect(lambda _checked: self._sync_accent_row())
+            look_row.addWidget(opt)
+        look_row.addStretch(1)
+        lay.addLayout(look_row)
+
+        self._accent_host = QWidget()
+        accent_row = QHBoxLayout(self._accent_host)
+        accent_row.setContentsMargins(0, 4, 0, 0)
+        accent_row.setSpacing(8)
+        accent_row.addWidget(label("Accents"))
+        self._accent_combo = QComboBox()
+        self._accent_combo.setObjectName("entryCombo")
+        self._accent_combo.setFixedWidth(110)
+        self._accent_combo.setFixedHeight(26)
+        for key in CLASSIC_ACCENT_CHOICES:
+            self._accent_combo.addItem(CLASSIC_ACCENT_LABELS[key], key)
+        current_accent = backend.load_classic_accent()
+        idx = self._accent_combo.findData(current_accent)
+        if idx >= 0:
+            self._accent_combo.setCurrentIndex(idx)
+        self._accent_combo.activated.connect(self._on_accent_chosen)
+        accent_row.addWidget(self._accent_combo)
+        accent_row.addStretch(1)
+        lay.addWidget(self._accent_host)
+        self._sync_accent_row()
+
+        lay.addWidget(label("Takes effect after Ticket Factory restarts.", "small", wrap=True))
+
         lay.addStretch(1)
+        about = label(f"{CREDITS}\n{VERSION}", "small",
+                      align=Qt.AlignmentFlag.AlignCenter)
+        about.setStyleSheet("color: #949494; font-size: 8pt;")
+        lay.addWidget(about)
 
     def _open_hidden_signals(self) -> None:
         HiddenSignalsDialog(self).exec()
@@ -498,3 +553,63 @@ class SettingsPage(Page):
     def _set_table_fetch_mode(self, mode: str) -> None:
         backend.save_table_fetch_mode(mode)
         self.table_fetch_mode_changed.emit()
+
+    def _classic_radio_checked(self) -> bool:
+        from app_info import UI_SHELL_CLASSIC, UI_SHELL_LABELS
+        want = UI_SHELL_LABELS[UI_SHELL_CLASSIC]
+        return any(b.isChecked() and b.text() == want for b in self._look_group.buttons())
+
+    def _sync_accent_row(self) -> None:
+        from app_info import UI_SHELL_CLASSIC
+        # Accents only apply to Classic — hide while Tabbed is the live theme.
+        self._accent_host.setVisible(util.active_ui_shell() == UI_SHELL_CLASSIC)
+
+    def _on_accent_chosen(self, _index: int) -> None:
+        key = self._accent_combo.currentData()
+        if key:
+            self._set_classic_accent(str(key))
+
+    def _set_classic_accent(self, accent: str) -> None:
+        from app_info import CLASSIC_ACCENT_LABELS, UI_SHELL_CLASSIC
+        previous = backend.load_classic_accent()
+        if str(accent) == previous:
+            return
+        # Only applies while Classic is the live shell.
+        if util.active_ui_shell() != UI_SHELL_CLASSIC:
+            backend.save_classic_accent(accent)
+            return
+        name = CLASSIC_ACCENT_LABELS.get(str(accent), str(accent))
+        if not util.confirm(
+            self, "Accents",
+            f"Switch Classic accent to {name} and restart Ticket Factory now?",
+        ):
+            self._accent_combo.blockSignals(True)
+            idx = self._accent_combo.findData(previous)
+            if idx >= 0:
+                self._accent_combo.setCurrentIndex(idx)
+            self._accent_combo.blockSignals(False)
+            return
+        backend.save_classic_accent(accent)
+        util.request_app_restart()
+
+    def _set_ui_shell(self, shell: str) -> None:
+        from app_info import UI_SHELL_LABELS
+        previous = util.active_ui_shell()
+        if shell == previous:
+            backend.save_ui_shell(shell)  # keep preference aligned
+            return
+        name = UI_SHELL_LABELS.get(shell, shell)
+        if not util.confirm(
+            self, "Theme",
+            f"Switch to {name} and restart Ticket Factory now?",
+        ):
+            # Revert radio to the still-active shell without re-prompting.
+            for btn in self._look_group.buttons():
+                want = UI_SHELL_LABELS.get(previous, previous)
+                btn.blockSignals(True)
+                btn.setChecked(btn.text() == want)
+                btn.blockSignals(False)
+            self._sync_accent_row()
+            return
+        backend.save_ui_shell(shell)
+        util.request_app_restart()

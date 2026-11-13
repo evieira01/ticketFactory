@@ -48,19 +48,71 @@ import extension_bridge  # noqa: E402
 splash_text("Loading interface modules...")
 import theme  # noqa: E402
 import util  # noqa: E402
-from description_copy import DescriptionCopyPage  # noqa: E402
-from game import GamePage  # noqa: E402
-from kibana_view import KibanaPage  # noqa: E402
-from maintenance import MaintenancePage  # noqa: E402
-from payouts import DivideRefundsPage, PayoutsPage  # noqa: E402
-from settings import LocationsPanel, PatDialog, SettingsPage  # noqa: E402
-from signals import SignalsPage, TicketDialog  # noqa: E402
 from util import Page, button, label  # noqa: E402
 
 log = logging.getLogger(__name__)
 
-VERSION = "v1.4.0e"
-MENU_SIZE = (400, 560)
+from app_info import CREDITS, VERSION  # noqa: E402
+
+# Filled by ``_import_classic_pages`` before the Classic shell builds its window.
+# Must NOT import these at module load — Tabbed patches ``util.button`` first.
+DescriptionCopyPage = None  # type: ignore[misc,assignment]
+DivideRefundsPage = None  # type: ignore[misc,assignment]
+GamePage = None  # type: ignore[misc,assignment]
+KibanaPage = None  # type: ignore[misc,assignment]
+LocationsPanel = None  # type: ignore[misc,assignment]
+MaintenancePage = None  # type: ignore[misc,assignment]
+PatDialog = None  # type: ignore[misc,assignment]
+PayoutsPage = None  # type: ignore[misc,assignment]
+SettingsPage = None  # type: ignore[misc,assignment]
+SignalsPage = None  # type: ignore[misc,assignment]
+TicketDialog = None  # type: ignore[misc,assignment]
+
+_PAGE_MODULES = (
+    "description_copy",
+    "game",
+    "kibana_view",
+    "maintenance",
+    "payouts",
+    "settings",
+    "signals",
+    "fusion_shell",
+)
+
+
+def _import_classic_pages() -> None:
+    """Import live pages with the Classic ``util.button`` binding."""
+    global DescriptionCopyPage, DivideRefundsPage, GamePage, KibanaPage
+    global LocationsPanel, MaintenancePage, PatDialog, PayoutsPage
+    global SettingsPage, SignalsPage, TicketDialog
+
+    from description_copy import DescriptionCopyPage as _DescriptionCopyPage
+    from game import GamePage as _GamePage
+    from kibana_view import KibanaPage as _KibanaPage
+    from maintenance import MaintenancePage as _MaintenancePage
+    from payouts import DivideRefundsPage as _DivideRefundsPage, PayoutsPage as _PayoutsPage
+    from settings import LocationsPanel as _LocationsPanel, PatDialog as _PatDialog, SettingsPage as _SettingsPage
+    from signals import SignalsPage as _SignalsPage, TicketDialog as _TicketDialog
+
+    DescriptionCopyPage = _DescriptionCopyPage
+    GamePage = _GamePage
+    KibanaPage = _KibanaPage
+    MaintenancePage = _MaintenancePage
+    DivideRefundsPage = _DivideRefundsPage
+    PayoutsPage = _PayoutsPage
+    LocationsPanel = _LocationsPanel
+    PatDialog = _PatDialog
+    SettingsPage = _SettingsPage
+    SignalsPage = _SignalsPage
+    TicketDialog = _TicketDialog
+
+
+def _drop_page_modules() -> None:
+    """Forget page modules so Tabbed can re-import them after patching ``util.button``."""
+    for name in _PAGE_MODULES:
+        sys.modules.pop(name, None)
+
+MENU_SIZE = (400, 550)
 MENU_FETCH_EXTRA_H = 90
 
 
@@ -123,22 +175,17 @@ class MenuPage(Page):
         content.addLayout(row1)
         content.addSpacing(12)
 
-        row2 = QHBoxLayout()
-        row2.setSpacing(0)
-        row2.addStretch(1)
-        self.kibana_btn = button("Kibana", None, "menuBtn", 86, 36)
-        self.desc_btn = button("Description copy", None, "menuBtn", 170, 36)
-        row2.addWidget(self.kibana_btn)
-        row2.addSpacing(8)
-        row2.addWidget(self.desc_btn)
-        row2.addStretch(1)
-        content.addLayout(row2)
-        content.addStretch(1)
-        root.addLayout(content, 1)
+        self.desc_btn = button("Description copy", None, "menuBtn", 180, 36)
+        content.addWidget(self.desc_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+        content.addSpacing(12)
+        self.kibana_btn = button("Kibana", None, "menuBtn", 180, 36)
+        content.addWidget(self.kibana_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+        content.addSpacing(50)
+        root.addLayout(content, 0)
 
         # ---- location bar (CTk: padx=20, compact shift combo 78×24) ----
         bar = QVBoxLayout()
-        bar.setContentsMargins(20, 0, 20, 4)
+        bar.setContentsMargins(20, 0, 20, 0)
         bar.setSpacing(2)
         shift_row = QHBoxLayout()
         shift_row.setSpacing(4)
@@ -162,9 +209,9 @@ class MenuPage(Page):
 
         # ---- footer ----
         footer = QVBoxLayout()
-        footer.setContentsMargins(0, 6, 0, 8)
+        footer.setContentsMargins(0, 4, 0, 4)
         footer.setSpacing(0)
-        for text in ("Made by Eduardo Vieira & Alin Ciosici", VERSION):
+        for text in (CREDITS, VERSION):
             lb = label(text, align=Qt.AlignmentFlag.AlignCenter)
             lb.setStyleSheet("color: #949494; font-size: 8pt;")
             footer.addWidget(lb)
@@ -238,7 +285,7 @@ class MenuPage(Page):
             if hasattr(self.signals_btn, "set_chrome"):
                 if connected:
                     self.signals_btn.set_chrome(bg=theme.ACCENT, hover=theme.ACCENT_HOVER,
-                                                text="#ffffff")
+                                                text=theme.ACCENT_TEXT)
                 else:
                     self.signals_btn.set_chrome(bg="#4d4d4d", hover="#5c5c5c",
                                                 text="#9a9a9a", disabled_text="#9a9a9a")
@@ -310,6 +357,7 @@ class Window(QMainWindow):
         self.divide.go_back.disconnect()
         self.divide.go_back.connect(lambda: self.show_page(self.payouts))
         self.signals.open_ticket.connect(self.show_signal_ticket)
+        self.signals.apply_to_payout.connect(self.apply_signal_to_payout)
         self.ticket.ticket_created.connect(self.signals.archive_one)
         self.ticket.go_back.disconnect()
         self.ticket.go_back.connect(self.show_signals)
@@ -378,21 +426,69 @@ class Window(QMainWindow):
         self.ticket.load(sig)
         self.show_page(self.ticket)
 
+    def apply_signal_to_payout(self, sig) -> None:
+        """Copy table + game ID from a signal into Payouts (timestamp left blank)."""
+        log.info("Button pressed: Use for payout (id=%s)", (sig or {}).get("id") if isinstance(sig, dict) else None)
+        self.payouts.apply_extension_signal(sig)
+        self.show_page(self.payouts)
+
     def _presence_tick(self) -> None:
         if self.stack.currentWidget() is self.menu:
             self.menu.refresh_signals_button()
 
 
-def main() -> int:
+def _run_tabbed_shell() -> int:
+    """Load the Tabbed shell; fall back to Classic if the skin is missing."""
+    import importlib.util
+    from app_info import UI_SHELL_CLASSIC, UI_SHELL_TABBED
+
+    path = util.repo_root() / "skins" / "new-look-test" / "main.pyw"
+    if not path.is_file():
+        log.warning("Tabbed shell not found at %s — using Classic", path)
+        backend.save_ui_shell(UI_SHELL_CLASSIC)
+        return _run_classic_shell()
+    # Ensure page modules are not already bound to Classic ``button``.
+    _drop_page_modules()
+    log.info("Starting Tabbed UI shell (%s)", path)
+    spec = importlib.util.spec_from_file_location("fusion_shell", path)
+    if spec is None or spec.loader is None:
+        log.warning("Could not load Tabbed shell — using Classic")
+        backend.save_ui_shell(UI_SHELL_CLASSIC)
+        return _run_classic_shell()
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["fusion_shell"] = mod
+    try:
+        util.set_active_ui_shell(UI_SHELL_TABBED)
+        spec.loader.exec_module(mod)
+        code = int(mod.main())
+    except Exception:  # noqa: BLE001
+        log.exception("Tabbed shell failed — falling back to Classic")
+        backend.save_ui_shell(UI_SHELL_CLASSIC)
+        _drop_page_modules()
+        return _run_classic_shell()
+    if util.consume_restart_flag():
+        util.perform_app_restart()
+    return code
+
+
+def _run_classic_shell() -> int:
+    from app_info import UI_SHELL_CLASSIC
+
+    util.set_active_ui_shell(UI_SHELL_CLASSIC)
+
+    splash_text("Loading Classic pages...")
+    _import_classic_pages()
+
     splash_text("Applying theme...")
-    app = QApplication(sys.argv)
+    theme.apply_classic_accent(backend.load_classic_accent())
+    app = QApplication.instance() or QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setFont(QFont(theme.FONT_FAMILY, 10))
     theme.apply_dark_palette(app)
     app.setStyleSheet(theme.APP_STYLESHEET)
     util.init_ui_bus()
 
-    icon_path = Path(__file__).resolve().parent / "myicon.ico"
+    icon_path = util.repo_root() / "myicon.ico"
     if icon_path.is_file():
         app.setWindowIcon(QIcon(str(icon_path)))
 
@@ -414,9 +510,22 @@ def main() -> int:
         ctypes.windll.user32.BringWindowToTop(hwnd)
     except Exception:  # noqa: BLE001
         pass
-    log.info("UI initialized (PyQt6)")
+    log.info("UI initialized (PyQt6, Classic shell)")
 
-    return app.exec()
+    code = app.exec()
+    if util.consume_restart_flag():
+        util.perform_app_restart()
+    return code
+
+
+def main() -> int:
+    from app_info import UI_SHELL_TABBED
+
+    preferred = backend.load_ui_shell()
+    log.info("UI shell preference: %s", preferred)
+    if preferred == UI_SHELL_TABBED:
+        return _run_tabbed_shell()
+    return _run_classic_shell()
 
 
 if __name__ == "__main__":

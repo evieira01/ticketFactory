@@ -90,16 +90,26 @@ def setPAT(newPAT):
     if not newPAT:
         logger.warning("New PAT is empty, deleting password")
         keyring.delete_password("ticketFactory", "PAT")
+        invalidate_pat_status_cache()
         return False
     keyring.set_password("ticketFactory", "PAT", newPAT)
     logger.info("New PAT saved")
+    invalidate_pat_status_cache()
     return True
 
 
 JIRA_MYSELF_URL = "https://jira.evolution.com/rest/api/2/myself"
 
+# Menu / Payouts re-check at most once per TTL (Verify / Retry can force).
+_STATUS_CACHE_TTL_S = 20 * 60
+_pat_status_cache: dict = {"status": None, "checked_at": 0.0, "token": None}
 
-def verifyPatStatus():
+
+def invalidate_pat_status_cache() -> None:
+    _pat_status_cache.update(status=None, checked_at=0.0, token=None)
+
+
+def verifyPatStatus(force: bool = False):
     """
     Probe the stored PAT against Jira REST (GET /myself).
 
@@ -107,37 +117,56 @@ def verifyPatStatus():
         'empty' — nothing stored in keyring
         'ok' — HTTP 200 and JSON body (token accepted)
         'invalid' — missing/invalid token, non-200, or network error
+
+    Cached for ``_STATUS_CACHE_TTL_S`` unless ``force=True`` or the stored PAT changes.
     """
-    logger.info("Verifying Personal Access Token")
     pat = getPAT()
-    if pat is None or not str(pat).strip():
+    token = str(pat).strip() if pat is not None else ""
+    if not token:
         logger.info("PAT: Missing (not stored or empty)")
+        invalidate_pat_status_cache()
         return "empty"
+
+    now = time.monotonic()
+    cached = _pat_status_cache
+    if (
+        not force
+        and cached.get("status") in ("ok", "invalid")
+        and cached.get("token") == token
+        and (now - float(cached.get("checked_at") or 0.0)) < _STATUS_CACHE_TTL_S
+    ):
+        age = now - float(cached["checked_at"])
+        logger.info("PAT: using cached status %s (%.0fs old)", cached["status"], age)
+        return cached["status"]
+
+    logger.info("Verifying Personal Access Token%s", " (forced)" if force else "")
     try:
         r = requests.get(
             JIRA_MYSELF_URL,
             headers={
-                "Authorization": f"Bearer {str(pat).strip()}",
+                "Authorization": f"Bearer {token}",
                 "Accept": "application/json",
             },
             timeout=12,
         )
         if r.status_code != 200:
             logger.info("PAT: Invalid (Jira HTTP %s)", r.status_code)
-            return "invalid"
-        try:
-            r.json()
-        except ValueError:
-            logger.info("PAT: Invalid (response was not valid JSON)")
-            return "invalid"
-        logger.info("PAT: Valid")
-        return "ok"
+            status = "invalid"
+        else:
+            try:
+                r.json()
+            except ValueError:
+                logger.info("PAT: Invalid (response was not valid JSON)")
+                status = "invalid"
+            else:
+                logger.info("PAT: Valid")
+                status = "ok"
+        _pat_status_cache.update(status=status, checked_at=time.monotonic(), token=token)
+        return status
     except requests.RequestException as e:
         logger.info("PAT: Invalid (network: %s)", e)
+        _pat_status_cache.update(status="invalid", checked_at=time.monotonic(), token=token)
         return "invalid"
-
-
-# -----------PAT------------
 
 
 _TABLE_CACHE = {"mtime": None, "index": {}}
@@ -154,6 +183,18 @@ def _tables_csv_path() -> Path:
 
 def _casinos_csv_path() -> Path:
     return _factory_root() / "casinos.csv"
+
+
+def casinos_refresh_due(ttl_s: float = _STATUS_CACHE_TTL_S) -> bool:
+    """True when casinos.csv is missing/empty or older than ``ttl_s`` (file mtime)."""
+    path = _casinos_csv_path()
+    try:
+        if not path.is_file() or path.stat().st_size <= 0:
+            return True
+        age = time.time() - path.stat().st_mtime
+    except OSError:
+        return True
+    return age >= float(ttl_s)
 
 
 def _load_table_index_from_csv(path: Path) -> dict:
@@ -1787,6 +1828,56 @@ def save_payout_preferences(funds_transfer_casinos, transaction_ids_casinos):
 def save_open_individual_payout_tabs_preference(enabled: bool):
     """Persist 'also open each payout issue' checkbox."""
     _write_payout_preferences_merged({"open_individual_payout_tabs": bool(enabled)})
+
+
+def load_ui_shell() -> str:
+    """Which UI shell to launch: ``classic`` or ``tabbed``.
+
+    Missing / unreadable / gibberish preferences always fall back to classic.
+    Legacy values ``fusion`` / ``default`` are accepted as aliases.
+    """
+    from app_info import (  # local import avoids cycles
+        UI_SHELL_ALIASES,
+        UI_SHELL_CHOICES,
+        UI_SHELL_CLASSIC,
+    )
+
+    raw = _read_payout_preferences_raw().get("ui_shell", UI_SHELL_CLASSIC)
+    value = str(raw or "").strip().lower()
+    value = UI_SHELL_ALIASES.get(value, value)
+    return value if value in UI_SHELL_CHOICES else UI_SHELL_CLASSIC
+
+
+def save_ui_shell(shell: str) -> str:
+    """Persist UI shell preference; returns the value actually stored (after validation)."""
+    from app_info import UI_SHELL_ALIASES, UI_SHELL_CHOICES, UI_SHELL_CLASSIC
+
+    value = str(shell or "").strip().lower()
+    value = UI_SHELL_ALIASES.get(value, value)
+    if value not in UI_SHELL_CHOICES:
+        value = UI_SHELL_CLASSIC
+    _write_payout_preferences_merged({"ui_shell": value})
+    return value
+
+
+def load_classic_accent() -> str:
+    """Classic shell accent color key (blue / yellow / green / pink / red)."""
+    from app_info import CLASSIC_ACCENT_CHOICES, CLASSIC_ACCENT_DEFAULT
+
+    raw = _read_payout_preferences_raw().get("classic_accent", CLASSIC_ACCENT_DEFAULT)
+    value = str(raw or "").strip().lower()
+    return value if value in CLASSIC_ACCENT_CHOICES else CLASSIC_ACCENT_DEFAULT
+
+
+def save_classic_accent(accent: str) -> str:
+    """Persist Classic accent; returns the value actually stored (after validation)."""
+    from app_info import CLASSIC_ACCENT_CHOICES, CLASSIC_ACCENT_DEFAULT
+
+    value = str(accent or "").strip().lower()
+    if value not in CLASSIC_ACCENT_CHOICES:
+        value = CLASSIC_ACCENT_DEFAULT
+    _write_payout_preferences_merged({"classic_accent": value})
+    return value
 
 
 def load_pachinko_description_mode() -> str:

@@ -9,8 +9,18 @@ SURFACE = "#2b2b2b"     # gray17 — CTkFrame / CTkTabview body
 NESTED = "#333333"      # gray20 — nested panes / tabview when parent is a frame
 CARD = "#404040"        # gray25 — Selected Tables / list frames
 PANE_BORDER = "#4c4c4c"  # gray30
-ACCENT = "#1f6aa5"
-ACCENT_HOVER = "#144870"
+# accent / accent_hover / soft hover / text-on-accent (yellow uses black text)
+CLASSIC_ACCENT_PRESETS = {
+    "blue": ("#2f7eb8", "#246492", "#1b4d70", "#ffffff"),
+    "yellow": ("#e0b800", "#c29e00", "#9a7e00", "#111111"),
+    "green": ("#3a9e55", "#2e7e44", "#235f34", "#ffffff"),
+    "pink": ("#d45a9a", "#b0487e", "#883760", "#ffffff"),
+    "red": ("#d44545", "#b03838", "#8a2b2b", "#ffffff"),
+}
+ACCENT = CLASSIC_ACCENT_PRESETS["blue"][0]
+ACCENT_HOVER = CLASSIC_ACCENT_PRESETS["blue"][1]
+ACCENT_SOFT = CLASSIC_ACCENT_PRESETS["blue"][2]
+ACCENT_TEXT = CLASSIC_ACCENT_PRESETS["blue"][3]
 ENTRY_BG = "#343638"
 ENTRY_BORDER = "#565b5e"
 TEXT = "#dce4ee"        # CTk default text_color (not pure white)
@@ -41,7 +51,7 @@ def u(px: int) -> int:
     """Scale a CTk pixel size to the matching Qt size."""
     return max(1, int(round(px * UI_SCALE)))
 
-def _make_assets() -> dict:
+def _make_assets(glyph_color: str = "#ffffff") -> dict:
     """Draw the combo-box arrow and checkbox tick into temp PNGs (QSS needs image files)."""
     import tempfile
     from pathlib import Path
@@ -53,30 +63,32 @@ def _make_assets() -> dict:
     try:
         folder = Path(tempfile.gettempdir()) / "ticketfactory_pyqt6"
         folder.mkdir(parents=True, exist_ok=True)
+        # Separate files per glyph color so yellow (black) and others (white) don't clash.
+        tag = "blk" if str(glyph_color).lower() in {"#111111", "#000000", "black"} else "wht"
 
         img = QImage(12, 12, QImage.Format.Format_ARGB32)
         img.fill(Qt.GlobalColor.transparent)
         p = QPainter(img)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#ffffff"))
+        p.setBrush(QColor(glyph_color))
         p.drawPolygon(QPolygonF([QPointF(2, 4), QPointF(10, 4), QPointF(6, 9)]))
         p.end()
-        arrow = folder / "arrow_down.png"
+        arrow = folder / f"arrow_down_{tag}.png"
         img.save(str(arrow))
 
         img = QImage(12, 12, QImage.Format.Format_ARGB32)
         img.fill(Qt.GlobalColor.transparent)
         p = QPainter(img)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(QColor("#ffffff"))
+        pen = QPen(QColor(glyph_color))
         pen.setWidthF(1.8)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         p.setPen(pen)
         p.drawPolyline(QPolygonF([QPointF(2.5, 6.5), QPointF(5, 9), QPointF(9.5, 3)]))
         p.end()
-        check = folder / "check.png"
+        check = folder / f"check_{tag}.png"
         img.save(str(check))
 
         out["arrow"] = f'url("{arrow.as_posix()}")'
@@ -88,7 +100,9 @@ def _make_assets() -> dict:
 
 _ASSETS = _make_assets()
 
-APP_STYLESHEET = f"""
+
+def _build_app_stylesheet() -> str:
+    return f"""
 * {{
     font-family: "{FONT_FAMILY}";
     font-size: 10pt;
@@ -115,7 +129,7 @@ QLabel#err {{ color: {ERR_TEXT}; }}
    Height is set in code (RoundedButton + theme.u). Do NOT put height/min-height/max-height
    here — QSS height clamps win over setFixedHeight and only roundness appeared to change. */
 QPushButton {{
-    background-color: {ACCENT}; color: #ffffff; border: none; border-radius: 0px;
+    background-color: {ACCENT}; color: {ACCENT_TEXT}; border: none; border-radius: 0px;
     padding: 0px; font-size: 13px; font-weight: 400;
 }}
 QPushButton:hover {{ background-color: {ACCENT_HOVER}; }}
@@ -145,8 +159,8 @@ QPushButton#descBtn {{
 QPushButton#descBtn:hover {{ background-color: #04d9ff; color: #111111; }}
 QPushButton#cardBtn {{ background-color: #4d4d4d; padding: 2px 4px; font-weight: bold; }}
 QPushButton#cardBtn:hover {{ background-color: #666666; }}
-QPushButton#cardBtn[on="true"] {{ background-color: #1f6aa5; }}
-QPushButton#cardBtn[on="true"]:hover {{ background-color: #144870; }}
+QPushButton#cardBtn[on="true"] {{ background-color: {ACCENT}; color: {ACCENT_TEXT}; }}
+QPushButton#cardBtn[on="true"]:hover {{ background-color: {ACCENT_HOVER}; color: {ACCENT_TEXT}; }}
 
 /* ---------- segmented button (CTk gray29 track) ---------- */
 QFrame#segmented, QFrame#tabSegmented {{
@@ -157,9 +171,9 @@ QPushButton#segBtn, QPushButton#segBtnLarge {{
     padding: 2px 4px; font-size: 13px; font-weight: 600; color: {TEXT};
 }}
 QPushButton#segBtnLarge {{ font-size: 14px; font-weight: 600; }}
-QPushButton#segBtn:hover, QPushButton#segBtnLarge:hover {{ background-color: #14375e; }}
+QPushButton#segBtn:hover, QPushButton#segBtnLarge:hover {{ background-color: {ACCENT_SOFT}; }}
 QPushButton#segBtn:checked, QPushButton#segBtnLarge:checked {{
-    background-color: {ACCENT}; color: #ffffff;
+    background-color: {ACCENT}; color: {ACCENT_TEXT};
 }}
 
 /* ---------- inputs ---------- */
@@ -181,14 +195,14 @@ QPushButton#imageRemove {{
 QPushButton#imageRemove:hover {{ background-color: {DANGER_HOVER}; }}
 QComboBox {{
     background-color: {ACCENT}; border: none; border-radius: 6px; padding: 5px 10px;
-    color: #ffffff; min-height: 28px;
+    color: {ACCENT_TEXT}; min-height: 28px;
 }}
 QComboBox:hover {{ background-color: {ACCENT_HOVER}; }}
 QComboBox::drop-down {{ border: none; width: 22px; background: transparent; }}
 QComboBox::down-arrow {{ image: {_ASSETS["arrow"]}; width: 12px; height: 12px; }}
 QComboBox QAbstractItemView {{
     background-color: {NESTED}; color: {TEXT}; border: 1px solid {ENTRY_BORDER};
-    selection-background-color: {ACCENT}; outline: none;
+    selection-background-color: {ACCENT}; selection-color: {ACCENT_TEXT}; outline: none;
 }}
 QComboBox#entryCombo {{
     background-color: {ENTRY_BG}; border: 1px solid {ENTRY_BORDER}; padding: 1px 4px;
@@ -213,14 +227,14 @@ QListWidget#tableList {{
     background-color: transparent; border: none; border-radius: 0; outline: none;
 }}
 QListWidget::item {{ padding: 2px 4px; }}
-QListWidget::item:selected {{ background-color: {ACCENT}; color: #ffffff; }}
+QListWidget::item:selected {{ background-color: {ACCENT}; color: {ACCENT_TEXT}; }}
 QTreeWidget#signals, QTreeWidget#archive {{
     background-color: {CARD}; border: none; border-radius: 6px; outline: none; padding: 2px;
     alternate-background-color: {CARD}; color: {TEXT};
 }}
 QTreeWidget#signals::item, QTreeWidget#archive::item {{ height: 26px; }}
 QTreeWidget#signals::item:selected, QTreeWidget#archive::item:selected {{
-    background-color: {ACCENT}; color: #ffffff;
+    background-color: {ACCENT}; color: {ACCENT_TEXT};
 }}
 QPushButton#dayAction {{
     background-color: {GRAY_BTN}; color: {TEXT}; border: none; border-radius: 4px;
@@ -228,7 +242,7 @@ QPushButton#dayAction {{
 }}
 QPushButton#dayAction:hover {{ background-color: {GRAY_BTN_HOVER}; }}
 QPushButton#unarchiveAction {{
-    background-color: {ACCENT}; color: #ffffff; border: none; border-radius: 4px;
+    background-color: {ACCENT}; color: {ACCENT_TEXT}; border: none; border-radius: 4px;
     font-size: 11px; font-weight: 600; padding: 0px 6px;
 }}
 QPushButton#unarchiveAction:hover {{ background-color: {ACCENT_HOVER}; }}
@@ -308,8 +322,24 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
 QMessageBox {{ background-color: {SURFACE}; }}
 QMenu {{ background-color: {SURFACE}; border: 1px solid {ENTRY_BORDER}; }}
 QMenu::item {{ padding: 6px 22px; }}
-QMenu::item:selected {{ background-color: {ACCENT}; }}
+QMenu::item:selected {{ background-color: {ACCENT}; color: {ACCENT_TEXT}; }}
 """
+
+
+APP_STYLESHEET = _build_app_stylesheet()
+
+
+def apply_classic_accent(name: str) -> str:
+    """Set Classic accent colors and rebuild ``APP_STYLESHEET``. Returns the key used."""
+    global ACCENT, ACCENT_HOVER, ACCENT_SOFT, ACCENT_TEXT, APP_STYLESHEET, _ASSETS
+
+    key = str(name or "").strip().lower()
+    if key not in CLASSIC_ACCENT_PRESETS:
+        key = "blue"
+    ACCENT, ACCENT_HOVER, ACCENT_SOFT, ACCENT_TEXT = CLASSIC_ACCENT_PRESETS[key]
+    _ASSETS = _make_assets(ACCENT_TEXT)
+    APP_STYLESHEET = _build_app_stylesheet()
+    return key
 
 
 def set_pat_button_status(button, status: str) -> None:
@@ -342,10 +372,10 @@ def apply_dark_palette(app) -> None:
     pal.setColor(QPalette.ColorRole.AlternateBase, QColor(NESTED))
     pal.setColor(QPalette.ColorRole.Text, QColor(TEXT))
     pal.setColor(QPalette.ColorRole.Button, QColor(ACCENT))
-    pal.setColor(QPalette.ColorRole.ButtonText, QColor("#ffffff"))
+    pal.setColor(QPalette.ColorRole.ButtonText, QColor(ACCENT_TEXT))
     pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(SURFACE))
     pal.setColor(QPalette.ColorRole.ToolTipText, QColor(TEXT))
     pal.setColor(QPalette.ColorRole.Highlight, QColor(ACCENT))
-    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor(ACCENT_TEXT))
     pal.setColor(QPalette.ColorRole.PlaceholderText, QColor("#8c8c8c"))
     app.setPalette(pal)

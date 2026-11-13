@@ -111,6 +111,7 @@ def _row_action_button(text: str, on_click, *, danger: bool = False) -> QPushBut
 # ====================================================================== #
 class SignalsPage(Page):
     open_ticket = pyqtSignal(object)
+    apply_to_payout = pyqtSignal(object)  # selected signal → Payouts form (table + game id)
 
     def __init__(self):
         super().__init__(SIGNALS_SIZE)
@@ -162,6 +163,7 @@ class SignalsPage(Page):
         row = QHBoxLayout()
         row.addWidget(button("Clear", self.clear_all, "secondary", 90, 34))
         row.addWidget(button("Archive", self.open_archive_dialog, None, 90, 34))
+        row.addWidget(button("Use for payout", self._emit_apply_to_payout, "secondary", 120, 34))
         row.addStretch(1)
         self.hide_custom = QCheckBox("Hide Custom")
         self.hide_custom.setChecked(prefs.get("hide_custom_signals", False))
@@ -430,6 +432,13 @@ class SignalsPage(Page):
         self.refresh_list(preserve_scroll=preserve_scroll)
         logger.info("Archived signal from Signals list: id=%s", sid)
 
+    def _emit_apply_to_payout(self) -> None:
+        sig = self._selected_signal()
+        if not sig or not sig.get("id"):
+            util.warning(self, "Payouts", "Select a signal first.")
+            return
+        self.apply_to_payout.emit(sig)
+
     def _on_double_click(self, item, _col=0) -> None:
         if item is None or not item.data(0, Qt.ItemDataRole.UserRole):
             return  # date header row
@@ -559,9 +568,6 @@ class ArchiveDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 14, 14, 14)
         lay.addWidget(label("Archived signals", "bold"))
-        lay.addWidget(label(
-            "Grouped by signal day. Older than 3 days are deleted automatically when Ticket Factory starts.",
-            "muted", wrap=True))
 
         hdr = QWidget()
         hl = QHBoxLayout(hdr)

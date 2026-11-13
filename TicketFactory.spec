@@ -27,7 +27,12 @@ a = Analysis(
     ['main.pyw'],
     pathex=['.'],
     binaries=[],
-    datas=[('myicon.ico', '.'), ('assets/pachinko-do-nothing.jpg', 'assets')] + tesseract_data,
+    datas=[
+        ('myicon.ico', '.'),
+        ('assets/pachinko-do-nothing.jpg', 'assets'),
+        ('skins/new-look-test/main.pyw', 'skins/new-look-test'),
+        ('app_info.py', '.'),
+    ] + tesseract_data,
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

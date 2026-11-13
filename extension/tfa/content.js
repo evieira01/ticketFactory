@@ -368,7 +368,7 @@ function captureSignalFromDom(signalDiv) {
     search = search.parentElement;
   }
   if (!id) {
-    // Last resort: classic word-boundary scan on the card text (original Signals to GAT)
+    // Last resort: word-boundary scan on the card text
     const m = String(signalDiv.innerText || signalDiv.textContent || "").match(
       /\b[a-f0-9]{24}\b/i
     );

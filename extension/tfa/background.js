@@ -412,7 +412,7 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 // Rare wake only — live clears/signals go over the offscreen WebSocket
 chrome.alarms.create("tfa-tick", { periodInMinutes: 5 });
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === "tfa-tick" || alarm.name === "tfassist-tick") {
+  if (alarm.name === "tfa-tick") {
     void syncNow();
   }
 });

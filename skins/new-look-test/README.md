@@ -1,9 +1,22 @@
-# New look test
+# Tabbed shell
 
-This is the alternative tabbed shell for the PyQt port. It shares the screens and backend in `pyqt 6` and the repository root.
+Tabbed look (flat gray buttons, tab bar, status footer). Behaviour comes from
+the **live** root modules.
 
-Install the PyQt port dependencies once using `python -m pip install -r "pyqt 6/requirements.txt"`, then run:
+## Run
 
-    python "skins/new-look-test/main.pyw"
+Prefer Settings → **App look** → **Tabbed** (restarts via root `main.pyw` /
+`run.bat` / the EXE). Direct run still works:
 
-Both versions share preferences and the extension bridge, so run only one at a time. The PyQt port remains under test; use the original app for live work until workflows have been verified.
+```powershell
+.\.venv\Scripts\python.exe .\skins\new-look-test\main.pyw
+```
+
+Preference key in `%USERPROFILE%\Documents\factory\preferences.txt`:
+`"ui_shell": "classic"` | `"tabbed"` (anything else → Classic). Legacy
+`"fusion"` is treated as Tabbed.
+
+## Notes
+
+- Shares preferences, inbox, and the extension bridge with the main app.
+- Run **only one** Ticket Factory instance at a time.

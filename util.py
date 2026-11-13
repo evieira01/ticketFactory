@@ -105,6 +105,68 @@ class _UiBus(QObject):
 _bus: Optional[_UiBus] = None
 
 
+_RESTART_ENV = "TICKET_FACTORY_RESTART"
+_ACTIVE_UI_SHELL: Optional[str] = None
+
+
+def repo_root() -> Path:
+    """Repository / app root (PyInstaller ``_MEIPASS`` when frozen)."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)
+    return Path(__file__).resolve().parent
+
+
+def set_active_ui_shell(shell: str) -> None:
+    """Record which UI shell is actually running this process (Classic / Tabbed)."""
+    global _ACTIVE_UI_SHELL
+    from app_info import UI_SHELL_ALIASES, UI_SHELL_CHOICES, UI_SHELL_CLASSIC
+
+    value = UI_SHELL_ALIASES.get(str(shell or "").strip().lower(), str(shell or "").strip().lower())
+    _ACTIVE_UI_SHELL = value if value in UI_SHELL_CHOICES else UI_SHELL_CLASSIC
+
+
+def active_ui_shell() -> str:
+    """Shell for this process; falls back to the saved preference if unset."""
+    from app_info import UI_SHELL_CLASSIC
+    import backend
+
+    if _ACTIVE_UI_SHELL:
+        return _ACTIVE_UI_SHELL
+    try:
+        return backend.load_ui_shell()
+    except Exception:  # noqa: BLE001
+        return UI_SHELL_CLASSIC
+
+
+def request_app_restart() -> None:
+    """Quit the Qt event loop; ``main()`` will re-exec after ``app.exec()`` returns."""
+    os.environ[_RESTART_ENV] = "1"
+    app = QApplication.instance()
+    if app is not None:
+        app.quit()
+    else:
+        perform_app_restart()
+
+
+def consume_restart_flag() -> bool:
+    return os.environ.pop(_RESTART_ENV, "") == "1"
+
+
+def perform_app_restart() -> None:
+    """Re-launch via root ``main.pyw`` (or the frozen EXE) so UI-shell dispatch runs again."""
+    extension_bridge = sys.modules.get("extension_bridge")
+    if extension_bridge is not None and hasattr(extension_bridge, "stop_bridge_server"):
+        try:
+            extension_bridge.stop_bridge_server()
+        except Exception:  # noqa: BLE001
+            pass
+    if getattr(sys, "frozen", False):
+        os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+    root = repo_root()
+    script = root / "main.pyw"
+    os.execv(sys.executable, [sys.executable, str(script)])
+
+
 def init_ui_bus() -> None:
     """Create the bus on the GUI thread (call once after QApplication exists)."""
     global _bus
@@ -282,7 +344,7 @@ class RoundedButton(QPushButton):
         self._bg = QColor(theme.ACCENT)
         self._hover = QColor(theme.ACCENT_HOVER)
         self._disabled_bg = QColor("#4a4a4a")
-        self._text = QColor("#ffffff")
+        self._text = QColor(theme.ACCENT_TEXT)
         self._disabled_text = QColor("#8c8c8c")
         self.setFlat(True)
         self.setAutoFillBackground(False)
@@ -362,6 +424,7 @@ def button(text: str, slot=None, name: Optional[str] = None, width: Optional[int
     font = QFont(theme.FONT_FAMILY)
     font.setWeight(QFont.Weight.Normal)
     bg, hover = theme.ACCENT, theme.ACCENT_HOVER
+    text = theme.ACCENT_TEXT
     disabled_bg, disabled_text = "#4a4a4a", "#8c8c8c"
 
     if name == "pill":
@@ -382,10 +445,13 @@ def button(text: str, slot=None, name: Optional[str] = None, width: Optional[int
         font.setWeight(QFont.Weight.Medium)
     elif name == "secondary":
         bg, hover = theme.GRAY_BTN, theme.GRAY_BTN_HOVER
+        text = "#ffffff"
     elif name == "danger":
         bg, hover = theme.DANGER, theme.DANGER_HOVER
+        text = "#ffffff"
     elif name == "offline":
         bg, hover = "#4d4d4d", "#5c5c5c"
+        text = "#ffffff"
         disabled_text = "#9a9a9a"
         font_px = 14
         font.setWeight(QFont.Weight.DemiBold)
@@ -400,7 +466,7 @@ def button(text: str, slot=None, name: Optional[str] = None, width: Optional[int
         draw_radius = scaled_h // 2
     else:
         draw_radius = max(1, int(round(scaled_h * (radius / 28.0))))
-    b.set_chrome(radius=draw_radius, bg=bg, hover=hover,
+    b.set_chrome(radius=draw_radius, bg=bg, hover=hover, text=text,
                  disabled_bg=disabled_bg, disabled_text=disabled_text)
 
     # Width stays at CTk px; height is scaled. Clear QSS size hints so Fixed height wins.
@@ -638,7 +704,8 @@ class DateTimeEdit(QWidget):
         self.btn = RoundedButton("↻")
         self.btn.setObjectName("refresh")
         rh = theme.u(28)
-        self.btn.set_chrome(radius=max(1, int(round(rh * (6 / 28.0)))), bg=theme.ACCENT, hover=theme.ACCENT_HOVER)
+        self.btn.set_chrome(radius=max(1, int(round(rh * (6 / 28.0)))),
+                            bg=theme.ACCENT, hover=theme.ACCENT_HOVER, text=theme.ACCENT_TEXT)
         f = QFont(theme.FONT_FAMILY)
         f.setPixelSize(theme.u(16))
         f.setWeight(QFont.Weight.Bold)
