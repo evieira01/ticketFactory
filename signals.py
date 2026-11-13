@@ -453,11 +453,11 @@ class SignalsPage(Page):
         if not game_id:
             util.warning(self, "Signal", "This signal has no game ID, so its GAT or ticket cannot be opened.")
             return
+        webbrowser.open(GAT_URL.format(id=game_id))
         if (self.mode.value() or "GAT") == "Ticket":
-            logger.info("Signals Ticket mode → Signal Ticket (id=%s)", sig.get("id"))
+            logger.info("Signals Ticket mode → Signal Ticket + GAT (id=%s)", sig.get("id"))
             self.open_ticket.emit(sig)
             return
-        webbrowser.open(GAT_URL.format(id=game_id))
         self.archive_one(sig)
 
     def open_archive_dialog(self) -> None:
