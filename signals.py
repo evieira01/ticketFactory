@@ -160,15 +160,16 @@ class SignalsPage(Page):
         self.tree.itemDoubleClicked.connect(self._on_double_click)
         outer.addWidget(self.tree, 1)
 
+        self.hide_custom = QCheckBox("Hide custom list")
+        self.hide_custom.setChecked(prefs.get("hide_custom_signals", False))
+        self.hide_custom.toggled.connect(self._hide_custom_changed)
+        outer.addWidget(self.hide_custom, 0, Qt.AlignmentFlag.AlignLeft)
+
         row = QHBoxLayout()
         row.addWidget(button("Clear", self.clear_all, "secondary", 90, 34))
         row.addWidget(button("Archive", self.open_archive_dialog, None, 90, 34))
         row.addWidget(button("Use for payout", self._emit_apply_to_payout, "secondary", 120, 34))
         row.addStretch(1)
-        self.hide_custom = QCheckBox("Hide Custom")
-        self.hide_custom.setChecked(prefs.get("hide_custom_signals", False))
-        self.hide_custom.toggled.connect(self._hide_custom_changed)
-        row.addWidget(self.hide_custom)
         outer.addLayout(row)
 
     # ---------------- lifecycle ---------------- #

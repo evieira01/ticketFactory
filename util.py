@@ -13,7 +13,7 @@ from typing import Callable, Iterable, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from PyQt6.QtCore import QObject, QPointF, QRectF, QRunnable, Qt, QThreadPool, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPainter
+from PyQt6.QtGui import QColor, QFont, QPainter, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -338,6 +338,19 @@ def bold(text: str, align: Optional[Qt.AlignmentFlag] = None) -> QLabel:
 class RoundedButton(QPushButton):
     """CTk-like button. Paint rounded rects ourselves — Fusion QSS border-radius is unreliable."""
 
+    # Host surfaces we sit on — used to fill the square corners behind the round chrome.
+    _HOST_COLORS = {
+        "page": lambda: theme.BG,
+        "tabview": lambda: theme.SURFACE,
+        "tabviewFlat": lambda: theme.SURFACE,
+        "card": lambda: theme.NESTED,
+        "listPane": lambda: theme.CARD,
+        "popup": lambda: theme.NESTED,
+        "segmented": lambda: "#4a4a4a",
+        "tabSegmented": lambda: "#4a4a4a",
+        "dropZone": lambda: theme.CARD,
+    }
+
     def __init__(self, text: str = "", parent: Optional[QWidget] = None):
         super().__init__(text, parent)
         self._radius = 6
@@ -348,6 +361,14 @@ class RoundedButton(QPushButton):
         self._disabled_text = QColor("#8c8c8c")
         self.setFlat(True)
         self.setAutoFillBackground(False)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        # Kill Fusion/QSS rectangular fill — otherwise square accent/black corners show
+        # around the custom rounded paint.
+        self.setStyleSheet(
+            "QPushButton { background-color: transparent; border: none; padding: 0px; }"
+            "QPushButton:hover, QPushButton:pressed, QPushButton:disabled {"
+            " background-color: transparent; border: none; }"
+        )
 
     def set_chrome(self, *, radius: Optional[int] = None, bg: Optional[str] = None,
                    hover: Optional[str] = None, disabled_bg: Optional[str] = None,
@@ -367,18 +388,26 @@ class RoundedButton(QPushButton):
         self.update()
 
     def _backdrop(self) -> QColor:
-        """Color behind the rounded rect (parent page/surface), so corners aren't palette-blue."""
+        """Match the visible host surface so square corners blend (not black/accent)."""
         w = self.parentWidget()
         while w is not None:
-            if w.autoFillBackground() or w.objectName() in {"page", "tabPage"}:
-                return w.palette().color(w.backgroundRole())
+            name = w.objectName() or ""
+            if name in self._HOST_COLORS:
+                return QColor(self._HOST_COLORS[name]())
+            if name == "tabPage":
+                w = w.parentWidget()
+                continue
+            if w.autoFillBackground():
+                c = w.palette().color(QPalette.ColorRole.Window)
+                if c.isValid() and c.alpha() > 0:
+                    return c
             w = w.parentWidget()
         return QColor(theme.BG)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        # Erase palette Button fill, then paint CTk-style rounded chrome
+        # Fill the full widget rect with the host surface, then the rounded chrome.
         p.fillRect(self.rect(), self._backdrop())
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         if not self.isEnabled():

@@ -534,7 +534,9 @@ def _restyle_signals(page: SignalsPage, on_apply_payout=None) -> None:
     page.tree.header().setSectionResizeMode(1, page.tree.header().ResizeMode.Stretch)
     outer.addWidget(page.tree, 1)
 
+    page.hide_custom.setText("Hide custom list")
     page.hide_custom.show()
+    outer.addWidget(page.hide_custom, 0, Qt.AlignmentFlag.AlignLeft)
     # Double-click opens GAT/Ticket (mode); per-row × archives.
     row = QHBoxLayout()
     row.setSpacing(8)
@@ -544,7 +546,6 @@ def _restyle_signals(page: SignalsPage, on_apply_payout=None) -> None:
     apply_btn = _fill(util.button("Use for payout", on_apply_payout, height=btn_h), btn_h)
     row.addWidget(apply_btn, 1)
     page.apply_to_payout_btn = apply_btn
-    row.addWidget(page.hide_custom, 0, Qt.AlignmentFlag.AlignVCenter)
     outer.addLayout(row)
 
 
@@ -997,7 +998,7 @@ class SettingsLook(QWidget):
         lay.addWidget(self._accent_host)
         self._sync_accent_row()
 
-        about = QLabel(f"{CREDITS}  ·  {VERSION}")
+        about = QLabel(f"{CREDITS}\n{VERSION}")
         about.setAlignment(Qt.AlignmentFlag.AlignCenter)
         about.setStyleSheet("color: #949494; font-size: 8pt;")
         lay.addWidget(about)
