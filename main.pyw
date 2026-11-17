@@ -450,6 +450,12 @@ def _run_tabbed_shell() -> int:
     # Ensure page modules are not already bound to Classic ``button``.
     _drop_page_modules()
     log.info("Starting Tabbed UI shell (%s)", path)
+    splash_text("Starting Tabbed UI shell...")
+    if pyi_splash:
+        try:
+            pyi_splash.close()
+        except Exception:  # noqa: BLE001
+            pass
     spec = importlib.util.spec_from_file_location("fusion_shell", path)
     if spec is None or spec.loader is None:
         log.warning("Could not load Tabbed shell — using Classic")
