@@ -604,10 +604,7 @@ class PayoutsPage(Page):
         from signals import GAT_URL, _signal_game_id
 
         table = (signal.get("number") or "").strip()
-        # Prefer real gameId when present (SOS rows may use a synthetic id=sos-…).
-        game_id = (signal.get("gameId") or signal.get("id") or "").strip()
-        if game_id.lower().startswith("sos-"):
-            game_id = (signal.get("gameId") or "").strip()
+        game_id = _signal_game_id(signal)
         if table:
             self.table_entry.setText(table)
         if game_id:

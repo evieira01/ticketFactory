@@ -63,9 +63,9 @@ def _signal_day(signal: dict):
 
 def _signal_game_id(signal: dict) -> str:
     signal_id = str(signal.get("id") or "").strip()
-    if signal_id.startswith("extra-"):
+    if signal_id.startswith(("sig-", "extra-", "sos-")):
         return str(signal.get("gameId") or "").strip()
-    return signal_id
+    return str(signal.get("gameId") or signal_id).strip()
 
 
 def _day_action_button(text: str, on_click) -> QPushButton:

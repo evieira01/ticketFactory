@@ -5,7 +5,105 @@ const BRIDGE = "http://127.0.0.1:8765";
 const OFFSCREEN_URL = "offscreen.html";
 
 let signals = [];
-let applyingRemoteRemovals = false;
+// Every writer of the shared signals array goes through this queue. Content
+// scripts in different frames otherwise race while reading and replacing it.
+let signalMutationChain = Promise.resolve();
+const suppressedRemoteRemovals = new Set();
+let metadataMutationChain = Promise.resolve();
+
+function mutateMetadata(operation) {
+  const result = metadataMutationChain.then(operation);
+  metadataMutationChain = result.catch((error) => {
+    console.warn("[TFA] sync metadata operation failed:", error);
+  });
+  return result;
+}
+
+function mutateSignals(operation) {
+  const result = signalMutationChain.then(operation);
+  signalMutationChain = result.catch((error) => {
+    console.warn("[TFA] signal storage operation failed:", error);
+  });
+  return result;
+}
+
+function readSignalList() {
+  return new Promise((resolve, reject) => {
+    browser.storage.local.get(["signals"], (result) => {
+      const error = browser.runtime.lastError;
+      if (error) return reject(new Error(error.message || "Could not read signals"));
+      resolve(Array.isArray(result && result.signals) ? result.signals : []);
+    });
+  });
+}
+
+function writeSignalList(list) {
+  return new Promise((resolve, reject) => {
+    browser.storage.local.set({ signals: list }, () => {
+      const error = browser.runtime.lastError;
+      if (error) return reject(new Error(error.message || "Could not save signals"));
+      resolve();
+    });
+  });
+}
+
+function tableSignalKey(signal) {
+  const number = String((signal && signal.number) || "").trim();
+  const name = String((signal && signal.name) || "").trim().toUpperCase();
+  return number && name && name !== "UNKNOWN" ? `${number}|${name}` : "";
+}
+
+function upsertSignal(signal, updateOnly = false) {
+  return mutateSignals(async () => {
+    if (!signal || typeof signal !== "object" || !signal.id) {
+      throw new Error("Signal is missing its ID");
+    }
+    const id = String(signal.id);
+    const list = await readSignalList();
+    const ticket = String(signal.ticketId || "");
+    let index = list.findIndex((item) => item && String(item.id) === id);
+    if (index < 0 && ticket) {
+      index = list.findIndex((item) => item && String(item.ticketId || "") === ticket);
+    }
+    const sameIdentity = index >= 0;
+    if (index < 0 && !updateOnly) {
+      const key = tableSignalKey(signal);
+      if (key) index = list.findIndex((item) => tableSignalKey(item) === key);
+    }
+    if (index < 0 && updateOnly) return { id, added: false, missing: true };
+    if (index >= 0) {
+      const previous = list[index];
+      const merged = { ...previous };
+      const sameGame = previous.gameId && signal.gameId &&
+        String(previous.gameId) === String(signal.gameId);
+      if (!sameIdentity && !sameGame) return { id: String(previous.id), added: false };
+      // Only an identical record/ticket may correct existing values. An older
+      // same-table/name record must never acquire a different ticket's game ID.
+      for (const field of ["number", "time", "gameId", "ticketId", "assigneeId"]) {
+        if (signal[field] && (!previous[field] || (sameIdentity && field === "gameId"))) {
+          merged[field] = signal[field];
+        }
+      }
+      if (Object.keys(merged).some((key) => merged[key] !== previous[key])) {
+        const next = list.slice();
+        next[index] = merged;
+        await writeSignalList(next);
+      }
+      return { id: String(previous.id), added: false };
+    }
+    await writeSignalList([...list, { ...signal, id }]);
+    return { id, added: true };
+  });
+}
+
+function removeStoredSignals(ids) {
+  const removeSet = ids === null ? null : new Set(ids.map(String));
+  return mutateSignals(async () => {
+    const list = await readSignalList();
+    const next = removeSet === null ? [] : list.filter((item) => item && !removeSet.has(String(item.id)));
+    if (next.length !== list.length) await writeSignalList(next);
+  });
+}
 
 function updateBadge() {
   const n = Array.isArray(signals) ? signals.length : 0;
@@ -14,14 +112,22 @@ function updateBadge() {
 }
 
 function storageGet(keys) {
-  return new Promise((resolve) => {
-    browser.storage.local.get(keys, (result) => resolve(result || {}));
+  return new Promise((resolve, reject) => {
+    browser.storage.local.get(keys, (result) => {
+      const error = browser.runtime.lastError;
+      if (error) return reject(new Error(error.message || "Could not read extension storage"));
+      resolve(result || {});
+    });
   });
 }
 
 function storageSet(obj) {
-  return new Promise((resolve) => {
-    browser.storage.local.set(obj, () => resolve());
+  return new Promise((resolve, reject) => {
+    browser.storage.local.set(obj, () => {
+      const error = browser.runtime.lastError;
+      if (error) return reject(new Error(error.message || "Could not write extension storage"));
+      resolve();
+    });
   });
 }
 
@@ -31,19 +137,23 @@ async function getSyncedIds() {
 }
 
 async function addSyncedId(id) {
-  const synced = await getSyncedIds();
-  const sid = String(id);
-  if (synced.has(sid)) return;
-  synced.add(sid);
-  await storageSet({ syncedSignalIds: [...synced] });
+  return mutateMetadata(async () => {
+    const synced = await getSyncedIds();
+    const sid = String(id);
+    if (synced.has(sid)) return;
+    synced.add(sid);
+    await storageSet({ syncedSignalIds: [...synced] });
+  });
 }
 
 async function removeSyncedId(id) {
-  const synced = await getSyncedIds();
-  const sid = String(id);
-  if (!synced.has(sid)) return;
-  synced.delete(sid);
-  await storageSet({ syncedSignalIds: [...synced] });
+  return mutateMetadata(async () => {
+    const synced = await getSyncedIds();
+    const sid = String(id);
+    if (!synced.has(sid)) return;
+    synced.delete(sid);
+    await storageSet({ syncedSignalIds: [...synced] });
+  });
 }
 
 function postBridge(path, payload) {
@@ -105,9 +215,9 @@ async function writeSignalFile(signal, force = false) {
   if (!signal || !signal.id) return;
   const sid = String(signal.id);
   const state = await storageGet(["syncedSignalIds", "pendingRemovals", "signals"]);
-  const sosFields = ["name", "number", "time", "capturedAt", "gameId"];
+  const signalFields = ["name", "number", "time", "capturedAt", "gameId", "ticketId", "assigneeId"];
   if (force && !(state.signals || []).some((item) => item && String(item.id) === sid &&
-    sosFields.every((field) => String(item[field] || "") === String(signal[field] || "")))) return;
+    signalFields.every((field) => String(item[field] || "") === String(signal[field] || "")))) return;
   const synced = new Set((state.syncedSignalIds || []).map(String));
   const pending = new Set(
     (Array.isArray(state.pendingRemovals) ? state.pendingRemovals : []).map(String)
@@ -123,6 +233,8 @@ async function writeSignalFile(signal, force = false) {
       time: signal.time || "",
       capturedAt: signal.capturedAt || new Date().toISOString(),
       gameId: signal.gameId || "",
+      ticketId: signal.ticketId || "",
+      assigneeId: signal.assigneeId || "",
     });
     await addSyncedId(sid);
   } finally {
@@ -138,38 +250,40 @@ async function removeSignalBridge(id) {
 
 async function queuePendingRemoval(id) {
   if (!id) return;
-  const result = await storageGet(["pendingRemovals"]);
-  const pending = Array.isArray(result.pendingRemovals) ? result.pendingRemovals.slice() : [];
-  const sid = String(id);
-  if (!pending.includes(sid)) pending.push(sid);
-  await storageSet({ pendingRemovals: pending });
-  await removeSyncedId(sid);
+  return mutateMetadata(async () => {
+    const result = await storageGet(["pendingRemovals", "syncedSignalIds"]);
+    const pending = Array.isArray(result.pendingRemovals) ? result.pendingRemovals.map(String) : [];
+    const synced = new Set((result.syncedSignalIds || []).map(String));
+    const sid = String(id);
+    if (!pending.includes(sid)) pending.push(sid);
+    synced.delete(sid);
+    await storageSet({ pendingRemovals: pending, syncedSignalIds: [...synced] });
+  });
 }
 
 async function clearPendingRemoval(id) {
   if (!id) return;
-  const result = await storageGet(["pendingRemovals"]);
-  const pending = Array.isArray(result.pendingRemovals) ? result.pendingRemovals : [];
-  const sid = String(id);
-  const next = pending.filter((x) => String(x) !== sid);
-  if (next.length !== pending.length) {
-    await storageSet({ pendingRemovals: next });
-  }
+  return mutateMetadata(async () => {
+    const result = await storageGet(["pendingRemovals"]);
+    const pending = Array.isArray(result.pendingRemovals) ? result.pendingRemovals : [];
+    const sid = String(id);
+    const next = pending.filter((x) => String(x) !== sid);
+    if (next.length !== pending.length) await storageSet({ pendingRemovals: next });
+  });
 }
 
 async function flushPendingRemovals() {
   const result = await storageGet(["pendingRemovals"]);
   const pending = Array.isArray(result.pendingRemovals) ? result.pendingRemovals : [];
   if (!pending.length) return;
-  const still = [];
   for (const id of pending) {
     try {
       await removeSignalBridge(id);
+      await clearPendingRemoval(id);
     } catch (e) {
-      still.push(id);
+      // Leave the ID queued for the next bridge sync.
     }
   }
-  await storageSet({ pendingRemovals: still });
 }
 
 async function pushUnsyncedSignals() {
@@ -212,12 +326,13 @@ async function pushAllSignals() {
   );
   if (!list.length) return;
 
-  const keepSynced = new Set(
-    (Array.isArray(result.syncedSignalIds) ? result.syncedSignalIds : [])
+  await mutateMetadata(async () => {
+    const current = await storageGet(["syncedSignalIds"]);
+    const keepSynced = (Array.isArray(current.syncedSignalIds) ? current.syncedSignalIds : [])
       .map(String)
-      .filter((id) => skip.has(id) || !list.some((s) => String(s.id) === id))
-  );
-  await storageSet({ syncedSignalIds: [...keepSynced] });
+      .filter((id) => skip.has(id) || !list.some((s) => String(s.id) === id));
+    await storageSet({ syncedSignalIds: keepSynced });
+  });
 
   let failed = 0;
   for (const signal of list) {
@@ -245,7 +360,7 @@ async function syncNow() {
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
       if (data && Array.isArray(data.ids) && data.ids.length) {
-        applyRemoteRemovals(data.ids);
+        await applyRemoteRemovals(data.ids);
       }
     }
   } catch (e) {
@@ -254,7 +369,6 @@ async function syncNow() {
 }
 
 function syncInboxFromStorageChange(oldList, newList) {
-  if (applyingRemoteRemovals) return;
 
   const prev = Array.isArray(oldList) ? oldList : [];
   const next = Array.isArray(newList) ? newList : [];
@@ -263,8 +377,8 @@ function syncInboxFromStorageChange(oldList, newList) {
 
   for (const [id, signal] of nextById) {
     const previous = prevById.get(id);
-    if (previous && (id.startsWith("sos-") || id.startsWith("extra-")) &&
-        ["name", "number", "time", "capturedAt", "gameId"].some(
+    if (previous && (id.startsWith("sos-") || id.startsWith("extra-") || id.startsWith("sig-")) &&
+        ["name", "number", "time", "capturedAt", "gameId", "ticketId", "assigneeId"].some(
           (field) => String(signal[field] || "") !== String(previous[field] || ""))) {
       // Retry after a concurrent initial write completes; pending removals still win.
       const syncUpdate = () => {
@@ -282,6 +396,7 @@ function syncInboxFromStorageChange(oldList, newList) {
   }
   for (const id of prevById.keys()) {
     if (!nextById.has(id)) {
+      if (suppressedRemoteRemovals.delete(id)) continue;
       queuePendingRemoval(id).then(() =>
         removeSignalBridge(id)
           .then(() => clearPendingRemoval(id))
@@ -292,37 +407,29 @@ function syncInboxFromStorageChange(oldList, newList) {
 }
 
 function applyRemoteRemovals(ids) {
-  if (!ids || !ids.length) return;
+  if (!ids || !ids.length) return Promise.resolve();
   const removeSet = new Set(ids.map(String));
-  applyingRemoteRemovals = true;
-  // Mark pending FIRST so a concurrent pushUnsyncedSignals / writeSignalFile
-  // cannot re-POST an id TF just Cleared (synced was cleared before list update).
-  Promise.all([...removeSet].map((id) => queuePendingRemoval(id)))
-    .then(
-      () =>
-        new Promise((resolve) => {
-          browser.storage.local.get(["signals"], (result) => {
-            const current = result.signals || [];
-            const next = current.filter((s) => s && !removeSet.has(String(s.id)));
-            if (next.length === current.length) {
-              resolve();
-              return;
-            }
-            browser.storage.local.set({ signals: next }, () => {
-              signals = next;
-              updateBadge();
-              console.log("[TFA] synced removals from Ticket Factory:", ids);
-              resolve();
-            });
-          });
-        })
-    )
-    .then(() => Promise.all([...removeSet].map((id) => removeSyncedId(id))))
-    // Drop pending after list+synced are updated; TF archive blocks re-ingest
-    .then(() => Promise.all([...removeSet].map((id) => clearPendingRemoval(id))))
-    .finally(() => {
-      applyingRemoteRemovals = false;
-    });
+  return mutateSignals(async () => {
+    // Mark pending first so a simultaneous sync cannot re-post a removed ID.
+    for (const id of removeSet) await queuePendingRemoval(id);
+    const current = await readSignalList();
+    const removed = current.filter((item) => item && removeSet.has(String(item.id)));
+    const next = current.filter((item) => item && !removeSet.has(String(item.id)));
+    if (removed.length) {
+      for (const item of removed) suppressedRemoteRemovals.add(String(item.id));
+      try {
+        await writeSignalList(next);
+      } catch (error) {
+        for (const item of removed) suppressedRemoteRemovals.delete(String(item.id));
+        throw error;
+      }
+      signals = next;
+      updateBadge();
+      console.log("[TFA] synced removals from Ticket Factory:", ids);
+    }
+    for (const id of removeSet) await removeSyncedId(id);
+    for (const id of removeSet) await clearPendingRemoval(id);
+  });
 }
 
 browser.storage.onChanged.addListener((changes, area) => {
@@ -361,13 +468,33 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   if (message.type === "tfRemovals") {
-    applyRemoteRemovals(message.ids || []);
-    sendResponse({ ok: true });
-    return;
+    applyRemoteRemovals(message.ids || [])
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
   }
 
   if (message.type === "tfSyncAll") {
     pushAllSignals()
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (message.type === "upsertSignal") {
+    upsertSignal(message.signal, Boolean(message.updateOnly))
+      .then((result) => sendResponse({ ok: true, ...result }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (message.type === "removeStoredSignal" || message.type === "clearStoredSignals") {
+    if (message.type === "removeStoredSignal" && !message.id) {
+      sendResponse({ ok: false, error: "Signal is missing its ID" });
+      return;
+    }
+    const ids = message.type === "clearStoredSignals" ? null : [message.id];
+    removeStoredSignals(ids)
       .then(() => sendResponse({ ok: true }))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;

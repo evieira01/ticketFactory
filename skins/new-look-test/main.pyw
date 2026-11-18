@@ -1370,6 +1370,16 @@ def main() -> int:
         app.setWindowIcon(QIcon(str(icon)))
     win = Window()
     win.show()
+    win.raise_()
+    win.activateWindow()
+    # Match Classic's launcher/Explorer foreground handoff.
+    try:
+        import ctypes
+        hwnd = ctypes.c_void_p(int(win.winId()))
+        ctypes.windll.user32.SetForegroundWindow(hwnd)
+        ctypes.windll.user32.BringWindowToTop(hwnd)
+    except Exception:  # noqa: BLE001
+        pass
     log.info("Tabbed UI shell started")
     code = app.exec()
     if util.consume_restart_flag():

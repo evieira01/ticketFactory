@@ -1,8 +1,8 @@
 """File bridge between the Ticket Factory Assist (TFA) Chrome extension and Ticket Factory.
 
 Inbox: ~/Documents/factory/inbox/
-  signal_<gameId>.json  — new captures
-  remove_<gameId>.json  — per-signal delete tombstones
+  signal_<signal-id>.json  — new captures
+  remove_<signal-id>.json  — per-signal delete tombstones
   processed/            — ingested signal files
   active_signals.json   — current Signals list (restored on TF launch)
   archive.jsonl         — soft-deleted signals (kept 3 days for restore)
@@ -291,6 +291,8 @@ def write_signal_payload(data: dict) -> Optional[Path]:
         "time": str(data.get("time") or ""),
         "capturedAt": str(data.get("capturedAt") or datetime.now().isoformat()),
         "gameId": str(data.get("gameId") or ""),
+        "ticketId": str(data.get("ticketId") or ""),
+        "assigneeId": str(data.get("assigneeId") or ""),
     }
     path = inbox_dir() / f"signal_{sid}.json"
     _write_json_file(path, payload)
@@ -795,6 +797,8 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
                 "time": str(data.get("time") or ""),
                 "capturedAt": str(data.get("capturedAt") or ""),
                 "gameId": str(data.get("gameId") or ""),
+                "ticketId": str(data.get("ticketId") or ""),
+                "assigneeId": str(data.get("assigneeId") or ""),
             }
             # Always upsert — never drop a written signal just because id was already known
             # (known-skip previously caused re-broadcasts to vanish after Clear/restore races)

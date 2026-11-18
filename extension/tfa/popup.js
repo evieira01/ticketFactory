@@ -5,8 +5,28 @@ const statusLine = document.getElementById("status-line");
 const themeBtn = document.getElementById("theme-toggle");
 const clearBtn = document.getElementById("clear-all");
 const body = document.body;
+const captureWarning = document.getElementById("capture-warning");
+const captureWarningText = document.getElementById("capture-warning-text");
+const dismissCaptureWarning = document.getElementById("dismiss-capture-warning");
 let selectedId = null;
 let currentSignals = [];
+
+function showCaptureWarning(failure) {
+  captureWarning.hidden = !failure;
+  if (!failure) return;
+  const signal = String(failure.name || "Unknown");
+  const table = failure.number ? ` on table ${failure.number}` : "";
+  captureWarningText.textContent = failure.updateOnly
+    ? `Could not update ${signal}${table}. Check its details.`
+    : `Could not record ${signal}${table}. Please take it again.`;
+}
+
+dismissCaptureWarning.addEventListener("click", () => {
+  browser.storage.local.remove("lastCaptureError", () => {
+    if (browser.runtime.lastError) alert("Could not dismiss the warning. Please try again.");
+  });
+});
+browser.storage.local.get(["lastCaptureError"], (result) => showCaptureWarning(result.lastCaptureError));
 
 function captureTime(signal) {
   const captured = signal && signal.capturedAt;
@@ -136,23 +156,35 @@ function loadSignals() {
 }
 
 function removeSignal(id) {
-  browser.storage.local.get(["signals"], (result) => {
-    const signals = (result.signals || []).filter((s) => s && s.id !== id);
+  browser.runtime.sendMessage({ type: "removeStoredSignal", id }, (result) => {
+    const error = browser.runtime.lastError;
+    if (error || !result || !result.ok) {
+      alert("Could not remove the signal. Please try again.");
+      return;
+    }
     if (selectedId === id) selectedId = null;
-    browser.storage.local.set({ signals }, loadSignals);
+    loadSignals();
   });
 }
 
 function clearAllSignals() {
   if (!confirm("Clear all signals from Ticket Factory Assist? They will not be sent to Ticket Factory.")) return;
-  selectedId = null;
-  browser.storage.local.set({ signals: [] }, loadSignals);
+  browser.runtime.sendMessage({ type: "clearStoredSignals" }, (result) => {
+    const error = browser.runtime.lastError;
+    if (error || !result || !result.ok) {
+      alert("Could not clear the signals. Please try again.");
+      return;
+    }
+    selectedId = null;
+    loadSignals();
+  });
 }
 
 function openSelectedGat() {
   const sig = selectedSignal();
   if (!sig || !sig.id || String(sig.id).startsWith("sos-")) return;
-  const gameId = String(sig.id).startsWith("extra-") ? String(sig.gameId || "").trim() : String(sig.id);
+  const synthetic = ["sig-", "extra-"].some((prefix) => String(sig.id).startsWith(prefix));
+  const gameId = synthetic ? String(sig.gameId || "").trim() : String(sig.gameId || sig.id).trim();
   if (!gameId) {
     alert("This signal has no game ID, so its GAT cannot be opened.");
     return;
@@ -190,6 +222,7 @@ browser.storage.local.get(["dark"], (result) => {
 
 browser.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.signals) loadSignals();
+  if (area === "local" && changes.lastCaptureError) showCaptureWarning(changes.lastCaptureError.newValue);
 });
 
 loadSignals();

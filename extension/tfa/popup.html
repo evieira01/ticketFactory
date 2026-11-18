@@ -252,6 +252,17 @@
     line-height: 1.35;
   }
 
+  .capture-warning {
+    margin: 8px 14px 0;
+    padding: 7px 9px;
+    color: var(--ink);
+    background: #8a3a3a;
+    border-radius: var(--radius);
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .capture-warning button { float: right; margin-left: 8px; }
+
 </style>
 </head>
 <body class="dark">
@@ -267,6 +278,11 @@
   <div class="toolbar">
     <div class="count-pill" id="status-line">0 signals</div>
     <button class="ghost" id="clear-all" type="button">Clear all</button>
+  </div>
+
+  <div class="capture-warning" id="capture-warning" role="alert" hidden>
+    <button class="row-x" id="dismiss-capture-warning" type="button" aria-label="Dismiss warning">✕</button>
+    <span id="capture-warning-text"></span>
   </div>
 
   <section class="panel">

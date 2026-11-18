@@ -95,7 +95,8 @@ const IGNORED_EVENTS = [
 let myUserId = null;
 /** @type {Map<string, object>} */
 const ticketsById = new Map();
-const savedGameIds = new Set();
+const savedSignalIds = new Set();
+const savedSignalRecords = new Map();
 const savedTicketIds = new Set();
 /** Same table + same signal name (e.g. two GAME_LOCKED on #1234) → treat as duplicate.
  *  Same table + different names (TALK vs MISTAKE) stay separate. */
@@ -111,14 +112,18 @@ function tableSignalKey(number, name) {
 
 function rememberSavedSignal(signal) {
   if (!signal) return;
-  if (signal.id) savedGameIds.add(String(signal.id));
+  if (signal.id) {
+    savedSignalIds.add(String(signal.id));
+    savedSignalRecords.set(String(signal.id), signal);
+  }
   if (signal.ticketId) savedTicketIds.add(String(signal.ticketId));
   const key = tableSignalKey(signal.number, signal.name);
   if (key) savedTableSignals.add(key);
 }
 
 function rebuildSavedFromList(signals) {
-  savedGameIds.clear();
+  savedSignalIds.clear();
+  savedSignalRecords.clear();
   savedTicketIds.clear();
   savedTableSignals.clear();
   for (const signal of Array.isArray(signals) ? signals : []) {
@@ -126,8 +131,44 @@ function rebuildSavedFromList(signals) {
   }
 }
 
+function releaseSignalReservation(signal, key) {
+  if (signal.id) {
+    savedSignalIds.delete(String(signal.id));
+    savedSignalRecords.delete(String(signal.id));
+  }
+  if (signal.ticketId && !Array.from(savedSignalRecords.values()).some(
+    (other) => String(other.ticketId || "") === String(signal.ticketId))) {
+    savedTicketIds.delete(String(signal.ticketId));
+  }
+  if (key && !Array.from(savedSignalRecords.values()).some(
+    (other) => tableSignalKey(other.number, other.name) === key)) {
+    savedTableSignals.delete(key);
+  }
+}
+
+function hasSeenGameId(gameId) {
+  const target = String(gameId || "");
+  if (!target) return false;
+  for (const signal of savedSignalRecords.values()) {
+    const id = String(signal.id || "");
+    const legacyGameId = /^(?:sig-|sos-|extra-)/.test(id) ? "" : id;
+    if (String(signal.gameId || legacyGameId) === target) return true;
+  }
+  return false;
+}
+
 function isSosSignal(signalName) {
   return /(?:^|[^a-z0-9])sos(?:$|[^a-z0-9])/i.test(String(signalName || ""));
+}
+
+function signalId(ticketId, gameId, number, name) {
+  const encode = (value) => Array.from(new TextEncoder().encode(value),
+    (byte) => byte.toString(16).padStart(2, "0")).join("");
+  if (ticketId) return `sig-${encode(String(ticketId))}`;
+  // A stable fallback when the TAKE button did not expose a ticket id.
+  const key = [String(gameId || ""), String(number || "").trim(),
+    String(name || "").trim().toUpperCase()].join("\0");
+  return `sig-f-${encode(key)}`;
 }
 
 function captureSos(entry) {
@@ -175,144 +216,70 @@ function isTakeButton(btn) {
   return buttonLabel(btn) === "TAKE";
 }
 
-/** Serialize storage writes — parallel get/set was dropping signals on rapid TAKEs. */
+/** Queue captures locally; the background worker serializes writes across tabs/frames. */
 let _saveChain = Promise.resolve();
 
 function saveSignal(data, source) {
   if (!data || !data.id) return;
-  if (savedGameIds.has(data.id)) {
-    // Later events may supply details missing from the initial signal.
-    if (String(data.id).startsWith("sos-") || String(data.id).startsWith("extra-")) {
-      _saveChain = _saveChain.then(() => new Promise((resolve) => {
-        chrome.storage.local.get(["signals"], (result) => {
-          const signals = result.signals || [];
-          const index = signals.findIndex((signal) => signal && signal.id === data.id);
-          // A removed SOS must not be restored by an update.
-          if (index < 0) return resolve();
-          const previous = signals[index];
-          const updated = { ...previous };
-          for (const field of ["number", "time"]) {
-            if (!previous[field] && data[field]) updated[field] = data[field];
-          }
-          if (data.gameId && data.gameId !== previous.gameId) updated.gameId = data.gameId;
-          if (updated.number === previous.number && updated.time === previous.time &&
-              updated.gameId === previous.gameId) return resolve();
-          signals[index] = updated;
-          chrome.storage.local.set({ signals }, resolve);
-        });
-      })).catch((e) => error("SOS game ID update failed:", e));
-    }
-    return;
-  }
-
+  const existingId = savedSignalIds.has(String(data.id));
+  const updateOnly = existingId && /^(?:sos-|extra-|sig-)/.test(String(data.id));
+  if (existingId && !updateOnly) return;
   const dupKey = tableSignalKey(data.number, data.name);
-  if (dupKey && savedTableSignals.has(dupKey)) {
-    log(
-      "Duplicate skipped (same table + same signal):",
-      dupKey,
-      data.id,
-      source || ""
-    );
+  if (!updateOnly && dupKey && savedTableSignals.has(dupKey)) {
+    log("Duplicate skipped (same table + same signal):", dupKey, data.id, source || "");
     return;
   }
 
-  // Capture must work even when the service worker shows "(inactive)".
-  // chrome.storage is available to content scripts without a live SW.
-  // Only abort if THIS tab's extension context was invalidated (reload without closing tab).
-  try {
-    if (!chrome.runtime || !chrome.runtime.id) {
-      markDead("saveSignal: no runtime.id — close this tab and reopen after reloading Ticket Factory Assist");
-      return;
-    }
-  } catch (e) {
-    markDead("saveSignal: context invalidated — close this tab and reopen");
-    return;
-  }
-
-  rememberSavedSignal(data);
-
+  if (!extensionAlive()) return;
+  if (!updateOnly) rememberSavedSignal(data);
   const payload = { ...data };
   const src = source || "unknown";
-
-  _saveChain = _saveChain
-    .then(
-      () =>
-        new Promise((resolve) => {
-          try {
-            chrome.storage.local.get(["signals"], (result) => {
-              if (chrome.runtime.lastError) {
-                const msg = chrome.runtime.lastError.message || "";
-                error("Storage GET failed:", msg);
-                if (/context invalidated/i.test(msg)) markDead("storage.get");
-                savedGameIds.delete(payload.id);
-                if (payload.ticketId) savedTicketIds.delete(String(payload.ticketId));
-                resolve();
-                return;
-              }
-
-              const existing = result.signals || [];
-              if (
-                dupKey &&
-                existing.some(
-                  (s) =>
-                    s &&
-                    String(s.id) !== String(payload.id) &&
-                    tableSignalKey(s.number, s.name) === dupKey
-                )
-              ) {
-                log("Duplicate in storage skipped (same table + signal):", dupKey);
-                resolve();
-                return;
-              }
-
-              const signals = existing.filter((s) => s && s.id !== payload.id);
-              signals.push(payload);
-
-              chrome.storage.local.set({ signals }, () => {
-                if (chrome.runtime.lastError) {
-                  const msg = chrome.runtime.lastError.message || "";
-                  error("Storage SET failed:", msg);
-                  if (/context invalidated/i.test(msg)) markDead("storage.set");
-                  savedGameIds.delete(payload.id);
-                  if (payload.ticketId) savedTicketIds.delete(String(payload.ticketId));
-                  resolve();
-                  return;
-                }
-
-                log("Signal saved via", src + ".", "Total:", signals.length, payload);
-
-                try {
-                  chrome.runtime.sendMessage(
-                    { type: "signalCaptured", signal: payload },
-                    () => {
-                      void chrome.runtime.lastError;
-                    }
-                  );
-                } catch (e) {
-                  /* SW asleep — storage already has the signal */
-                }
-
-                setTimeout(() => {
-                  try {
-                    flushPendingToBridge();
-                  } catch (e) {
-                    /* defined below */
-                  }
-                }, 400);
-                resolve();
-              });
-            });
-          } catch (e) {
-            savedGameIds.delete(payload.id);
-            if (payload.ticketId) savedTicketIds.delete(String(payload.ticketId));
-            error("saveSignal failed:", e);
-            resolve();
+  _saveChain = _saveChain.then(() => new Promise((resolve) => {
+    let attempts = 0;
+    const failed = (reason) => {
+      if (attempts < 3 && extensionAlive()) {
+        setTimeout(send, attempts === 1 ? 250 : 750);
+        return;
+      }
+      if (!updateOnly) releaseSignalReservation(payload, dupKey);
+      error("Signal capture failed:", reason);
+      safeStorageSet({ lastCaptureError: {
+        name: String(payload.name || "Unknown"),
+        number: payload.number || null,
+        updateOnly,
+        at: new Date().toISOString(),
+      } });
+      resolve();
+    };
+    const send = () => {
+      attempts += 1;
+      try {
+        // MV3 wakes the service worker for the message, even if it is inactive.
+        chrome.runtime.sendMessage({ type: "upsertSignal", signal: payload, updateOnly }, (result) => {
+          const failure = chrome.runtime.lastError ||
+            (!result ? { error: "No response from extension" } : (!result.ok ? result : null));
+          if (failure) {
+            failed(failure.message || failure.error || "No response from extension");
+            return;
           }
-        })
-    )
-    .catch((e) => {
-      error("saveSignal queue error:", e);
-    });
+          // Another context may have saved this event under another provisional ID.
+          if (!updateOnly && String(result.id || "") !== String(payload.id)) {
+            releaseSignalReservation(payload, dupKey);
+            safeStorageGet(["signals"], (state) => rebuildSavedFromList(state.signals));
+          }
+          log("Signal saved via", src + ":", result.id || payload.id);
+          setTimeout(() => { try { flushPendingToBridge(); } catch (e) { /* ignore */ } }, 400);
+          resolve();
+        });
+      } catch (e) {
+        failed(String(e));
+      }
+    };
+    send();
+  })).catch((e) => {
+    if (!updateOnly) releaseSignalReservation(payload, dupKey);
+    error("Signal capture queue failed:", e);
+  });
 }
 
 /* ---------------- TAKE click (primary — only YOUR clicks) ---------------- */
@@ -330,6 +297,8 @@ const pendingTakesFallback = [];
 const pendingTakeTimers = new Map();
 /** @type {Map<string, number>} */
 const recentTakeKeys = new Map();
+/** Buttons without ticket IDs must be debounced independently. */
+const recentTakeButtons = new WeakMap();
 
 function extractGameIdFromText(text) {
   if (!text) return null;
@@ -441,7 +410,8 @@ function captureSignalFromDom(signalDiv) {
 
   const meta = readSignalMeta(signalDiv);
   return {
-    id,
+    id: signalId(null, id, meta.number, meta.name),
+    gameId: id,
     name: meta.name,
     number: meta.number,
     time: meta.time,
@@ -467,7 +437,6 @@ function findSignalContainer(startEl) {
 
 function entryAlreadySaved(entry) {
   if (!entry) return true;
-  if (entry.gameId && savedGameIds.has(String(entry.gameId))) return true;
   if (entry.ticketId && savedTicketIds.has(String(entry.ticketId))) return true;
   const key = tableSignalKey(entry.number, entry.name);
   if (key && savedTableSignals.has(key)) return true;
@@ -504,6 +473,7 @@ function findCachedTicketForTake(meta) {
       Boolean(meta.name) &&
       Boolean(entry.name) &&
       String(meta.name).toUpperCase() === String(entry.name).toUpperCase();
+    if (meta.number != null && entry.number != null && !numberMatch) continue;
     // Same table alone is not enough — TALK must not bind to MISTAKE on #1234.
     if (numberMatch && !nameMatch) continue;
     let score = 0;
@@ -566,15 +536,18 @@ function completeTakeFromEntry(entry, meta, source) {
     return captured;
   }
   if (!entry || !entry.gameId) return false;
-  if (savedGameIds.has(String(entry.gameId))) return false;
+  const ticketId = (meta && meta.ticketId) || entry.ticketId;
+  const name = entry.name || (meta && meta.name) || "Unknown";
+  const number = entry.number || (meta && meta.number) || null;
   const data = {
-    id: entry.gameId,
-    name: entry.name || (meta && meta.name) || "Unknown",
-    number: entry.number || (meta && meta.number) || null,
+    id: (meta && meta.capturedSignalId) || signalId(ticketId, entry.gameId, number, name),
+    gameId: entry.gameId,
+    name,
+    number,
     time:
       (meta && meta.time) ||
       formatTime(entry.createdAt || entry.assignedAt),
-    ticketId: (meta && meta.ticketId) || entry.ticketId,
+    ticketId,
     capturedAt: new Date().toISOString(),
   };
   if (isIgnoredSignal(data.name)) return false;
@@ -623,6 +596,7 @@ function findPendingForEntry(entry, signalName) {
     return pendingTakesByTicket.get(tid);
   }
   // Fallback TAKEs (no ticketId on button): require same table + same signal name.
+  const uncertain = [];
   for (let i = 0; i < pendingTakesFallback.length; i++) {
     const pending = pendingTakesFallback[i];
     if (!pending) continue;
@@ -634,9 +608,9 @@ function findPendingForEntry(entry, signalName) {
       entry.number != null &&
       String(pending.number) === String(entry.number);
     if (numberOk && nameOk) return pending;
-    if (!numberOk && nameOk) return pending;
+    if (nameOk && (pending.number == null || entry.number == null)) uncertain.push(pending);
   }
-  return null;
+  return uncertain.length === 1 ? uncertain[0] : null;
 }
 
 function handleTakeButton(btn) {
@@ -644,12 +618,12 @@ function handleTakeButton(btn) {
   if (buttonLabel(btn) !== "TAKE") return;
 
   const ticketId = ticketIdFromButton(btn);
-  const debounceKey = ticketId || btn.id || "take";
   const now = Date.now();
-  const last = recentTakeKeys.get(debounceKey) || 0;
+  const last = ticketId ? (recentTakeKeys.get(ticketId) || 0) : (recentTakeButtons.get(btn) || 0);
   // pointerdown + click (+ per-button listener) all fire for one press
   if (now - last < 1200) return;
-  recentTakeKeys.set(debounceKey, now);
+  if (ticketId) recentTakeKeys.set(ticketId, now);
+  else recentTakeButtons.set(btn, now);
 
   const signalDiv = findSignalContainer(btn);
   if (!signalDiv) {
@@ -674,10 +648,14 @@ function handleTakeButton(btn) {
   const data = captureSignalFromDom(signalDiv);
   if (data) {
     if (meta.ticketId) data.ticketId = meta.ticketId;
-    // Same game id already saved from an earlier TAKE on this table — keep waiting for WS
-    if (savedGameIds.has(String(data.id))) {
-      warn("DOM game id already saved — arming TAKE for WS ticket match", meta);
-      armPendingTake(meta);
+    data.id = signalId(data.ticketId, data.gameId, data.number, data.name);
+    if (hasSeenGameId(data.gameId)) {
+      // A nearby card can expose another signal's game ID. Keep the signal,
+      // but wait for matching websocket metadata before using that ID.
+      data.gameId = "";
+      log("DOM game ID may belong to another signal — waiting for ticket metadata", meta);
+      saveSignal(data, "TAKE-dom-pending");
+      armPendingTake({ ...meta, capturedSignalId: data.id });
       return;
     }
     log("TAKE click captured from DOM:", data);
@@ -882,7 +860,8 @@ function tryFlushTicket(ticketId) {
 
   saveSignal(
     {
-      id: entry.gameId,
+      id: signalId(ticketId, entry.gameId, entry.number, entry.name),
+      gameId: entry.gameId,
       name: entry.name || "Unknown",
       number: entry.number || null,
       time: formatTime(entry.createdAt || entry.assignedAt),
