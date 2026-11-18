@@ -153,9 +153,10 @@ class PayoutsPage(Page):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 10, 20, 10)
 
-        divide_btn = button("Divide Refunds", self.open_divide.emit, width=120)
+        self.divide_btn = button("Divide Refunds", self.open_divide.emit, width=120)
+        self.divide_btn.setVisible(not backend.load_hide_divide_refunds())
         back_btn = button("Back", self.go_back.emit, width=80)
-        outer.addWidget(make_header("Payouts", divide_btn, back_btn))
+        outer.addWidget(make_header("Payouts", self.divide_btn, back_btn))
 
         # casinos progress (shown while updating)
         self.prog_wrap = QWidget()
@@ -321,6 +322,9 @@ class PayoutsPage(Page):
         self.rb_jira.toggled.connect(lambda _v: self.update_action_buttons())
 
         self.refresh_mode_fields()
+
+    def set_divide_refunds_hidden(self, hidden: bool) -> None:
+        self.divide_btn.setVisible(not hidden)
 
     # ---------------- lifecycle ---------------- #
     def on_show(self) -> None:

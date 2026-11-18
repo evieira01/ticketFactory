@@ -1830,6 +1830,16 @@ def save_open_individual_payout_tabs_preference(enabled: bool):
     _write_payout_preferences_merged({"open_individual_payout_tabs": bool(enabled)})
 
 
+def load_hide_divide_refunds() -> bool:
+    """Hide Divide Refunds by default until the user opts to show it."""
+    value = _read_payout_preferences_raw().get("hide_divide_refunds", True)
+    return value if isinstance(value, bool) else True
+
+
+def save_hide_divide_refunds(enabled: bool) -> None:
+    _write_payout_preferences_merged({"hide_divide_refunds": bool(enabled)})
+
+
 def load_ui_shell() -> str:
     """Which UI shell to launch: ``classic`` or ``tabbed``.
 

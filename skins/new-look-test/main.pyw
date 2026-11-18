@@ -30,11 +30,12 @@ ROOT = (
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from PyQt6.QtCore import Qt, QTimer  # noqa: E402
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal  # noqa: E402
 from PyQt6.QtGui import QColor, QFont, QIcon, QKeySequence, QPalette, QShortcut  # noqa: E402
 from PyQt6.QtWidgets import (  # noqa: E402
     QApplication,
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QFormLayout,
     QFrame,
@@ -359,10 +360,7 @@ def _restyle_maintenance(page: MaintenancePage) -> None:
     # SegmentedTabs has no setTabText — rename via internal labels + rebuild.
     renamed = False
     for i, text in enumerate(list(page.tabs._labels)):
-        if text == "Ongoing":
-            page.tabs._labels[i] = "Maintenance"
-            renamed = True
-        elif text == "Daily Cleaning":
+        if text == "Daily Cleaning":
             page.tabs._labels[i] = "Daily cleaning"
             renamed = True
     if renamed:
@@ -439,6 +437,11 @@ def _restyle_maintenance(page: MaintenancePage) -> None:
         actions.addWidget(btn)
     lay.addLayout(actions)
 
+    # The entry's returnPressed slot belongs to TableList. Keep that object
+    # alive when the old tab is deleted; its visible children are already moved.
+    tables.setParent(new_tab)
+    tables.hide()
+
     # Replace stack page 0 (SegmentedTabs has no removeTab/insertTab)
     stack = page.tabs._stack
     old_tab = stack.widget(0)
@@ -448,7 +451,6 @@ def _restyle_maintenance(page: MaintenancePage) -> None:
         old_tab.hide()
         old_tab.deleteLater()
     stack.setCurrentIndex(0)
-    tables.hide()  # shell emptied; keep alive for .tables() API
     page.tabs.setCurrentIndex(0)
 
 
@@ -841,6 +843,8 @@ def _scrolled(page: QWidget) -> QScrollArea:
 class SettingsLook(QWidget):
     """Compact Settings: PAT, timezone, locations, prefs, theme — no scrollbar needed."""
 
+    hide_divide_refunds_changed = pyqtSignal(bool)
+
     def __init__(self, on_pat_status=None) -> None:
         super().__init__()
         self.setObjectName("page")
@@ -951,6 +955,11 @@ class SettingsLook(QWidget):
                                   lambda: HiddenSignalsDialog(self).exec(),
                                   height=26))
 
+        self.hide_divide_refunds = QCheckBox("Hide Divide Refunds")
+        self.hide_divide_refunds.setChecked(backend.load_hide_divide_refunds())
+        self.hide_divide_refunds.toggled.connect(self._set_hide_divide_refunds)
+        lay.addWidget(self.hide_divide_refunds)
+
         from app_info import (
             CLASSIC_ACCENT_CHOICES,
             CLASSIC_ACCENT_LABELS,
@@ -1006,6 +1015,10 @@ class SettingsLook(QWidget):
 
         backend.register_shift_ui_refresh(lambda: util.run_on_ui(self._refresh_meta))
         self._refresh_meta()
+
+    def _set_hide_divide_refunds(self, enabled: bool) -> None:
+        backend.save_hide_divide_refunds(enabled)
+        self.hide_divide_refunds_changed.emit(enabled)
 
     def _classic_radio_checked(self) -> bool:
         from app_info import UI_SHELL_CLASSIC, UI_SHELL_LABELS
@@ -1258,6 +1271,8 @@ class Window(QMainWindow):
                 self._areas[page] = area
                 self.tabs.addTab(area, title)
 
+        self.settings.hide_divide_refunds_changed.connect(self._set_divide_refunds_hidden)
+        self._set_divide_refunds_hidden(backend.load_hide_divide_refunds())
         self.payouts.open_divide.connect(lambda: self._goto(self.divide))
         try:
             self.divide.go_back.disconnect()
@@ -1285,8 +1300,18 @@ class Window(QMainWindow):
         self._on_tab_changed(self.tabs.currentIndex())
 
     # ------------------------------------------------------------------ #
+    def _set_divide_refunds_hidden(self, hidden: bool) -> None:
+        index = self.tabs.indexOf(self._areas[self.divide])
+        if index < 0:
+            return
+        if hidden and self.tabs.currentIndex() == index:
+            self.tabs.setCurrentWidget(self._areas[self.payouts])
+        self.tabs.setTabVisible(index, not hidden)
+
     def _goto(self, page: QWidget) -> None:
         host = self._areas[page]
+        if page is self.divide and not self.tabs.isTabVisible(self.tabs.indexOf(host)):
+            return
         self.tabs.setCurrentWidget(host)
 
     def _page_at(self, index: int) -> QWidget | None:

@@ -433,6 +433,7 @@ class SettingsPage(Page):
     """Application settings available from the main menu."""
 
     table_fetch_mode_changed = pyqtSignal()
+    hide_divide_refunds_changed = pyqtSignal(bool)
 
     def __init__(self):
         super().__init__(SETTINGS_SIZE)
@@ -494,6 +495,12 @@ class SettingsPage(Page):
         lay.addWidget(button("Custom hidden signals list", self._open_hidden_signals, width=220),
                       0, Qt.AlignmentFlag.AlignLeft)
 
+        lay.addSpacing(12)
+        self.hide_divide_refunds = QCheckBox("Hide Divide Refunds")
+        self.hide_divide_refunds.setChecked(backend.load_hide_divide_refunds())
+        self.hide_divide_refunds.toggled.connect(self._set_hide_divide_refunds)
+        lay.addWidget(self.hide_divide_refunds)
+
         lay.addSpacing(16)
         lay.addWidget(bold("Theme"))
         from app_info import (
@@ -553,6 +560,10 @@ class SettingsPage(Page):
     def _set_table_fetch_mode(self, mode: str) -> None:
         backend.save_table_fetch_mode(mode)
         self.table_fetch_mode_changed.emit()
+
+    def _set_hide_divide_refunds(self, enabled: bool) -> None:
+        backend.save_hide_divide_refunds(enabled)
+        self.hide_divide_refunds_changed.emit(enabled)
 
     def _classic_radio_checked(self) -> bool:
         from app_info import UI_SHELL_CLASSIC, UI_SHELL_LABELS

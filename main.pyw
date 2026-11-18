@@ -352,6 +352,7 @@ class Window(QMainWindow):
         m.open_pat = self.open_pat_dialog
         m.open_settings = lambda: self.show_page(self.settings)
         self.settings.table_fetch_mode_changed.connect(m.locations.refresh)
+        self.settings.hide_divide_refunds_changed.connect(self.payouts.set_divide_refunds_hidden)
 
         self.payouts.open_divide.connect(lambda: self.show_page(self.divide))
         self.divide.go_back.disconnect()
