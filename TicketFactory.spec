@@ -3,36 +3,44 @@
 # installs once into Documents\factory\bin and reuses that copy on later launches.
 
 from pathlib import Path
+from importlib import metadata
 
-TESSERACT_DIR = Path('vendor/Tesseract-OCR')
-# Runtime dependencies of tesseract.exe (including transitive and delayed DLL imports).
-# Training tools and their font/ICU libraries are not used for screenshot OCR.
-TESSERACT_RUNTIME = [
-    'tesseract.exe', 'libarchive-13.dll', 'libb2-1.dll', 'libbz2-1.dll',
-    'libcrypto-3-x64.dll', 'libdeflate.dll', 'libexpat-1.dll', 'libgcc_s_seh-1.dll',
-    'libgif-7.dll', 'libiconv-2.dll', 'libjbig-0.dll', 'libjpeg-8.dll',
-    'libleptonica-6.dll', 'libLerc.dll', 'liblz4.dll', 'liblzma-5.dll',
-    'libopenjp2-7.dll', 'libpng16-16.dll', 'libsharpyuv-0.dll', 'libstdc++-6.dll',
-    'libtesseract-5.dll', 'libtiff-6.dll', 'libwebp-7.dll', 'libwebpmux-3.dll',
-    'libwinpthread-1.dll', 'libzstd.dll', 'zlib1.dll',
-]
-missing_tesseract = [name for name in TESSERACT_RUNTIME if not (TESSERACT_DIR / name).is_file()]
-if missing_tesseract or not (TESSERACT_DIR / 'tessdata' / 'eng.traineddata').is_file():
-    raise FileNotFoundError(f'Missing Tesseract runtime files: {missing_tesseract}')
-tesseract_data = [(str(TESSERACT_DIR / name), 'Tesseract-OCR') for name in TESSERACT_RUNTIME]
-tesseract_data += [(str(TESSERACT_DIR / 'tessdata'), 'Tesseract-OCR/tessdata'),
-                   (str(TESSERACT_DIR / 'doc'), 'Tesseract-OCR/doc')]
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, copy_metadata
+import paddlex.utils.deps
+
+# Ship the small English OCR models with the app so ticket creation does not
+# need a network connection or a first-run download.
+MODEL_DIR = Path('vendor/PaddleOCR')
+MODEL_NAMES = ('PP-OCRv5_mobile_det', 'en_PP-OCRv5_mobile_rec')
+for name in MODEL_NAMES:
+    model = MODEL_DIR / name
+    required = ('inference.json', 'inference.pdiparams', 'inference.yml')
+    missing = [filename for filename in required if not (model / filename).is_file()]
+    if missing:
+        raise FileNotFoundError(f'Missing PaddleOCR model files in {model}: {missing}')
+paddle_data = [(str(MODEL_DIR / name), f'PaddleOCR/{name}') for name in MODEL_NAMES]
+
+# PaddleX discovers model configuration files and checks installed dependency
+# versions at runtime. Include both its data and dependency metadata, as in
+# PaddleOCR's PyInstaller packaging guide.
+paddle_data += collect_data_files('paddlex')
+dependency_names = set(paddlex.utils.deps.BASE_DEP_SPECS) | {'paddlex', 'paddleocr', 'paddlepaddle'}
+dependency_keys = {name.lower().replace('_', '-') for name in dependency_names}
+for dist in metadata.distributions():
+    name = dist.metadata.get('Name')
+    if name and name.lower().replace('_', '-') in dependency_keys:
+        paddle_data += copy_metadata(name)
 
 a = Analysis(
     ['main.pyw'],
     pathex=['.'],
-    binaries=[],
+    binaries=collect_dynamic_libs('paddle'),
     datas=[
         ('myicon.ico', '.'),
         ('assets/pachinko-do-nothing.jpg', 'assets'),
         ('skins/new-look-test/main.pyw', 'skins/new-look-test'),
         ('app_info.py', '.'),
-    ] + tesseract_data,
+    ] + paddle_data,
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
