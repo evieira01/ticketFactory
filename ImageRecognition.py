@@ -108,3 +108,29 @@ def run(path):
 
     logger.warning("Nothing matched with the ID marker")
     return None
+
+
+def inspect(path: str) -> dict:
+    """Debug helper: raw OCR text + parsed times (for Settings → Paddle Timecheck)."""
+    info = {
+        "path": str(path),
+        "file_date": get_file_system_times(path),
+        "raw_text": "",
+        "id_times": [],
+        "any_times": [],
+        "result": None,
+        "error": None,
+    }
+    try:
+        text = read_top_text(path)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("PaddleOCR inspect failed for %s", path)
+        info["error"] = str(exc)
+        return info
+
+    info["raw_text"] = text or ""
+    info["id_times"] = extract_id_times(text)
+    info["any_times"] = [f"{h}:{m}:{s}" for h, m, s in ANY_TIME_RE.findall(text or "")]
+    if info["id_times"]:
+        info["result"] = f"{info['file_date']} {info['id_times'][0]} UTC"
+    return info

@@ -163,7 +163,7 @@ from game import GamePage  # noqa: E402
 from kibana_view import KibanaPage  # noqa: E402
 from maintenance import MaintenancePage  # noqa: E402
 from payouts import DivideRefundsPage, PayoutsPage  # noqa: E402
-from settings import HiddenSignalsDialog, LocationsPanel  # noqa: E402
+from settings import HiddenSignalsDialog, LocationsPanel, PaddleTimecheckDialog  # noqa: E402
 import payouts as payouts_mod  # noqa: E402
 from signals import SignalsPage, TicketDialog  # noqa: E402
 from util import DropZone, run_job  # noqa: E402
@@ -953,6 +953,9 @@ class SettingsLook(QWidget):
         lay.addLayout(fetch_row)
         lay.addWidget(util.button("Custom hidden signals list",
                                   lambda: HiddenSignalsDialog(self).exec(),
+                                  height=26))
+        lay.addWidget(util.button("Paddle Timecheck",
+                                  lambda: PaddleTimecheckDialog(self).exec(),
                                   height=26))
 
         self.hide_divide_refunds = QCheckBox("Hide Divide Refunds")

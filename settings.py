@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QLabel,
+    QPlainTextEdit,
     QRadioButton,
     QDialog,
     QHBoxLayout,
@@ -38,7 +39,7 @@ import extension_bridge  # noqa: E402
 import theme  # noqa: E402
 import util  # noqa: E402
 from app_info import CREDITS, VERSION  # noqa: E402
-from util import Page, bold, button, label, make_header, run_job  # noqa: E402
+from util import ImagePicker, Page, bold, button, label, make_header, run_job  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -374,6 +375,102 @@ class LocationsPanel(QWidget):
                 self.update_tables()
 
 
+class PaddleTimecheckDialog(QDialog):
+    """Drop screenshots and see what PaddleOCR reads for the game-ID timestamp."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Paddle Timecheck")
+        self.resize(520, 520)
+        self._busy = False
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(8)
+        lay.addWidget(label(
+            "Drop game screenshots here. Shows raw OCR text and the timestamp Ticket Factory would use.",
+            "small", wrap=True,
+        ))
+        self.picker = ImagePicker(zone_height=90, box_height=70)
+        lay.addWidget(self.picker)
+
+        row = QHBoxLayout()
+        self.run_btn = button("Run check", self._run, width=120, height=32)
+        self.clear_btn = button("Clear", self._clear, "secondary", 90, 32)
+        row.addWidget(self.run_btn)
+        row.addWidget(self.clear_btn)
+        row.addStretch(1)
+        lay.addLayout(row)
+
+        self.out = QPlainTextEdit()
+        self.out.setReadOnly(True)
+        self.out.setPlaceholderText("Results appear here…")
+        lay.addWidget(self.out, 1)
+
+        # Auto-run when images are dropped / browsed.
+        self.picker.zone.files_dropped.connect(lambda _paths: QTimer.singleShot(0, self._run))
+        # browse() calls add_paths; hook after refresh via timer when paths change on click.
+        _orig_add = self.picker.add_paths
+
+        def _add_and_maybe_run(paths):
+            before = len(self.picker.paths)
+            _orig_add(paths)
+            if len(self.picker.paths) > before:
+                QTimer.singleShot(0, self._run)
+
+        self.picker.add_paths = _add_and_maybe_run  # type: ignore[method-assign]
+
+    def _clear(self) -> None:
+        self.picker.clear()
+        self.out.clear()
+
+    def _run(self) -> None:
+        if self._busy:
+            return
+        paths = list(self.picker.paths)
+        if not paths:
+            util.warning(self, "Paddle Timecheck", "Add at least one image first.")
+            return
+        self._busy = True
+        self.run_btn.setEnabled(False)
+        self.out.setPlainText("Running PaddleOCR…")
+
+        def work():
+            import ImageRecognition as ir
+            return [ir.inspect(p) for p in paths]
+
+        def done(rows):
+            self._busy = False
+            self.run_btn.setEnabled(True)
+            blocks = []
+            for info in rows or []:
+                name = Path(info.get("path") or "").name
+                err = info.get("error")
+                if err:
+                    blocks.append(f"=== {name} ===\nERROR: {err}\n")
+                    continue
+                raw = (info.get("raw_text") or "").strip() or "(no text)"
+                id_times = ", ".join(info.get("id_times") or []) or "(none)"
+                any_times = ", ".join(info.get("any_times") or []) or "(none)"
+                result = info.get("result") or "(no ID time matched)"
+                blocks.append(
+                    f"=== {name} ===\n"
+                    f"File date: {info.get('file_date')}\n"
+                    f"ID times:  {id_times}\n"
+                    f"Any times: {any_times}\n"
+                    f"Result:    {result}\n"
+                    f"--- raw OCR ---\n{raw}\n"
+                )
+            self.out.setPlainText("\n".join(blocks).rstrip() + "\n")
+
+        def failed(exc):
+            self._busy = False
+            self.run_btn.setEnabled(True)
+            self.out.setPlainText(f"ERROR: {exc}")
+
+        run_job(work, done, failed)
+
+
 class HiddenSignalsDialog(QDialog):
     """Choose signal names to hide when the Signals filter is enabled."""
 
@@ -494,6 +591,8 @@ class SettingsPage(Page):
         lay.addSpacing(16)
         lay.addWidget(button("Custom hidden signals list", self._open_hidden_signals, width=220),
                       0, Qt.AlignmentFlag.AlignLeft)
+        lay.addWidget(button("Paddle Timecheck", self._open_paddle_timecheck, width=220),
+                      0, Qt.AlignmentFlag.AlignLeft)
 
         lay.addSpacing(12)
         self.hide_divide_refunds = QCheckBox("Hide Divide Refunds")
@@ -556,6 +655,9 @@ class SettingsPage(Page):
 
     def _open_hidden_signals(self) -> None:
         HiddenSignalsDialog(self).exec()
+
+    def _open_paddle_timecheck(self) -> None:
+        PaddleTimecheckDialog(self).exec()
 
     def _set_table_fetch_mode(self, mode: str) -> None:
         backend.save_table_fetch_mode(mode)
