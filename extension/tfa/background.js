@@ -47,10 +47,99 @@ function writeSignalList(list) {
   });
 }
 
-function tableSignalKey(signal) {
-  const number = String((signal && signal.number) || "").trim();
-  const name = String((signal && signal.name) || "").trim().toUpperCase();
-  return number && name && name !== "UNKNOWN" ? `${number}|${name}` : "";
+/* -------- Cross-frame ticket cache (WS in frame A, TAKE in frame B) -------- */
+const TICKET_CACHE_KEY = "tfaTicketCache";
+const TICKET_CACHE_MAX = 150;
+const TICKET_CACHE_TTL_MS = 30 * 60 * 1000;
+/** @type {Map<string, object>} */
+const ticketCacheMemory = new Map();
+
+function readTicketCacheStore() {
+  return new Promise((resolve) => {
+    const done = (result) => {
+      const raw = result && result[TICKET_CACHE_KEY];
+      resolve(raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {});
+    };
+    try {
+      if (chrome.storage.session) {
+        chrome.storage.session.get([TICKET_CACHE_KEY], (result) => {
+          if (chrome.runtime.lastError) {
+            browser.storage.local.get([TICKET_CACHE_KEY], done);
+            return;
+          }
+          done(result || {});
+        });
+        return;
+      }
+    } catch (e) {
+      /* fall through */
+    }
+    browser.storage.local.get([TICKET_CACHE_KEY], done);
+  });
+}
+
+function writeTicketCacheStore(map) {
+  return new Promise((resolve) => {
+    const payload = { [TICKET_CACHE_KEY]: map };
+    const finish = () => resolve();
+    try {
+      if (chrome.storage.session) {
+        chrome.storage.session.set(payload, () => {
+          if (chrome.runtime.lastError) {
+            browser.storage.local.set(payload, finish);
+            return;
+          }
+          finish();
+        });
+        return;
+      }
+    } catch (e) {
+      /* fall through */
+    }
+    browser.storage.local.set(payload, finish);
+  });
+}
+
+function pruneTicketCacheMap(map) {
+  const now = Date.now();
+  const entries = Object.entries(map || {}).filter(([tid, entry]) => {
+    if (!tid || !entry) return false;
+    const at = Number(entry.cachedAt) || 0;
+    return now - at < TICKET_CACHE_TTL_MS;
+  });
+  entries.sort((a, b) => (Number(b[1].cachedAt) || 0) - (Number(a[1].cachedAt) || 0));
+  const next = {};
+  for (const [tid, entry] of entries.slice(0, TICKET_CACHE_MAX)) next[tid] = entry;
+  return next;
+}
+
+async function upsertTicketCache(entry) {
+  if (!entry || !entry.ticketId) return null;
+  const tid = String(entry.ticketId);
+  const prev = ticketCacheMemory.get(tid) || {};
+  const merged = {
+    ...prev,
+    ...entry,
+    ticketId: tid,
+    cachedAt: Date.now(),
+  };
+  ticketCacheMemory.set(tid, merged);
+  const store = pruneTicketCacheMap({
+    ...(await readTicketCacheStore()),
+    [tid]: merged,
+  });
+  await writeTicketCacheStore(store);
+  return merged;
+}
+
+async function lookupTicketCache(ticketId) {
+  const tid = String(ticketId || "");
+  if (!tid) return null;
+  if (ticketCacheMemory.has(tid)) return ticketCacheMemory.get(tid);
+  const store = await readTicketCacheStore();
+  const hit = store[tid] || null;
+  if (hit) ticketCacheMemory.set(tid, hit);
+  return hit;
 }
 
 function upsertSignal(signal, updateOnly = false) {
@@ -61,37 +150,40 @@ function upsertSignal(signal, updateOnly = false) {
     const id = String(signal.id);
     const list = await readSignalList();
     const ticket = String(signal.ticketId || "");
+    // Match ONLY by signal id or ticket id. Never by table/name/game —
+    // unrelated tickets (different type, far apart in time) were getting
+    // merged or rejected as false duplicates.
     let index = list.findIndex((item) => item && String(item.id) === id);
     if (index < 0 && ticket) {
       index = list.findIndex((item) => item && String(item.ticketId || "") === ticket);
     }
-    const sameIdentity = index >= 0;
-    if (index < 0 && !updateOnly) {
-      const key = tableSignalKey(signal);
-      if (key) index = list.findIndex((item) => tableSignalKey(item) === key);
-    }
     if (index < 0 && updateOnly) return { id, added: false, missing: true };
     if (index >= 0) {
       const previous = list[index];
+      const sameIdentity = String(previous.id) === id ||
+        (ticket && String(previous.ticketId || "") === ticket);
+      // Id collision with a different live ticket — keep both.
+      if (!sameIdentity && (ticket || previous.ticketId)) {
+        await writeSignalList([...list, { ...signal, id }]);
+        console.log("[TFA] signal added (id collision, distinct ticket):", id,
+          signal.name || "", signal.number || "");
+        return { id, added: true };
+      }
       const merged = { ...previous };
-      const sameGame = previous.gameId && signal.gameId &&
-        String(previous.gameId) === String(signal.gameId);
-      if (!sameIdentity && !sameGame) return { id: String(previous.id), added: false };
-      // Only an identical record/ticket may correct existing values. An older
-      // same-table/name record must never acquire a different ticket's game ID.
-      for (const field of ["number", "time", "gameId", "ticketId", "assigneeId"]) {
+      for (const field of ["number", "time", "gameId", "ticketId", "assigneeId", "name"]) {
         if (signal[field] && (!previous[field] || (sameIdentity && field === "gameId"))) {
           merged[field] = signal[field];
         }
       }
       if (Object.keys(merged).some((key) => merged[key] !== previous[key])) {
         const next = list.slice();
-        next[index] = merged;
+        next[index] = { ...merged, id: String(previous.id) };
         await writeSignalList(next);
       }
       return { id: String(previous.id), added: false };
     }
     await writeSignalList([...list, { ...signal, id }]);
+    console.log("[TFA] signal added:", id, signal.name || "", signal.number || "");
     return { id, added: true };
   });
 }
@@ -100,8 +192,17 @@ function removeStoredSignals(ids) {
   const removeSet = ids === null ? null : new Set(ids.map(String));
   return mutateSignals(async () => {
     const list = await readSignalList();
+    const removed = removeSet === null
+      ? list.slice()
+      : list.filter((item) => item && removeSet.has(String(item.id)));
     const next = removeSet === null ? [] : list.filter((item) => item && !removeSet.has(String(item.id)));
-    if (next.length !== list.length) await writeSignalList(next);
+    if (next.length !== list.length) {
+      await writeSignalList(next);
+      console.log(
+        "[TFA] user removed signal(s) from popup:",
+        removed.map((s) => `#${s.number || "—"} ${s.name || "?"} [${String(s.id || "").slice(0, 12)}]`).join(", ")
+      );
+    }
   });
 }
 
@@ -477,6 +578,20 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.type === "tfSyncAll") {
     pushAllSignals()
       .then(() => sendResponse({ ok: true }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (message.type === "upsertTicketCache") {
+    upsertTicketCache(message.entry)
+      .then((entry) => sendResponse({ ok: true, entry }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  if (message.type === "lookupTicketCache") {
+    lookupTicketCache(message.ticketId)
+      .then((entry) => sendResponse({ ok: true, entry: entry || null }))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;
   }

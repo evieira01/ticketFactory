@@ -715,10 +715,21 @@ def _restyle_payouts(page: PayoutsPage) -> None:
     form.addRow(page.ts2_label, page.ts2_entry)
     form.addRow(_lab("SSS full name"), page.name_entry)
     reason_lb = _lab("Reason for refund")
-    form.addRow(reason_lb, page.reason)
+    reason_lb.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+    reason_label_col = QWidget()
+    reason_label_lay = QVBoxLayout(reason_label_col)
+    reason_label_lay.setContentsMargins(0, 0, 0, 0)
+    reason_label_lay.setSpacing(4)
+    reason_label_lay.addWidget(reason_lb, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+    if getattr(page, "reason_history_btn", None) is not None:
+        page.reason_history_btn.setParent(reason_label_col)
+        reason_label_lay.addWidget(
+            page.reason_history_btn, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop
+        )
+    reason_label_lay.addStretch(1)
+    form.addRow(reason_label_col, page.reason)
     # Tall field: pin label to the top of the row
     form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    reason_lb.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
     lay.addLayout(form)
 
     rel_lb = _muted(QLabel("Related to"))

@@ -101,6 +101,29 @@ def is_blackjack(game_type: str) -> bool:
     return "blackjack" in _norm(game_type)
 
 
+def history_bucket(game_type: Optional[str]) -> str:
+    """Stable key for per-game-type description history (Game / Signals)."""
+    if not game_type:
+        return "other"
+    raw = str(game_type).strip()
+    gt = _norm(raw)
+    if not gt or gt in _PLACEHOLDER_GAME_TYPES or (gt.startswith("(") and gt.endswith(")")):
+        return "other"
+    if is_blackjack(raw):
+        return "blackjack"
+    if is_pachinko(raw):
+        return "pachinko"
+    if is_bacbo(raw):
+        return "bacbo"
+    if is_ball_game(raw):
+        return "ball_game"
+    if is_lightning_roulette(raw):
+        return "lightning_roulette"
+    if is_roulette(raw):
+        return "roulette"
+    return "other"
+
+
 def choices(game_type: str, roulette_variant: Optional[str] = None) -> list[str]:
     """Issue-type dropdown values for a tables.csv Game Type.
 

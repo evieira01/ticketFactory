@@ -12,8 +12,8 @@ from typing import Callable, Iterable, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PyQt6.QtCore import QObject, QPointF, QRectF, QRunnable, Qt, QThreadPool, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPainter, QPalette
+from PyQt6.QtCore import QObject, QPointF, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -32,6 +33,7 @@ from PyQt6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -333,6 +335,120 @@ def label(text: str = "", name: Optional[str] = None, wrap: bool = False,
 
 def bold(text: str, align: Optional[Qt.AlignmentFlag] = None) -> QLabel:
     return label(text, "bold", align=align)
+
+
+def note_description_used(
+    text: str,
+    section: str = "game",
+    game_type: str | None = None,
+) -> None:
+    """Record a submitted description in that section's last-3 MRU list."""
+    import backend
+
+    backend.remember_recent_description(text, section=section, game_type=game_type)
+
+
+def _description_history_icon(size: int = 16, color: Optional[str] = None) -> QIcon:
+    """Paint a simple clock icon (works without special fonts)."""
+    px = max(14, int(size))
+    pm = QPixmap(px, px)
+    pm.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    ink = QColor(color or theme.TEXT)
+    pen = QPen(ink, max(1.4, px * 0.1))
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    margin = px * 0.12
+    face = QRectF(margin, margin, px - 2 * margin, px - 2 * margin)
+    painter.drawEllipse(face)
+    cx, cy = face.center().x(), face.center().y()
+    # Hour hand (up-right) and minute hand (up)
+    painter.drawLine(QPointF(cx, cy), QPointF(cx + px * 0.18, cy - px * 0.12))
+    painter.drawLine(QPointF(cx, cy), QPointF(cx, cy - px * 0.28))
+    painter.end()
+    return QIcon(pm)
+
+
+def make_description_history_button(
+    editor: QPlainTextEdit,
+    section: str = "game",
+    game_type_getter: Optional[Callable[[], str]] = None,
+) -> QToolButton:
+    """Dropdown of the last 3 descriptions for ``section``; click pastes into ``editor``."""
+    btn = QToolButton()
+    btn.setObjectName("descHistoryBtn")
+    btn.setText("")
+    btn.setIcon(_description_history_icon(16))
+    btn.setIconSize(QSize(16, 16))
+    btn.setToolTip("Recent descriptions")
+    btn.setAutoRaise(True)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+    btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+    btn.setFixedSize(28, 24)
+    menu = QMenu(btn)
+    btn.setMenu(menu)
+    history_section = section
+
+    def rebuild() -> None:
+        menu.clear()
+        import backend
+
+        game_type = None
+        if game_type_getter is not None:
+            try:
+                game_type = game_type_getter()
+            except Exception:  # noqa: BLE001
+                game_type = None
+        items = backend.load_recent_descriptions(history_section, game_type=game_type)
+        if not items:
+            empty = menu.addAction("No recent descriptions")
+            empty.setEnabled(False)
+            return
+        for text in items:
+            preview = " ".join(str(text).split())
+            if len(preview) > 72:
+                preview = preview[:69] + "…"
+            act = menu.addAction(preview)
+            act.setToolTip(str(text))
+            act.setData(str(text))
+
+    def apply_action(action) -> None:
+        text = action.data()
+        if not text:
+            return
+        editor.setPlainText(str(text))
+        editor.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    menu.aboutToShow.connect(rebuild)
+    menu.triggered.connect(apply_action)
+    return btn
+
+
+def make_description_heading(
+    title: str,
+    editor: QPlainTextEdit,
+    *,
+    section: str = "game",
+    game_type_getter: Optional[Callable[[], str]] = None,
+    use_bold: bool = True,
+) -> tuple[QWidget, QToolButton]:
+    """Label + recent-descriptions button on one row."""
+    row = QWidget()
+    lay = QHBoxLayout(row)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(6)
+    lab = bold(title) if use_bold else label(title)
+    lay.addWidget(lab, 0, Qt.AlignmentFlag.AlignVCenter)
+    lay.addStretch(1)
+    btn = make_description_history_button(
+        editor, section=section, game_type_getter=game_type_getter
+    )
+    lay.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
+    return row, btn
 
 
 class RoundedButton(QPushButton):
@@ -920,14 +1036,25 @@ class SensorZones(QWidget):
             lay.addWidget(row)
             self._groups[key] = group
             self._rows[key] = row
-        self._description_label = QLabel("Description")
         self._description = QPlainTextEdit()
         self._description.setPlaceholderText("Enter a description")
         self._description.setFixedHeight(75)
-        lay.addWidget(self._description_label)
+        self._history_game_type = ""
+        self._description_header, self._description_history_btn = make_description_heading(
+            "Description",
+            self._description,
+            section="game",
+            game_type_getter=lambda: self._history_game_type,
+            use_bold=False,
+        )
+        lay.addWidget(self._description_header)
         lay.addWidget(self._description)
         self._issue = ""
         self.set_issue("")
+
+    def set_history_game_type(self, game_type: str) -> None:
+        """Which Game/Signals history bucket the clock menu should use."""
+        self._history_game_type = str(game_type or "")
 
     def description(self):
         import backend
@@ -963,8 +1090,9 @@ class SensorZones(QWidget):
         self.setVisible(sensor and mode != "none")
         self._rows["TOP"].setVisible(sensor and mode == "zones" and issue != "Sensor malfunction BOTTOM")
         self._rows["BOTTOM"].setVisible(sensor and mode == "zones")
-        self._description_label.setVisible(sensor and mode == "description")
-        self._description.setVisible(sensor and mode == "description")
+        show_desc = sensor and mode == "description"
+        self._description_header.setVisible(show_desc)
+        self._description.setVisible(show_desc)
 
 
 # ------------------ creating overlay (ref-counted) ------------------ #

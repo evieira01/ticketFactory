@@ -225,8 +225,15 @@ function saveSignal(data, source) {
   const updateOnly = existingId && /^(?:sos-|extra-|sig-)/.test(String(data.id));
   if (existingId && !updateOnly) return;
   const dupKey = tableSignalKey(data.number, data.name);
-  if (!updateOnly && dupKey && savedTableSignals.has(dupKey)) {
-    log("Duplicate skipped (same table + same signal):", dupKey, data.id, source || "");
+  const ticket = data.ticketId ? String(data.ticketId) : "";
+  // Same table + same signal name is only a duplicate when we cannot tell tickets
+  // apart (no ticketId) or this ticket was already captured.
+  if (!updateOnly && ticket && savedTicketIds.has(ticket)) {
+    log("Duplicate skipped (same ticket already saved):", ticket, data.id, source || "");
+    return;
+  }
+  if (!updateOnly && !ticket && dupKey && savedTableSignals.has(dupKey)) {
+    log("Duplicate skipped (same table + same signal, no ticket id):", dupKey, data.id, source || "");
     return;
   }
 
@@ -438,8 +445,12 @@ function findSignalContainer(startEl) {
 function entryAlreadySaved(entry) {
   if (!entry) return true;
   if (entry.ticketId && savedTicketIds.has(String(entry.ticketId))) return true;
-  const key = tableSignalKey(entry.number, entry.name);
-  if (key && savedTableSignals.has(key)) return true;
+  // Only treat table+name as "already saved" when we have no ticket id to
+  // distinguish two real events (e.g. two GAME_LOCKED on the same table).
+  if (!entry.ticketId) {
+    const key = tableSignalKey(entry.number, entry.name);
+    if (key && savedTableSignals.has(key)) return true;
+  }
   return false;
 }
 
@@ -571,22 +582,71 @@ function armPendingTake(meta) {
       tid,
       setTimeout(() => {
         if (pendingTakesByTicket.get(tid) === armed) {
-          warn("Pending TAKE expired without gameId from WS", armed);
           pendingTakesByTicket.delete(tid);
+          // Don't let the signal vanish — save what we have even without gameId.
+          const stub = {
+            ticketId: tid,
+            number: armed.number || null,
+            name: armed.name || "Unknown",
+          };
+          if (!entryAlreadySaved(stub)) {
+            warn("Pending TAKE expired without gameId — saving stub so it is not lost", armed);
+            saveSignal({
+              id: armed.capturedSignalId || signalId(tid, "", stub.number, stub.name),
+              gameId: "",
+              name: stub.name,
+              number: stub.number,
+              time: armed.time || "",
+              ticketId: tid,
+              capturedAt: new Date().toISOString(),
+            }, "TAKE-expired-stub");
+          } else {
+            warn("Pending TAKE expired without gameId (already saved)", armed);
+          }
         }
         pendingTakeTimers.delete(tid);
-      }, 15000)
+      }, 45000)
     );
+    // Another frame may already have ticket.created — retry shared cache a few times.
+    let tries = 0;
+    const retryShared = () => {
+      if (dead || pendingTakesByTicket.get(tid) !== armed) return;
+      lookupSharedTicket(tid, (shared) => {
+        if (dead || pendingTakesByTicket.get(tid) !== armed) return;
+        if (shared && shared.gameId) {
+          const merged = mergeSharedTicket(shared);
+          if (merged && completeTakeFromEntry(merged, armed, "TAKE+shared-cache-retry")) return;
+        }
+        tries += 1;
+        if (tries < 8) setTimeout(retryShared, 500 * tries);
+      });
+    };
+    setTimeout(retryShared, 200);
     return;
   }
   pendingTakesFallback.push(armed);
   setTimeout(() => {
     const i = pendingTakesFallback.indexOf(armed);
     if (i >= 0) {
-      warn("Pending TAKE expired without gameId from WS", armed);
       pendingTakesFallback.splice(i, 1);
+      const stub = {
+        ticketId: "",
+        number: armed.number || null,
+        name: armed.name || "Unknown",
+      };
+      if (!entryAlreadySaved(stub)) {
+        warn("Pending TAKE (no ticketId) expired — saving stub so it is not lost", armed);
+        saveSignal({
+          id: armed.capturedSignalId || signalId("", "", stub.number, stub.name),
+          gameId: "",
+          name: stub.name,
+          number: stub.number,
+          time: armed.time || "",
+          capturedAt: new Date().toISOString(),
+        }, "TAKE-expired-stub");
+      }
     }
-  }, 15000);
+  }, 45000);
 }
 
 function findPendingForEntry(entry, signalName) {
@@ -611,6 +671,85 @@ function findPendingForEntry(entry, signalName) {
     if (nameOk && (pending.number == null || entry.number == null)) uncertain.push(pending);
   }
   return uncertain.length === 1 ? uncertain[0] : null;
+}
+
+function publishTicketToSharedCache(entry) {
+  if (!entry || !entry.ticketId || !extensionAlive()) return;
+  try {
+    chrome.runtime.sendMessage({ type: "upsertTicketCache", entry: {
+      ticketId: String(entry.ticketId),
+      gameId: entry.gameId || "",
+      explicitGameId: entry.explicitGameId || "",
+      name: entry.name || "Unknown",
+      number: entry.number != null ? String(entry.number) : null,
+      signalId: entry.signalId || "",
+      createdAt: entry.createdAt || "",
+      assignedAt: entry.assignedAt || "",
+      assignedToMe: Boolean(entry.assignedToMe),
+      assigneeIds: Array.isArray(entry.assigneeIds) ? entry.assigneeIds : [],
+    } }, () => { void chrome.runtime.lastError; });
+  } catch (e) {
+    /* context gone */
+  }
+}
+
+function lookupSharedTicket(ticketId, cb) {
+  if (!ticketId || !extensionAlive()) {
+    try { cb(null); } catch (e) { /* ignore */ }
+    return;
+  }
+  try {
+    chrome.runtime.sendMessage({ type: "lookupTicketCache", ticketId: String(ticketId) }, (result) => {
+      if (chrome.runtime.lastError || !result || !result.ok) {
+        try { cb(null); } catch (e) { /* ignore */ }
+        return;
+      }
+      try { cb(result.entry || null); } catch (e) { /* ignore */ }
+    });
+  } catch (e) {
+    try { cb(null); } catch (err) { /* ignore */ }
+  }
+}
+
+function mergeSharedTicket(entry) {
+  if (!entry || !entry.ticketId) return null;
+  const tid = String(entry.ticketId);
+  const prev = ticketsById.get(tid) || {};
+  const merged = {
+    ...prev,
+    ...entry,
+    ticketId: tid,
+    gameId: entry.gameId || prev.gameId || "",
+    name: entry.name || prev.name || "Unknown",
+    number: entry.number != null ? String(entry.number) : (prev.number || null),
+  };
+  ticketsById.set(tid, merged);
+  return merged;
+}
+
+function finishTakeAfterCacheMiss(meta, signalDiv) {
+  // Fallback: scrape DOM if the WS cache missed this ticket (late inject / missed hook)
+  const data = captureSignalFromDom(signalDiv);
+  if (data) {
+    if (meta.ticketId) data.ticketId = meta.ticketId;
+    data.id = signalId(data.ticketId, data.gameId, data.number, data.name);
+    if (hasSeenGameId(data.gameId)) {
+      // A nearby card can expose another signal's game ID. Keep the signal,
+      // but wait for matching websocket metadata before using that ID.
+      data.gameId = "";
+      log("DOM game ID may belong to another signal — waiting for ticket metadata", meta);
+      saveSignal(data, "TAKE-dom-pending");
+      armPendingTake({ ...meta, capturedSignalId: data.id });
+      return;
+    }
+    log("TAKE click captured from DOM:", data);
+    saveSignal(data, "TAKE-dom");
+    return;
+  }
+
+  // Last resort: wait for ticket.created / assigned (this frame or another via shared cache)
+  warn("No ticket.created cache yet — armed TAKE, waiting for WS/shared cache", meta);
+  armPendingTake(meta);
 }
 
 function handleTakeButton(btn) {
@@ -638,34 +777,31 @@ function handleTakeButton(btn) {
     return;
   }
 
-  // Primary: ticket.created already carried attributes.gameId
+  // Primary: ticket.created already in this frame
   const cached = findCachedTicketForTake(meta);
   if (cached && completeTakeFromEntry(cached, meta, "TAKE+ticket.created")) {
     return;
   }
 
-  // Fallback: scrape DOM if the WS cache missed this ticket (late inject / missed hook)
-  const data = captureSignalFromDom(signalDiv);
-  if (data) {
-    if (meta.ticketId) data.ticketId = meta.ticketId;
-    data.id = signalId(data.ticketId, data.gameId, data.number, data.name);
-    if (hasSeenGameId(data.gameId)) {
-      // A nearby card can expose another signal's game ID. Keep the signal,
-      // but wait for matching websocket metadata before using that ID.
-      data.gameId = "";
-      log("DOM game ID may belong to another signal — waiting for ticket metadata", meta);
-      saveSignal(data, "TAKE-dom-pending");
-      armPendingTake({ ...meta, capturedSignalId: data.id });
-      return;
-    }
-    log("TAKE click captured from DOM:", data);
-    saveSignal(data, "TAKE-dom");
+  // Cross-frame: WS often lands in a different iframe than the TAKE button.
+  // Without a shared cache those TAKEs armed, timed out, and vanished —
+  // for any signal type, even minutes apart.
+  if (meta.ticketId) {
+    lookupSharedTicket(meta.ticketId, (shared) => {
+      if (dead) return;
+      if (shared) {
+        const merged = mergeSharedTicket(shared);
+        if (merged && merged.gameId && !entryAlreadySaved(merged) &&
+            completeTakeFromEntry(merged, meta, "TAKE+shared-cache")) {
+          return;
+        }
+      }
+      finishTakeAfterCacheMiss(meta, signalDiv);
+    });
     return;
   }
 
-  // Last resort: wait for ticket.created / assigned to land
-  warn("No ticket.created cache yet — armed TAKE, waiting for WS", meta);
-  armPendingTake(meta);
+  finishTakeAfterCacheMiss(meta, signalDiv);
 }
 
 function resolveTakeButton(event) {
@@ -798,6 +934,7 @@ function storeCreated(msg) {
     createdAt: args.createdAt || prev.createdAt || "",
   };
   ticketsById.set(ticketId, entry);
+  publishTicketToSharedCache(entry);
   captureSos(entry);
   if (entry.gameId) {
     log("WS ticket.created cached:", entry.gameId, entry.name, entry.number || "");
@@ -823,16 +960,16 @@ function storeAssigned(msg) {
   const assignedToMe = Boolean(myUserId && assigneeIds.includes(myUserId));
 
   const prev = ticketsById.get(ticketId) || { ticketId };
-  ticketsById.set(ticketId, {
+  const entry = {
     ...prev,
     signalId:
       args.signalId != null ? String(args.signalId) : prev.signalId || "",
     assignedAt: args.assignedAt || prev.assignedAt || "",
     assigneeIds,
     assignedToMe: assignedToMe || prev.assignedToMe || false,
-  });
-
-  const entry = ticketsById.get(ticketId);
+  };
+  ticketsById.set(ticketId, entry);
+  publishTicketToSharedCache(entry);
 
   // Prefer an armed TAKE for this exact ticketId (multi-TAKE safe).
   if (entry && entry.gameId) {
@@ -909,10 +1046,27 @@ safeStorageGet(["profileId", "signals"], (result) => {
   rebuildSavedFromList(result.signals || []);
 });
 
+function onSharedTicketCacheChanged(map) {
+  if (dead || !map || typeof map !== "object") return;
+  for (const entry of Object.values(map)) {
+    if (!entry || !entry.ticketId) continue;
+    const merged = mergeSharedTicket(entry);
+    if (!merged || !merged.gameId) continue;
+    const pending = findPendingForEntry(merged, merged.name);
+    if (pending) completeTakeFromEntry(merged, pending, "TAKE+shared-cache-push");
+    tryFlushTicket(String(merged.ticketId));
+  }
+}
+
 try {
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (dead || area !== "local" || !changes.signals) return;
-    rebuildSavedFromList(changes.signals.newValue || []);
+    if (dead) return;
+    if (area === "local" && changes.signals) {
+      rebuildSavedFromList(changes.signals.newValue || []);
+    }
+    if ((area === "session" || area === "local") && changes.tfaTicketCache) {
+      onSharedTicketCacheChanged(changes.tfaTicketCache.newValue || {});
+    }
   });
 } catch (e) {
   /* context may be gone */

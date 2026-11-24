@@ -188,6 +188,16 @@ class SignalsPage(Page):
         except Exception:  # noqa: BLE001
             logger.exception("Archive purge failed")
         try:
+            purged_inbox = extension_bridge.purge_old_inbox_signals()
+            if purged_inbox:
+                logger.info(
+                    "Startup inbox purge removed %s signal file(s) older than %s days",
+                    purged_inbox,
+                    extension_bridge.INBOX_SIGNAL_KEEP_DAYS,
+                )
+        except Exception:  # noqa: BLE001
+            logger.exception("Inbox signal purge failed")
+        try:
             restored = extension_bridge.load_active_signals()
             if restored:
                 self.signals[:] = restored
@@ -374,14 +384,23 @@ class SignalsPage(Page):
         if self._selected_id in id_set:
             self._selected_id = None
         self.refresh_list()
-        logger.info("Archived day %s (%s signal(s))", label, len(ids))
+        logger.info(
+            "User archived day %s (%s signal(s)): %s",
+            label,
+            len(ids),
+            ", ".join(
+                f"#{(s.get('number') or '—')} {(s.get('name') or '?')} [{str(s.get('id') or '')[:12]}]"
+                for s in matches if str(s.get("id") or "").strip()
+            ),
+        )
 
     def clear_all(self) -> None:
         """Move every active signal into the archive (kept 3 days) and sync the extension popup."""
         if not self.signals:
             return
+        snapshot = list(self.signals)
         ids = []
-        for sig in list(self.signals):
+        for sig in snapshot:
             sid = str(sig.get("id") or "").strip()
             if not sid:
                 continue
@@ -393,10 +412,18 @@ class SignalsPage(Page):
         self.signals[:] = []
         self._selected_id = None
         self.refresh_list()
-        logger.info("Cleared %s signal(s) into archive (TFA sync queued)", len(ids))
+        logger.info(
+            "User cleared %s signal(s) into archive: %s",
+            len(ids),
+            ", ".join(
+                f"#{(s.get('number') or '—')} {(s.get('name') or '?')} [{str(s.get('id') or '')[:12]}]"
+                for s in snapshot if str(s.get("id") or "").strip()
+            ),
+        )
 
     def dismiss_sos(self, signal_id: str) -> None:
         """Remove this SOS locally without putting it in the archive."""
+        sig = next((s for s in self.signals if str(s.get("id")) == signal_id), None)
         try:
             extension_bridge.dismiss_sos(signal_id)
             extension_bridge.delete_signal_files(signal_id)
@@ -409,6 +436,12 @@ class SignalsPage(Page):
         if self._selected_id == signal_id:
             self._selected_id = None
         self.refresh_list(preserve_scroll=True)
+        logger.info(
+            "User deleted SOS signal (not archived): table=%s name=%s id=%s",
+            (sig or {}).get("number"),
+            (sig or {}).get("name"),
+            signal_id,
+        )
 
     def archive_one_by_id(self, signal_id: str) -> None:
         sid = str(signal_id or "").strip()
@@ -431,7 +464,14 @@ class SignalsPage(Page):
         if self._selected_id == sid:
             self._selected_id = None
         self.refresh_list(preserve_scroll=preserve_scroll)
-        logger.info("Archived signal from Signals list: id=%s", sid)
+        logger.info(
+            "User archived signal: table=%s name=%s id=%s gameId=%s ticketId=%s",
+            sig.get("number"),
+            sig.get("name"),
+            sid,
+            sig.get("gameId") or "",
+            sig.get("ticketId") or "",
+        )
 
     def _emit_apply_to_payout(self) -> None:
         sig = self._selected_signal()
@@ -704,10 +744,16 @@ class ArchiveDialog(QDialog):
             danger=True,
         ):
             return
+        entry = next((e for e in extension_bridge.list_archive() if str(e.get("id")) == sid), None)
         if extension_bridge.delete_from_archive(sid):
             extension_bridge.queue_extension_removal(sid)
             self._refresh()
-            logger.info("Deleted archived signal: id=%s", sid)
+            logger.info(
+                "User permanently deleted archived signal: table=%s name=%s id=%s",
+                (entry or {}).get("number"),
+                (entry or {}).get("name"),
+                sid,
+            )
 
 
 # ====================================================================== #
@@ -850,6 +896,7 @@ class TicketDialog(Page):
 
     def _issue_changed(self, *_args) -> None:
         issue = self.issue_combo.currentText()
+        self.zones.set_history_game_type(self._game_type())
         self.zones.set_issue(issue)
         self.ball_frame.setVisible(issue == "Ball fell back into the bulb")
         self.undo_cb.setVisible(issue == "Balls not floating")
@@ -863,6 +910,7 @@ class TicketDialog(Page):
         self.issue_combo.addItems(values)
         self.issue_combo.setCurrentText(current if current in values else values[0])
         self.issue_combo.blockSignals(False)
+        self._issue_changed(self.issue_combo.currentText())
         self._issue_changed()
 
     # ---------------- load ---------------- #
@@ -983,9 +1031,15 @@ class TicketDialog(Page):
         if description is None:
             util.error(self, "Ticket", "Select the required sensor zones.")
             return
+        typed_description = (
+            description
+            if backend.load_pachinko_description_mode() == "description" and description.strip()
+            else ""
+        )
         if issue_type == "ball_fell_into_bulb" and self.ball_resolution.currentText() == "Resolved":
             issue_type = "ball_fell_into_bulb_resolved"
             description = "Game resumed as the ball was still in the tube."
+            typed_description = ""
 
         timestamp = extension_bridge.format_payout_timestamp(sig) or str(sig.get("time") or "")
         logger.info("Signal ticket create: table=%s game_type=%s game_id=%s issue=%s downtime=%s",
@@ -1002,6 +1056,12 @@ class TicketDialog(Page):
         def finish(rc):
             try:
                 if rc == 0:
+                    if typed_description:
+                        util.note_description_used(
+                            typed_description,
+                            section="game",
+                            game_type=game_type,
+                        )
                     # GAT already opened on signal double-click — don't open again here.
                     util.play_sound()
                     util.show_tickets_created_popup()

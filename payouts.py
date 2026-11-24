@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
+    QSizePolicy,
     QCheckBox,
     QDialog,
     QFileDialog,
@@ -283,9 +284,23 @@ class PayoutsPage(Page):
         self.name_entry = QLineEdit()
         lay.addWidget(self.name_entry)
 
-        lay.addWidget(bold("Reason for refund:"))
         self.reason = QPlainTextEdit()
         self.reason.setFixedHeight(80)
+        # Classic: same line as the label, icon flush right (above the text box edge).
+        self.reason_header = QWidget()
+        reason_head = QHBoxLayout(self.reason_header)
+        reason_head.setContentsMargins(0, 0, 0, 0)
+        reason_head.setSpacing(6)
+        reason_head.addWidget(bold("Reason for refund:"), 0, Qt.AlignmentFlag.AlignVCenter)
+        reason_head.addStretch(1)
+        self.reason_history_btn = util.make_description_history_button(
+            self.reason, section="payouts"
+        )
+        self.reason_history_btn.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+        reason_head.addWidget(self.reason_history_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(self.reason_header)
         lay.addWidget(self.reason)
 
         lay.addWidget(bold("Related to"))
@@ -719,6 +734,9 @@ class PayoutsPage(Page):
             return
         if attempted > 0 and created == attempted:
             util.play_sound()
+            reason_text = self.reason.toPlainText().strip()
+            if reason_text:
+                util.note_description_used(reason_text, section="payouts")
             self.clear_form_after_success()
             util.show_tickets_created_popup()
             logger.info("Payout flow completed successfully — created %s/%s", created, attempted)

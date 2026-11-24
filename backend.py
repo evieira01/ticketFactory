@@ -1902,6 +1902,156 @@ def save_pachinko_description_mode(mode: str) -> None:
     _write_payout_preferences_merged({"pachinko_description_mode": mode})
 
 
+RECENT_DESCRIPTIONS_MAX = 3
+# Flat sections: maintenance / payouts. Game/Signals use nested per-game-type buckets.
+DESCRIPTION_HISTORY_SECTIONS = ("game", "maintenance", "payouts")
+DESCRIPTION_HISTORY_FLAT_SECTIONS = ("maintenance", "payouts")
+
+
+def description_history_path() -> Path:
+    """Separate from preferences.txt — recent description MRU only."""
+    return factory_root_dir() / "description_history.txt"
+
+
+def _normalize_description_section(section: str) -> str:
+    key = str(section or "").strip().lower()
+    if key in ("signal", "signals", "ticket"):
+        return "game"
+    if key in ("downtime", "t3"):
+        return "maintenance"
+    if key in ("payout", "refund", "reason"):
+        return "payouts"
+    if key in DESCRIPTION_HISTORY_SECTIONS:
+        return key
+    return "game"
+
+
+def _normalize_history_list(raw) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        text = str(item or "").strip()
+        if text and text not in out:
+            out.append(text)
+        if len(out) >= RECENT_DESCRIPTIONS_MAX:
+            break
+    return out
+
+
+def _normalize_game_history(raw) -> dict[str, list[str]]:
+    """Game section: {bucket: [desc, ...]}. Migrate a legacy flat list into pachinko."""
+    import issue_types
+
+    known = {
+        "blackjack", "pachinko", "bacbo", "ball_game", "roulette",
+        "lightning_roulette", "other",
+    }
+    if isinstance(raw, list):
+        legacy = _normalize_history_list(raw)
+        return {"pachinko": legacy} if legacy else {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, list[str]] = {}
+    for key, value in raw.items():
+        bucket = str(key) if str(key) in known else issue_types.history_bucket(str(key))
+        items = _normalize_history_list(value)
+        if not items:
+            continue
+        out[bucket] = _normalize_history_list((out.get(bucket) or []) + items)
+    return out
+
+
+def _read_description_history_file() -> dict:
+    """Load history file. ``game`` is a bucket map; other sections are flat lists."""
+    empty = {"game": {}, "maintenance": [], "payouts": []}
+    path = description_history_path()
+    if not path.is_file():
+        return empty
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError, TypeError) as e:
+        logger.warning("Could not read description history from %s: %s", path, e)
+        return empty
+    if isinstance(data, list):
+        empty["game"] = _normalize_game_history(data)
+        return empty
+    if not isinstance(data, dict):
+        return empty
+    out = {
+        "game": _normalize_game_history(data.get("game")),
+        "maintenance": _normalize_history_list(data.get("maintenance")),
+        "payouts": _normalize_history_list(data.get("payouts")),
+    }
+    # Older single-list format under ``descriptions``
+    if not out["game"] and isinstance(data.get("descriptions"), list):
+        out["game"] = _normalize_game_history(data.get("descriptions"))
+    # Older flat ``game`` list already handled inside _normalize_game_history
+    return out
+
+
+def _write_description_history_file(sections: dict) -> None:
+    root = factory_root_dir()
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        logger.error("Could not create factory directory %s: %s", root, e)
+        return
+    payload = {
+        "game": _normalize_game_history(sections.get("game")),
+        "maintenance": _normalize_history_list(sections.get("maintenance")),
+        "payouts": _normalize_history_list(sections.get("payouts")),
+    }
+    path = description_history_path()
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+    except OSError as e:
+        logger.warning("Could not write description history to %s: %s", path, e)
+
+
+def load_recent_descriptions(section: str = "game", game_type: str | None = None) -> list[str]:
+    """Last descriptions for one section (MRU, max 3). Game/Signals also filter by game type."""
+    import issue_types
+
+    key = _normalize_description_section(section)
+    data = _read_description_history_file()
+    if key in DESCRIPTION_HISTORY_FLAT_SECTIONS:
+        return list(data.get(key) or [])
+    bucket = issue_types.history_bucket(game_type)
+    game_map = data.get("game") or {}
+    if not isinstance(game_map, dict):
+        return _normalize_history_list(game_map)
+    return list(game_map.get(bucket) or [])
+
+
+def remember_recent_description(
+    text: str,
+    section: str = "game",
+    game_type: str | None = None,
+) -> None:
+    """Push a used description to the front of that section / game-type list."""
+    import issue_types
+
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        return
+    key = _normalize_description_section(section)
+    sections = _read_description_history_file()
+    if key in DESCRIPTION_HISTORY_FLAT_SECTIONS:
+        previous = sections.get(key) or []
+        sections[key] = _normalize_history_list([cleaned] + [t for t in previous if t != cleaned])
+    else:
+        bucket = issue_types.history_bucket(game_type)
+        game_map = sections.get("game") if isinstance(sections.get("game"), dict) else {}
+        previous = list(game_map.get(bucket) or [])
+        game_map[bucket] = _normalize_history_list([cleaned] + [t for t in previous if t != cleaned])
+        sections["game"] = game_map
+    _write_description_history_file(sections)
+
+
 def load_signals_preferences():
     """Load Signals display and ticket preferences."""
     data = _read_payout_preferences_raw()

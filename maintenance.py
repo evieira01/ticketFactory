@@ -18,6 +18,8 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -362,7 +364,20 @@ class MaintenancePage(Page):
     # ---------------- tab 2: Downtime ---------------- #
     def _build_downtime(self) -> None:
         tab = QWidget()
-        lay = QVBoxLayout(tab)
+        tab_lay = QVBoxLayout(tab)
+        tab_lay.setContentsMargins(0, 0, 0, 0)
+        tab_lay.setSpacing(0)
+
+        # Scroll when T3 adds the description field (avoids DT Type overlapping it).
+        self.dt_scroll = QScrollArea()
+        self.dt_scroll.setWidgetResizable(True)
+        self.dt_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.dt_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.dt_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.dt_scroll.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+        body = QWidget()
+        lay = QVBoxLayout(body)
         lay.setContentsMargins(20, 12, 20, 8)
         lay.setSpacing(0)
         center = Qt.AlignmentFlag.AlignHCenter
@@ -395,16 +410,7 @@ class MaintenancePage(Page):
         lay.addWidget(self.dt_game_id, 0, center)
         lay.addSpacing(12)
 
-        self.dt_desc_label = bold("Description")
-        self.dt_desc = QPlainTextEdit()
-        self.dt_desc.setFixedSize(300, 80)
-        lay.addWidget(self.dt_desc_label, 0, center)
-        lay.addSpacing(5)
-        lay.addWidget(self.dt_desc, 0, center)
-        lay.addSpacing(12)
-        self.dt_desc_label.hide()
-        self.dt_desc.hide()
-
+        # DT Type first so Description can appear below it without overlapping.
         lay.addWidget(bold("DT Type"), 0, center)
         lay.addSpacing(5)
         self.dt_type = QComboBox()
@@ -412,11 +418,29 @@ class MaintenancePage(Page):
         self.dt_type.setFixedWidth(200)
         self.dt_type.currentTextChanged.connect(self._on_dt_type_change)
         lay.addWidget(self.dt_type, 0, center)
-        lay.addSpacing(16)
+        lay.addSpacing(12)
+
+        self.dt_desc = QPlainTextEdit()
+        self.dt_desc.setFixedSize(300, 80)
+        self.dt_desc.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.dt_desc_header, self.dt_desc_history_btn = util.make_description_heading(
+            "Description", self.dt_desc, section="maintenance"
+        )
+        self.dt_desc_header.setFixedWidth(300)
+        self.dt_desc_label = self.dt_desc_header  # keep old name for visibility toggles
+        lay.addWidget(self.dt_desc_header, 0, center)
+        lay.addSpacing(5)
+        lay.addWidget(self.dt_desc, 0, center)
+        lay.addSpacing(12)
+        self.dt_desc_header.hide()
+        self.dt_desc.hide()
 
         self.dt_btn = button("Create Downtime", self.create_downtime, "bigTall", 200, 45)
         lay.addWidget(self.dt_btn, 0, center)
         lay.addStretch(1)
+
+        self.dt_scroll.setWidget(body)
+        tab_lay.addWidget(self.dt_scroll, 1)
         self._register(self.dt_btn, "Create Downtime")
         self.tabs.addTab(tab, "Downtime")
 
@@ -424,6 +448,14 @@ class MaintenancePage(Page):
         t3 = value == "T3 request"
         self.dt_desc_label.setVisible(t3)
         self.dt_desc.setVisible(t3)
+        # Force scrollbar when T3 adds height; hide it again otherwise.
+        if hasattr(self, "dt_scroll"):
+            policy = (
+                Qt.ScrollBarPolicy.ScrollBarAsNeeded
+                if t3
+                else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            )
+            self.dt_scroll.setVerticalScrollBarPolicy(policy)
         self._request_size()
 
     def create_downtime(self) -> None:
@@ -467,6 +499,8 @@ class MaintenancePage(Page):
                 if rc == "missing":
                     util.show_tables_not_found_popup([table], had_success=False)
                 elif rc == 0:
+                    if description.strip():
+                        util.note_description_used(description, section="maintenance")
                     self.dt_table.clear()
                     self.dt_game_id.clear()
                     self.dt_desc.clear()

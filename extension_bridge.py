@@ -3,8 +3,8 @@
 Inbox: ~/Documents/factory/inbox/
   signal_<signal-id>.json  — new captures
   remove_<signal-id>.json  — per-signal delete tombstones
-  processed/            — ingested signal files
-  active_signals.json   — current Signals list (restored on TF launch)
+  processed/            — ingested signal files (purged after 3 days)
+  active_signals.json   — current Signals list (restored on TF launch; 3-day purge)
   archive.jsonl         — soft-deleted signals (kept 3 days for restore)
   tfa_removals.json     — durable TF→TFA clear queue
 
@@ -41,6 +41,8 @@ _REMOVE_RE = re.compile(r"^remove_(.+)\.json$", re.IGNORECASE)
 BRIDGE_HOST = "127.0.0.1"
 BRIDGE_PORT = 8765
 ARCHIVE_KEEP_DAYS = 3
+# Drop stale signal_*.json under inbox/ and inbox/processed/
+INBOX_SIGNAL_KEEP_DAYS = 3
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 _http_server: Optional[HTTPServer] = None
@@ -900,6 +902,91 @@ def _write_archive_entries(entries: List[dict]) -> None:
         _safe_unlink(tmp)
 
 
+def _signal_file_age_cutoff(path: Path) -> Optional[datetime]:
+    """Best-effort signal age: capturedAt from JSON, else file mtime."""
+    data = _read_json(path)
+    if data:
+        raw = str(data.get("capturedAt") or "").strip()
+        if raw:
+            try:
+                return datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
+            except ValueError:
+                pass
+    try:
+        return datetime.fromtimestamp(path.stat().st_mtime)
+    except OSError:
+        return None
+
+
+def purge_old_inbox_signals(keep_days: int = INBOX_SIGNAL_KEEP_DAYS) -> int:
+    """Delete signal_*.json in inbox/ and processed/ older than keep_days.
+
+    Also drops matching rows from active_signals.json. Returns files removed.
+    """
+    if keep_days < 1:
+        return 0
+    cutoff = datetime.now() - timedelta(days=keep_days)
+    root = inbox_dir()
+    removed = 0
+    stale_ids: set[str] = set()
+
+    candidates = list(root.glob("signal_*.json")) + list(processed_dir().glob("signal_*.json"))
+    for path in candidates:
+        if ".tmp" in path.name:
+            continue
+        age = _signal_file_age_cutoff(path)
+        if age is None or age >= cutoff:
+            continue
+        m = _SIGNAL_RE.match(path.name)
+        if m:
+            stale_ids.add(m.group(1))
+        _safe_unlink(path)
+        removed += 1
+
+    if stale_ids:
+        try:
+            active = load_active_signals()
+            kept = [s for s in active if str(s.get("id") or "") not in stale_ids]
+            if len(kept) != len(active):
+                save_active_signals(kept)
+        except (OSError, ValueError, TypeError) as e:
+            logger.warning("Could not prune active_signals after inbox purge: %s", e)
+
+    # Also drop active rows older than keep_days even if their json was already gone
+    try:
+        active = load_active_signals()
+        kept_active: list[dict] = []
+        dropped_active = 0
+        for s in active:
+            raw = str(s.get("capturedAt") or "").strip()
+            if raw:
+                try:
+                    captured = datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
+                    if captured < cutoff:
+                        dropped_active += 1
+                        continue
+                except ValueError:
+                    pass
+            kept_active.append(s)
+        if dropped_active:
+            save_active_signals(kept_active)
+            logger.info(
+                "Active signals purge: removed %s entr(y/ies) older than %s days",
+                dropped_active,
+                keep_days,
+            )
+    except (OSError, ValueError, TypeError) as e:
+        logger.warning("Active signals age purge failed: %s", e)
+
+    if removed:
+        logger.info(
+            "Inbox signal purge: removed %s file(s) older than %s days",
+            removed,
+            keep_days,
+        )
+    return removed
+
+
 def purge_archive(keep_days: int = ARCHIVE_KEEP_DAYS) -> int:
     """Drop archive rows older than keep_days. Returns number removed."""
     cutoff = datetime.now() - timedelta(days=max(1, int(keep_days)))
@@ -954,10 +1041,12 @@ def archive_signal(signal: dict) -> Optional[dict]:
     entries.append(entry)
     _write_archive_entries(entries)
     logger.info(
-        "Signal archived: table=%s id=%s name=%s",
+        "Signal archived: table=%s name=%s id=%s gameId=%s ticketId=%s",
         entry.get("number"),
-        sid,
         entry.get("name"),
+        sid,
+        entry.get("gameId") or "",
+        entry.get("ticketId") or "",
     )
     return entry
 
@@ -1001,12 +1090,18 @@ def delete_from_archive(signal_id: str) -> bool:
     if not sid:
         return False
     entries = _read_archive_entries()
+    deleted = next((e for e in entries if str(e.get("id")) == sid), None)
     kept = [e for e in entries if str(e.get("id")) != sid]
-    if len(kept) == len(entries):
+    if deleted is None:
         return False
     _write_archive_entries(kept)
     delete_signal_files(sid)
-    logger.info("Signal permanently deleted from archive: id=%s", sid)
+    logger.info(
+        "Signal permanently deleted from archive: table=%s name=%s id=%s",
+        deleted.get("number"),
+        deleted.get("name"),
+        sid,
+    )
     return True
 
 

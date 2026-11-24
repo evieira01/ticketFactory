@@ -30,6 +30,15 @@ TABLE_ISSUE_TYPES = {
     "1650": issue_types.BACBO_ISSUE_TYPES,
     "1655": issue_types.BACBO_ISSUE_TYPES,
 }
+# Labels for description-history buckets (same families as Signals game types).
+TABLE_HISTORY_GAME_TYPE = {
+    "1200": "Bac Bo",
+    "1203": "Balloon Race",
+    "1207": "Mega Ball",
+    "1208": "Crazy Pachinko",
+    "1650": "Bac Bo",
+    "1655": "Bac Bo",
+}
 
 
 class GamePage(Page):
@@ -141,6 +150,12 @@ class GamePage(Page):
         text = self.table.currentText().strip()
         return text if text in TABLE_ISSUE_TYPES or text == self._resolved_blackjack_table else None
 
+    def _history_game_type(self) -> str:
+        table = self.table.currentText().strip()
+        if table == self._resolved_blackjack_table:
+            return "Blackjack"
+        return TABLE_HISTORY_GAME_TYPE.get(table, "")
+
     def _on_table_changed(self, *_args) -> None:
         self._lookup_generation += 1
         self._lookup_pending = False
@@ -157,6 +172,7 @@ class GamePage(Page):
         self.start_edit.setText("")
         self.end_edit.setText("")
         self.zones.reset()
+        self.zones.set_history_game_type(self._history_game_type())
         self.zones.set_issue(self.issue.currentText())
 
     def _lookup_entered_table(self) -> None:
@@ -182,6 +198,7 @@ class GamePage(Page):
             self._resolved_blackjack_table = table
             self.issue.addItems(issue_types.BLACKJACK_ISSUE_TYPES)
             self.blackjack_downtime.show()
+            self.zones.set_history_game_type(self._history_game_type())
             self.zones.set_issue(self.issue.currentText())
 
         def failed(exc):
@@ -206,6 +223,13 @@ class GamePage(Page):
         if description is None:
             logger.info("No sensor zones selected; creating ticket without a description")
             description = ""
+        if (
+            backend.load_pachinko_description_mode() == "description"
+            and description.strip()
+        ):
+            util.note_description_used(
+                description, section="game", game_type=self._history_game_type()
+            )
         images = list(self.images.paths)
 
         # Start/end time come from the two timestamped screenshots
