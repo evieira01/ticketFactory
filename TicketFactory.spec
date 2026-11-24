@@ -19,9 +19,11 @@ TESSERACT_RUNTIME = [
 missing_tesseract = [name for name in TESSERACT_RUNTIME if not (TESSERACT_DIR / name).is_file()]
 if missing_tesseract or not (TESSERACT_DIR / 'tessdata' / 'eng.traineddata').is_file():
     raise FileNotFoundError(f'Missing Tesseract runtime files: {missing_tesseract}')
-tesseract_data = [(str(TESSERACT_DIR / name), 'Tesseract-OCR') for name in TESSERACT_RUNTIME]
-tesseract_data += [(str(TESSERACT_DIR / 'tessdata'), 'Tesseract-OCR/tessdata'),
-                   (str(TESSERACT_DIR / 'doc'), 'Tesseract-OCR/doc')]
+# Ship OCR under Tesseract-OCR/ only. Listing the same DLLs as top-level binaries
+# doubles ~37MB in the package (libtesseract alone was packed twice).
+tesseract_datas = [(str(TESSERACT_DIR / name), 'Tesseract-OCR') for name in TESSERACT_RUNTIME]
+tesseract_datas += [(str(TESSERACT_DIR / 'tessdata'), 'Tesseract-OCR/tessdata')]
+_TESS_NAMES = set(TESSERACT_RUNTIME)
 
 a = Analysis(
     ['main.pyw'],
@@ -32,7 +34,7 @@ a = Analysis(
         ('assets/pachinko-do-nothing.jpg', 'assets'),
         ('skins/new-look-test/main.pyw', 'skins/new-look-test'),
         ('app_info.py', '.'),
-    ] + tesseract_data,
+    ] + tesseract_datas,
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -41,6 +43,16 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+
+# Drop auto-collected root copies of the OCR DLLs (keep only Tesseract-OCR\...).
+a.binaries = [b for b in a.binaries if Path(str(b[0])).name not in _TESS_NAMES]
+a.datas = [
+    d for d in a.datas
+    if Path(str(d[0])).name not in _TESS_NAMES
+    or str(d[0]).replace('\\', '/').find('Tesseract-OCR/') >= 0
+    or str(d[1]).replace('\\', '/').startswith('Tesseract-OCR')
+]
+
 pyz = PYZ(a.pure)
 splash = Splash(
     'splash.png',
