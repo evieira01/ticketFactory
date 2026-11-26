@@ -249,11 +249,18 @@ function saveSignal(data, source) {
         return;
       }
       if (!updateOnly) releaseSignalReservation(payload, dupKey);
+      // Enrichment/update misses are noisy false alarms — the TAKE already landed.
+      // Only surface a sticky popup warning for failed *new* captures.
+      if (updateOnly) {
+        warn("Signal update skipped (already captured):", reason, payload.id, src);
+        resolve();
+        return;
+      }
       error("Signal capture failed:", reason);
       safeStorageSet({ lastCaptureError: {
         name: String(payload.name || "Unknown"),
         number: payload.number || null,
-        updateOnly,
+        updateOnly: false,
         at: new Date().toISOString(),
       } });
       resolve();

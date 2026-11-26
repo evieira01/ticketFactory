@@ -11,7 +11,29 @@ const dismissCaptureWarning = document.getElementById("dismiss-capture-warning")
 let selectedId = null;
 let currentSignals = [];
 
+function signalMatchesFailure(signal, failure) {
+  if (!signal || !failure) return false;
+  const sameName = String(signal.name || "") === String(failure.name || "");
+  const sameTable = String(signal.number || "") === String(failure.number || "");
+  return sameName && sameTable;
+}
+
+function clearStaleUpdateWarning() {
+  browser.storage.local.get(["lastCaptureError"], (result) => {
+    const failure = result.lastCaptureError;
+    if (!failure || !failure.updateOnly) return;
+    if (!currentSignals.some((s) => signalMatchesFailure(s, failure))) return;
+    browser.storage.local.remove("lastCaptureError");
+  });
+}
+
 function showCaptureWarning(failure) {
+  if (failure && failure.updateOnly
+      && currentSignals.some((s) => signalMatchesFailure(s, failure))) {
+    browser.storage.local.remove("lastCaptureError");
+    captureWarning.hidden = true;
+    return;
+  }
   captureWarning.hidden = !failure;
   if (!failure) return;
   const signal = String(failure.name || "Unknown");
@@ -83,6 +105,7 @@ function loadSignals() {
     currentSignals = sortBySignalTime(result.signals || []);
     container.innerHTML = "";
     updateStatus(currentSignals.length);
+    clearStaleUpdateWarning();
 
     if (!currentSignals.length) {
       selectedId = null;

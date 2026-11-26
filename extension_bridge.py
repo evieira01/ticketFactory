@@ -56,6 +56,9 @@ _ws_lock = threading.Lock()
 # don't flash the Signals button offline while the socket is mid-handshake.
 _EXTENSION_SEEN_GRACE_S = 12.0
 _last_extension_seen = 0.0
+# One full re-push per TF process (or when the active list is empty). Reconnects
+# from theme toggles / SW wakes must not clear TFA's "already sent" marks again.
+_full_sync_requested = False
 
 
 def _mark_extension_seen() -> None:
@@ -436,9 +439,26 @@ class _BridgeHandler(BaseHTTPRequestHandler):
 
         try:
             pending = drain_extension_removals()
-            client.send_dict({"type": "hello", "ok": True})
-            # Ask TFA to re-push its full list — recovers signals dropped by old TF caps / restarts
-            client.send_dict({"type": "sync_all"})
+            active = load_active_signals()
+            known_ids = [
+                str(s.get("id")).strip()
+                for s in active
+                if isinstance(s, dict) and str(s.get("id") or "").strip()
+            ]
+            # Tell TFA which ids TF already has so a Classic/Tabbed restart does not
+            # re-POST the whole list (synced marks may have been wiped by older sync_all).
+            client.send_dict({"type": "hello", "ok": True, "knownIds": known_ids})
+            global _full_sync_requested
+            if not known_ids:
+                _full_sync_requested = True
+                client.send_dict({"type": "sync_all"})
+                logger.info("TFA full sync requested (active list empty)")
+            elif not _full_sync_requested:
+                _full_sync_requested = True
+                logger.info(
+                    "TFA connected — %s known signal(s), no full sync",
+                    len(known_ids),
+                )
             if pending:
                 client.send_dict({"type": "remove", "ids": pending})
 

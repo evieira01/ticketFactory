@@ -157,7 +157,15 @@ function upsertSignal(signal, updateOnly = false) {
     if (index < 0 && ticket) {
       index = list.findIndex((item) => item && String(item.ticketId || "") === ticket);
     }
-    if (index < 0 && updateOnly) return { id, added: false, missing: true };
+    // updateOnly usually means "enrich an existing row" (e.g. fill gameId).
+    // If storage was cleared / never had this id, add it instead of failing —
+    // otherwise the popup shows "Could not update …" even though TAKE worked.
+    if (index < 0 && updateOnly) {
+      await writeSignalList([...list, { ...signal, id }]);
+      console.log("[TFA] signal recovered on update-miss:", id,
+        signal.name || "", signal.number || "");
+      return { id, added: true, recovered: true };
+    }
     if (index >= 0) {
       const previous = list[index];
       const sameIdentity = String(previous.id) === id ||
@@ -244,6 +252,23 @@ async function addSyncedId(id) {
     if (synced.has(sid)) return;
     synced.add(sid);
     await storageSet({ syncedSignalIds: [...synced] });
+  });
+}
+
+async function markIdsSynced(ids) {
+  const incoming = (Array.isArray(ids) ? ids : [])
+    .map((id) => String(id || "").trim())
+    .filter(Boolean);
+  if (!incoming.length) return;
+  return mutateMetadata(async () => {
+    const synced = await getSyncedIds();
+    let changed = false;
+    for (const sid of incoming) {
+      if (synced.has(sid)) continue;
+      synced.add(sid);
+      changed = true;
+    }
+    if (changed) await storageSet({ syncedSignalIds: [...synced] });
   });
 }
 
@@ -563,6 +588,16 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.type === "syncNow") {
     syncNow()
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
+  // TF hello after Classic/Tabbed (or any) restart — mark its known ids as already
+  // sent, then flush only truly new captures.
+  if (message.type === "tfHello") {
+    markIdsSynced(message.knownIds || [])
+      .then(() => syncNow())
       .then(() => sendResponse({ ok: true }))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;

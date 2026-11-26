@@ -102,6 +102,14 @@ async function connect() {
       return;
     }
     if (!msg || typeof msg !== "object") return;
+    if (msg.type === "hello") {
+      chrome.runtime.sendMessage(
+        { type: "tfHello", knownIds: Array.isArray(msg.knownIds) ? msg.knownIds : [] },
+        () => {
+          void chrome.runtime.lastError;
+        }
+      );
+    }
     if (msg.type === "remove" && Array.isArray(msg.ids)) {
       chrome.runtime.sendMessage({ type: "tfRemovals", ids: msg.ids }, () => {
         void chrome.runtime.lastError;
