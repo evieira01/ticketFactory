@@ -62,7 +62,7 @@ import util  # noqa: E402
 
 log = logging.getLogger(__name__)
 
-WINDOW_TITLE = "Ticket Factory — PyQt port in progress"
+WINDOW_TITLE = "Ticket Factory"
 # Screenshot windows are ~640×530; keep resizable with a modest floor.
 WINDOW_SIZE = (640, 540)
 WINDOW_MIN = (520, 420)
