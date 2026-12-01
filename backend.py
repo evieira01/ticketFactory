@@ -1443,6 +1443,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
             case 2: type_code = "93286"  # Wheel
             case 3: type_code = "93273"  # Layout
             case 4: type_code = "93260"  # Facility
+            case 6: type_code = "92754"  # Promo DT -> Decoration installation
             case _:
                 logger.error("Invalid DT type: %s", dt_type)
                 return -1
@@ -1476,7 +1477,12 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
                 "description": description
             }
         }
-        if gameID.strip():
+        if dt_type == 6:
+            # Promo DT: announcement + game resolution always set.
+            payload["fields"]["customfield_64647"] = [{"id": "92063"}]  # Announcement needed? -> Yes
+            payload["fields"]["customfield_64648"] = {"id": "92073"}  # Promotion maintenance
+            payload["fields"]["customfield_64243"] = {"id": "91585"}  # Game Resolution -> Not affected
+        elif gameID.strip():
             payload["fields"]["customfield_64243"] = {"id": "91586"}
 
         return _safe_post_issue(payload, "dt_request")
@@ -1756,6 +1762,71 @@ def dt(table, startTime, endTime, gameID, dt_type, description=""):
         return -2
     return int(result_box.get("rc", -1))
 
+
+def dts(tables, startTime, endTime, gameID, dt_type, description="", on_table_done=None):
+    """Create downtime tickets for many tables; returns {"errors": [...], "timeouts": [...]}."""
+    if not tables:
+        return {"errors": [], "timeouts": []}
+
+    dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
+    dtB = datetime.strptime(endTime, "%Y-%m-%d %H:%M")
+    dtA_utc = dtA.replace(tzinfo=timezone.utc)
+    dtB_utc = dtB.replace(tzinfo=timezone.utc)
+    formattedA = dtA_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+    formattedB = dtB_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+    shift = get_shift(dtA_utc)
+
+    jobs = []
+    for x in tables:
+        logger.info("Request to downtime table %s at %s", x, formattedA)
+        currentTable, currentGF, studioCode = getTable(x)
+        if currentTable == -1:
+            logger.warning("Table %s not found, ignoring", x)
+            continue
+        studioName = getStudioName(studioCode)
+        tableName = getTableName(x)
+        if dt_type != 5:
+            jobs.append(
+                (
+                    str(x),
+                    dt_request,
+                    (
+                        currentTable,
+                        currentGF,
+                        formattedA,
+                        formattedB,
+                        gameID,
+                        shift,
+                        dt_type,
+                        tableName,
+                        description,
+                        studioCode,
+                        studioName,
+                    ),
+                    {},
+                )
+            )
+        else:
+            jobs.append(
+                (
+                    str(x),
+                    cleaning_request,
+                    (
+                        currentTable,
+                        currentGF,
+                        formattedA,
+                        formattedB,
+                        gameID,
+                        shift,
+                        tableName,
+                        studioCode,
+                        studioName,
+                    ),
+                    {"table_number": x, "notify_timeout": False},
+                )
+            )
+    return _run_parallel_table_jobs(jobs, on_table_done=on_table_done)
+
 def factory_root_dir() -> Path:
     """Root folder for refund output and preferences.txt (override with TICKET_FACTORY_DIR)."""
     factoryFolder = f"{os.path.expanduser("~/Documents")}/factory"
@@ -1903,9 +1974,10 @@ def save_pachinko_description_mode(mode: str) -> None:
 
 
 RECENT_DESCRIPTIONS_MAX = 3
-# Flat sections: maintenance / payouts. Game/Signals use nested per-game-type buckets.
-DESCRIPTION_HISTORY_SECTIONS = ("game", "maintenance", "payouts")
-DESCRIPTION_HISTORY_FLAT_SECTIONS = ("maintenance", "payouts")
+# Flat sections: one list each. Game/Signals use nested per-game-type buckets.
+# ``maintenance`` is the old shared T3/Promo list; reads fold it into T3.
+DESCRIPTION_HISTORY_SECTIONS = ("game", "t3", "promo", "payouts")
+DESCRIPTION_HISTORY_FLAT_SECTIONS = ("t3", "promo", "payouts")
 
 
 def description_history_path() -> Path:
@@ -1917,8 +1989,10 @@ def _normalize_description_section(section: str) -> str:
     key = str(section or "").strip().lower()
     if key in ("signal", "signals", "ticket"):
         return "game"
-    if key in ("downtime", "t3"):
-        return "maintenance"
+    if key in ("t3", "t3 request", "downtime", "maintenance"):
+        return "t3"
+    if key in ("promo", "promo dt", "promodt"):
+        return "promo"
     if key in ("payout", "refund", "reason"):
         return "payouts"
     if key in DESCRIPTION_HISTORY_SECTIONS:
@@ -1964,7 +2038,7 @@ def _normalize_game_history(raw) -> dict[str, list[str]]:
 
 def _read_description_history_file() -> dict:
     """Load history file. ``game`` is a bucket map; other sections are flat lists."""
-    empty = {"game": {}, "maintenance": [], "payouts": []}
+    empty = {"game": {}, "t3": [], "promo": [], "payouts": []}
     path = description_history_path()
     if not path.is_file():
         return empty
@@ -1979,9 +2053,14 @@ def _read_description_history_file() -> dict:
         return empty
     if not isinstance(data, dict):
         return empty
+    t3 = _normalize_history_list(data.get("t3"))
+    # Descriptions saved before T3 and Promo DT had separate lists.
+    if not t3:
+        t3 = _normalize_history_list(data.get("maintenance"))
     out = {
         "game": _normalize_game_history(data.get("game")),
-        "maintenance": _normalize_history_list(data.get("maintenance")),
+        "t3": t3,
+        "promo": _normalize_history_list(data.get("promo")),
         "payouts": _normalize_history_list(data.get("payouts")),
     }
     # Older single-list format under ``descriptions``
@@ -2000,7 +2079,8 @@ def _write_description_history_file(sections: dict) -> None:
         return
     payload = {
         "game": _normalize_game_history(sections.get("game")),
-        "maintenance": _normalize_history_list(sections.get("maintenance")),
+        "t3": _normalize_history_list(sections.get("t3")),
+        "promo": _normalize_history_list(sections.get("promo")),
         "payouts": _normalize_history_list(sections.get("payouts")),
     }
     path = description_history_path()

@@ -376,6 +376,7 @@ def make_description_history_button(
     editor: QPlainTextEdit,
     section: str = "game",
     game_type_getter: Optional[Callable[[], str]] = None,
+    section_getter: Optional[Callable[[], str]] = None,
 ) -> QToolButton:
     """Dropdown of the last 3 descriptions for ``section``; click pastes into ``editor``."""
     btn = QToolButton()
@@ -397,13 +398,19 @@ def make_description_history_button(
         menu.clear()
         import backend
 
+        active_section = history_section
+        if section_getter is not None:
+            try:
+                active_section = section_getter() or history_section
+            except Exception:  # noqa: BLE001
+                active_section = history_section
         game_type = None
         if game_type_getter is not None:
             try:
                 game_type = game_type_getter()
             except Exception:  # noqa: BLE001
                 game_type = None
-        items = backend.load_recent_descriptions(history_section, game_type=game_type)
+        items = backend.load_recent_descriptions(active_section, game_type=game_type)
         if not items:
             empty = menu.addAction("No recent descriptions")
             empty.setEnabled(False)
@@ -434,6 +441,7 @@ def make_description_heading(
     *,
     section: str = "game",
     game_type_getter: Optional[Callable[[], str]] = None,
+    section_getter: Optional[Callable[[], str]] = None,
     use_bold: bool = True,
 ) -> tuple[QWidget, QToolButton]:
     """Label + recent-descriptions button on one row."""
@@ -445,7 +453,7 @@ def make_description_heading(
     lay.addWidget(lab, 0, Qt.AlignmentFlag.AlignVCenter)
     lay.addStretch(1)
     btn = make_description_history_button(
-        editor, section=section, game_type_getter=game_type_getter
+        editor, section=section, game_type_getter=game_type_getter, section_getter=section_getter
     )
     lay.addWidget(btn, 0, Qt.AlignmentFlag.AlignVCenter)
     return row, btn

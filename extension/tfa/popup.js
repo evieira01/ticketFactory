@@ -205,8 +205,9 @@ function clearAllSignals() {
 
 function openSelectedGat() {
   const sig = selectedSignal();
-  if (!sig || !sig.id || String(sig.id).startsWith("sos-")) return;
-  const synthetic = ["sig-", "extra-"].some((prefix) => String(sig.id).startsWith(prefix));
+  if (!sig || !sig.id) return;
+  // sos-/sig-/extra- ids are local keys — GAT needs the real gameId field.
+  const synthetic = ["sos-", "sig-", "extra-"].some((prefix) => String(sig.id).startsWith(prefix));
   const gameId = synthetic ? String(sig.gameId || "").trim() : String(sig.gameId || sig.id).trim();
   if (!gameId) {
     alert("This signal has no game ID, so its GAT cannot be opened.");
@@ -216,6 +217,8 @@ function openSelectedGat() {
     `https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/${encodeURIComponent(gameId)}`,
     "_blank"
   );
+  // Match Ticket Factory: opening GAT archives the signal (remove syncs to TF archive).
+  removeSignal(sig.id);
 }
 
 function applyTheme(isDark) {

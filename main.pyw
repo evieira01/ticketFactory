@@ -25,14 +25,13 @@ import logging  # noqa: E402
 
 splash_text("Loading Qt...")
 from PyQt6.QtCore import Qt, QTimer  # noqa: E402
-from PyQt6.QtGui import QAction, QFont, QIcon, QKeySequence, QShortcut  # noqa: E402
+from PyQt6.QtGui import QFont, QIcon, QKeySequence, QShortcut  # noqa: E402
 from PyQt6.QtWidgets import (  # noqa: E402
     QApplication,
     QComboBox,
     QHBoxLayout,
     QLabel,
     QMainWindow,
-    QMenu,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
@@ -147,8 +146,6 @@ class MenuPage(Page):
         content.addSpacing(10)
 
         self.pat_btn = button("PAT", lambda: self.open_pat(), width=88, height=28)
-        self.pat_btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.pat_btn.customContextMenuRequested.connect(self._pat_menu)
         content.addWidget(self.pat_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         content.addSpacing(14)
 
@@ -222,13 +219,6 @@ class MenuPage(Page):
         self.refresh_signals_button()
 
     # ---------------- PAT ---------------- #
-    def _pat_menu(self, pos) -> None:
-        menu = QMenu(self)
-        act = QAction("Settings…", self)
-        act.triggered.connect(lambda: self.open_settings())
-        menu.addAction(act)
-        menu.exec(self.pat_btn.mapToGlobal(pos))
-
     def update_pat_button(self) -> None:
         """Red = empty, green = Jira /myself 200, orange = stored but not verified."""
         util.run_job(

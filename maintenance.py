@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFrame,
     QHBoxLayout,
@@ -49,6 +50,7 @@ DT_TYPE_OPTIONS = [
     ("Wheel re-level", 2),
     ("Layout Change", 3),
     ("Facility request", 4),
+    ("Promo DT", 6),
 ]
 
 
@@ -182,7 +184,10 @@ class MaintenancePage(Page):
     # ---------------- sizing ---------------- #
     def _request_size(self) -> None:
         name = self.tabs.tabText(self.tabs.currentIndex())
-        if name == "Downtime" and self.dt_type.currentText() == "T3 request":
+        dt_label = self.dt_type.currentText()
+        if name == "Downtime" and (
+            dt_label in ("T3 request", "Promo DT") or self.dt_multi_cb.isChecked()
+        ):
             self.size_request.emit(*SIZE_T3)
         else:
             self.size_request.emit(*SIZE_DEFAULT)
@@ -215,7 +220,7 @@ class MaintenancePage(Page):
 
     # ---------------- batch jobs (mute / close / auto / cleaning) ---------------- #
     def _run_batch(self, name, backend_fn, table_list: TableList, tables_override, args,
-                   sticky=None, retry=None) -> None:
+                   sticky=None, retry=None, on_batch_success=None) -> None:
         if tables_override is None:
             logger.info("Button pressed: %s", name)
         else:
@@ -250,7 +255,10 @@ class MaintenancePage(Page):
                     if missing:
                         util.show_tables_not_found_popup(missing, had_success=False)
                     return
-                self._finish_batch(valid, missing, result or {}, table_list, sticky, retry)
+                self._finish_batch(
+                    valid, missing, result or {}, table_list, sticky, retry,
+                    on_batch_success=on_batch_success,
+                )
             finally:
                 self._end()
 
@@ -261,7 +269,8 @@ class MaintenancePage(Page):
 
         run_job(work, done, failed)
 
-    def _finish_batch(self, valid, missing, result, table_list, sticky, retry) -> None:
+    def _finish_batch(self, valid, missing, result, table_list, sticky, retry,
+                      on_batch_success=None) -> None:
         errors = list(result.get("errors") or [])
         timeouts = list(result.get("timeouts") or [])
         failed_counts = Counter(str(t) for t in errors + timeouts)
@@ -292,6 +301,8 @@ class MaintenancePage(Page):
             util.show_tickets_created_popup()
         elif missing and not timeouts and not errors:
             util.play_nudge_sound()
+        if succeeded and on_batch_success:
+            on_batch_success(succeeded)
 
     @staticmethod
     def _sticky_builder(prefix: str):
@@ -382,11 +393,26 @@ class MaintenancePage(Page):
         lay.setSpacing(0)
         center = Qt.AlignmentFlag.AlignHCenter
 
-        lay.addWidget(bold("Table Number"), 0, center)
-        lay.addSpacing(5)
+        self.dt_multi_cb = QCheckBox("Multiple tables")
+        self.dt_multi_cb.setChecked(False)
+        self.dt_multi_cb.toggled.connect(self._on_dt_multi_toggle)
+        lay.addWidget(self.dt_multi_cb, 0, center)
+        lay.addSpacing(8)
+
+        self.dt_single_wrap = QWidget()
+        single_lay = QVBoxLayout(self.dt_single_wrap)
+        single_lay.setContentsMargins(0, 0, 0, 0)
+        single_lay.setSpacing(0)
+        single_lay.addWidget(bold("Table Number"), 0, center)
+        single_lay.addSpacing(5)
         self.dt_table = QLineEdit()
         self.dt_table.setFixedWidth(200)
-        lay.addWidget(self.dt_table, 0, center)
+        single_lay.addWidget(self.dt_table, 0, center)
+        lay.addWidget(self.dt_single_wrap, 0, center)
+
+        self.dt_tables = TableList(120)
+        self.dt_tables.hide()
+        lay.addWidget(self.dt_tables)
         lay.addSpacing(12)
 
         lay.addWidget(bold("Start Time (YYYY-MM-DD HH:MM)"), 0, center)
@@ -424,7 +450,7 @@ class MaintenancePage(Page):
         self.dt_desc.setFixedSize(300, 80)
         self.dt_desc.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.dt_desc_header, self.dt_desc_history_btn = util.make_description_heading(
-            "Description", self.dt_desc, section="maintenance"
+            "Description", self.dt_desc, section="t3", section_getter=self._description_section
         )
         self.dt_desc_header.setFixedWidth(300)
         self.dt_desc_label = self.dt_desc_header  # keep old name for visibility toggles
@@ -444,43 +470,89 @@ class MaintenancePage(Page):
         self._register(self.dt_btn, "Create Downtime")
         self.tabs.addTab(tab, "Downtime")
 
+    def _description_section(self) -> str:
+        return "promo" if self.dt_type.currentText() == "Promo DT" else "t3"
+
     def _on_dt_type_change(self, value: str) -> None:
-        t3 = value == "T3 request"
-        self.dt_desc_label.setVisible(t3)
-        self.dt_desc.setVisible(t3)
-        # Force scrollbar when T3 adds height; hide it again otherwise.
+        # T3: description required. Promo DT: same box, optional.
+        show_desc = value in ("T3 request", "Promo DT")
+        self.dt_desc_label.setVisible(show_desc)
+        self.dt_desc.setVisible(show_desc)
+        # Force scrollbar when description / multi-table adds height.
         if hasattr(self, "dt_scroll"):
+            need_scroll = show_desc or self.dt_multi_cb.isChecked()
             policy = (
                 Qt.ScrollBarPolicy.ScrollBarAsNeeded
-                if t3
+                if need_scroll
                 else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
             )
             self.dt_scroll.setVerticalScrollBarPolicy(policy)
         self._request_size()
 
-    def create_downtime(self) -> None:
-        logger.info("Button pressed: Create Downtime")
-        table = self.dt_table.text().strip()
+    def _on_dt_multi_toggle(self, enabled: bool) -> None:
+        self.dt_single_wrap.setVisible(not enabled)
+        self.dt_tables.setVisible(enabled)
+        if enabled:
+            text = self.dt_table.text().strip()
+            if text and text not in self.dt_tables.tables():
+                self.dt_tables.list.addItem(text)
+                self.dt_table.clear()
+        self._on_dt_type_change(self.dt_type.currentText())
+
+    def create_downtime(self, tables_override=None) -> None:
+        multi = self.dt_multi_cb.isChecked()
+        if tables_override is None:
+            logger.info("Button pressed: Create Downtime%s", " (multiple)" if multi else "")
+        else:
+            logger.info("Retry pressed: Create Downtime (tables=%s)", tables_override)
+
         start_time = self.dt_start.text()
         end_time = self.dt_end.text()
         game_id = self.dt_game_id.text()
         dt_label = self.dt_type.currentText()
+        if not util.valid_time_range(self, start_time, end_time):
+            return
+        description = ""
+        if dt_label in ("T3 request", "Promo DT"):
+            description = self.dt_desc.toPlainText().strip()
+            if dt_label == "T3 request" and not description:
+                util.show_description_required_popup()
+                return
+        dt_type = next(v for label, v in DT_TYPE_OPTIONS if label == dt_label)
+
+        if multi or tables_override is not None:
+            if tables_override is None and not self.dt_tables.tables():
+                logger.warning("Downtime submitted with no selected tables")
+                return
+
+            history_section = self._description_section()
+
+            def on_success(_succeeded):
+                if description.strip():
+                    util.note_description_used(description, section=history_section)
+                self.dt_game_id.clear()
+                self.dt_desc.clear()
+
+            self._run_batch(
+                "Create Downtime",
+                backend.dts,
+                self.dt_tables,
+                tables_override,
+                (start_time, end_time, game_id, dt_type, description),
+                retry=self.create_downtime,
+                on_batch_success=on_success,
+            )
+            return
+
+        table = self.dt_table.text().strip()
         logger.info("Downtime requested - table: %s, start: %s, end: %s, game_id: %s",
                     table, start_time, end_time, game_id)
         if not table:
             logger.warning("Downtime submitted with no table number")
             return
-        if not util.valid_time_range(self, start_time, end_time):
-            return
-        description = ""
-        if dt_label == "T3 request":
-            description = self.dt_desc.toPlainText().strip()
-            if not description:
-                util.show_description_required_popup()
-                return
         if not self._begin("Downtime"):
             return
-        dt_type = next(v for label, v in DT_TYPE_OPTIONS if label == dt_label)
+        history_section = self._description_section()
 
         def work():
             try:
@@ -500,7 +572,7 @@ class MaintenancePage(Page):
                     util.show_tables_not_found_popup([table], had_success=False)
                 elif rc == 0:
                     if description.strip():
-                        util.note_description_used(description, section="maintenance")
+                        util.note_description_used(description, section=history_section)
                     self.dt_table.clear()
                     self.dt_game_id.clear()
                     self.dt_desc.clear()
