@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
 
 SIGNALS_SIZE = (420, 520)
 TICKET_SIZE = (420, 620)
-ARCHIVE_SIZE = (420, 400)
+ARCHIVE_SIZE = (520, 400)
 
 W_TABLE, W_SIGNAL, W_TIME, W_ACTION = 70, 190, 80, 28
 GAT_URL = "https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/{id}"
@@ -227,8 +227,11 @@ class SignalsPage(Page):
                 result = extension_bridge.poll_inbox(self._known_ids())
             except Exception:  # noqa: BLE001
                 logger.exception("Extension inbox poll failed")
-                result = {"added": [], "removed_ids": []}
+                result = {"added": [], "removed_ids": [], "expired_ids": []}
             changed = False
+            expired = [str(sid) for sid in (result.get("expired_ids") or []) if str(sid).strip()]
+            if expired:
+                extension_bridge.queue_extension_removal(*expired)
             removed = set(result.get("removed_ids") or [])
             if removed:
                 before = len(self.signals)
@@ -639,8 +642,10 @@ class ArchiveDialog(QDialog):
         row = QHBoxLayout()
         self.revert_btn = button("Revert", self._toggle_revert, "secondary", 100)
         self.delete_btn = button("Delete", self._toggle_delete, "danger", 100)
+        self.delete_all_btn = button("Delete all", self._delete_all, "danger", 110)
         row.addWidget(self.revert_btn)
         row.addWidget(self.delete_btn)
+        row.addWidget(self.delete_all_btn)
         row.addStretch(1)
         row.addWidget(button("Close", self.accept, None, 80))
         lay.addLayout(row)
@@ -666,6 +671,9 @@ class ArchiveDialog(QDialog):
 
     def _refresh(self) -> None:
         entries = extension_bridge.sort_signals(extension_bridge.list_archive())
+        self.delete_all_btn.setEnabled(
+            any(str(entry.get("id") or "").strip() for entry in entries)
+        )
         self.tree.clear()
         if not entries:
             empty = QTreeWidgetItem(["", "(empty)", "", ""])
@@ -754,6 +762,26 @@ class ArchiveDialog(QDialog):
                 (entry or {}).get("name"),
                 sid,
             )
+
+    def _delete_all(self) -> None:
+        entries = extension_bridge.list_archive()
+        count = sum(1 for entry in entries if str(entry.get("id") or "").strip())
+        if count == 0:
+            return
+        noun = "signal" if count == 1 else "signals"
+        if not util.confirm(
+            self,
+            "Delete all",
+            f"Are you sure you want to permanently delete all {count} archived {noun}? "
+            "This cannot be undone.",
+            danger=True,
+        ):
+            return
+        removed = extension_bridge.delete_all_from_archive()
+        if removed:
+            extension_bridge.queue_extension_removal(*removed)
+        self._refresh()
+        logger.info("User permanently deleted all archived signals (%s)", len(removed))
 
 
 # ====================================================================== #

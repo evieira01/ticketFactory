@@ -743,6 +743,7 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
     Returns {
       "added": [signal dicts],
       "removed_ids": [str],
+      "expired_ids": [str],
     }
     """
     with _inbox_io_lock:
@@ -750,6 +751,7 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
         root = inbox_dir()
         added: list[dict] = []
         removed_ids: list[str] = []
+        expired_ids: list[str] = []
 
         for path in sorted(root.glob("remove_*.json")):
             m = _REMOVE_RE.match(path.name)
@@ -822,6 +824,16 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
                 "ticketId": str(data.get("ticketId") or ""),
                 "assigneeId": str(data.get("assigneeId") or ""),
             }
+            if signal_is_expired(signal):
+                logger.info(
+                    "Inbox signal dropped (older than %s days): id=%s capturedAt=%s",
+                    INBOX_SIGNAL_KEEP_DAYS,
+                    sid,
+                    signal.get("capturedAt"),
+                )
+                expired_ids.append(sid)
+                _safe_unlink(path)
+                continue
             # Always upsert — never drop a written signal just because id was already known
             # (known-skip previously caused re-broadcasts to vanish after Clear/restore races)
             already = sid in known
@@ -851,7 +863,7 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
                     signal.get("time"),
                 )
 
-        return {"added": added, "removed_ids": removed_ids}
+        return {"added": added, "removed_ids": removed_ids, "expired_ids": expired_ids}
 
 
 def format_payout_timestamp(signal: dict) -> Optional[str]:
@@ -922,6 +934,18 @@ def _write_archive_entries(entries: List[dict]) -> None:
         _safe_unlink(tmp)
 
 
+def signal_is_expired(data: dict, keep_days: int = INBOX_SIGNAL_KEEP_DAYS) -> bool:
+    """True when capturedAt is older than keep_days. Undated signals are kept."""
+    raw = str((data or {}).get("capturedAt") or "").strip()
+    if not raw or keep_days < 1:
+        return False
+    try:
+        captured = datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        return False
+    return captured < datetime.now() - timedelta(days=keep_days)
+
+
 def _signal_file_age_cutoff(path: Path) -> Optional[datetime]:
     """Best-effort signal age: capturedAt from JSON, else file mtime."""
     data = _read_json(path)
@@ -949,6 +973,7 @@ def purge_old_inbox_signals(keep_days: int = INBOX_SIGNAL_KEEP_DAYS) -> int:
     root = inbox_dir()
     removed = 0
     stale_ids: set[str] = set()
+    dropped_ids: set[str] = set()
 
     candidates = list(root.glob("signal_*.json")) + list(processed_dir().glob("signal_*.json"))
     for path in candidates:
@@ -960,6 +985,7 @@ def purge_old_inbox_signals(keep_days: int = INBOX_SIGNAL_KEEP_DAYS) -> int:
         m = _SIGNAL_RE.match(path.name)
         if m:
             stale_ids.add(m.group(1))
+            dropped_ids.add(m.group(1))
         _safe_unlink(path)
         removed += 1
 
@@ -978,15 +1004,12 @@ def purge_old_inbox_signals(keep_days: int = INBOX_SIGNAL_KEEP_DAYS) -> int:
         kept_active: list[dict] = []
         dropped_active = 0
         for s in active:
-            raw = str(s.get("capturedAt") or "").strip()
-            if raw:
-                try:
-                    captured = datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
-                    if captured < cutoff:
-                        dropped_active += 1
-                        continue
-                except ValueError:
-                    pass
+            if signal_is_expired(s, keep_days):
+                sid = str(s.get("id") or "").strip()
+                if sid:
+                    dropped_ids.add(sid)
+                dropped_active += 1
+                continue
             kept_active.append(s)
         if dropped_active:
             save_active_signals(kept_active)
@@ -1004,6 +1027,8 @@ def purge_old_inbox_signals(keep_days: int = INBOX_SIGNAL_KEEP_DAYS) -> int:
             removed,
             keep_days,
         )
+    if dropped_ids:
+        queue_extension_removal(*sorted(dropped_ids))
     return removed
 
 
@@ -1102,6 +1127,20 @@ def restore_from_archive(signal_id: str) -> Optional[dict]:
         restored["assigneeId"] = found["assigneeId"]
     logger.info("Signal restored from archive: id=%s", sid)
     return restored
+
+
+def delete_all_from_archive() -> list[str]:
+    """Permanently delete every archived signal. Returns the removed ids."""
+    entries = _read_archive_entries()
+    ids = [str(entry.get("id") or "").strip() for entry in entries]
+    ids = [sid for sid in ids if sid]
+    if not ids:
+        return []
+    _write_archive_entries([])
+    for sid in ids:
+        delete_signal_files(sid)
+    logger.info("Archive cleared: %s signal(s) permanently deleted", len(ids))
+    return ids
 
 
 def delete_from_archive(signal_id: str) -> bool:

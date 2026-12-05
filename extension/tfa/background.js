@@ -3,6 +3,7 @@ if (typeof browser === "undefined") var browser = chrome;
 // HTTP for signal/remove writes. WebSocket lives in offscreen.html (survives SW sleep).
 const BRIDGE = "http://127.0.0.1:8765";
 const OFFSCREEN_URL = "offscreen.html";
+const SIGNAL_KEEP_MS = 3 * 24 * 60 * 60 * 1000;
 
 let signals = [];
 // Every writer of the shared signals array goes through this queue. Content
@@ -214,6 +215,46 @@ function removeStoredSignals(ids) {
   });
 }
 
+function signalCapturedMs(signal) {
+  const raw = String((signal && signal.capturedAt) || "").trim();
+  if (!raw) return null;
+  const parsed = Date.parse(raw);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function isSignalExpired(signal, now = Date.now()) {
+  const captured = signalCapturedMs(signal);
+  return captured != null && now - captured > SIGNAL_KEEP_MS;
+}
+
+function pruneExpiredSignals() {
+  return mutateSignals(async () => {
+    const list = await readSignalList();
+    const expired = list.filter((item) => item && isSignalExpired(item));
+    if (!expired.length) return 0;
+    const drop = new Set(expired.map((item) => String(item.id)));
+    for (const id of drop) suppressedRemoteRemovals.add(id);
+    const next = list.filter((item) => item && !drop.has(String(item.id)));
+    try {
+      await writeSignalList(next);
+    } catch (error) {
+      for (const id of drop) suppressedRemoteRemovals.delete(id);
+      throw error;
+    }
+    signals = next;
+    updateBadge();
+    await mutateMetadata(async () => {
+      const state = await storageGet(["syncedSignalIds"]);
+      const synced = (Array.isArray(state.syncedSignalIds) ? state.syncedSignalIds : [])
+        .map(String)
+        .filter((id) => !drop.has(id));
+      await storageSet({ syncedSignalIds: synced });
+    });
+    console.log("[TFA] dropped", expired.length, "signal(s) older than 3 days");
+    return expired.length;
+  });
+}
+
 function updateBadge() {
   const n = Array.isArray(signals) ? signals.length : 0;
   browser.action.setBadgeText({ text: n > 0 ? String(n) : "" });
@@ -339,6 +380,7 @@ const writeInflight = new Set();
 
 async function writeSignalFile(signal, force = false) {
   if (!signal || !signal.id) return;
+  if (isSignalExpired(signal)) return;
   const sid = String(signal.id);
   const state = await storageGet(["syncedSignalIds", "pendingRemovals", "signals"]);
   const signalFields = ["name", "number", "time", "capturedAt", "gameId", "ticketId", "assigneeId"];
@@ -413,6 +455,7 @@ async function flushPendingRemovals() {
 }
 
 async function pushUnsyncedSignals() {
+  await pruneExpiredSignals();
   const result = await storageGet(["signals", "pendingRemovals", "syncedSignalIds"]);
   const skip = new Set(
     (Array.isArray(result.pendingRemovals) ? result.pendingRemovals : []).map(String)
@@ -443,6 +486,7 @@ async function pushUnsyncedSignals() {
 
 async function pushAllSignals() {
   // Re-send the whole extension list so TF can recover days dropped by old caps / restarts.
+  await pruneExpiredSignals();
   const result = await storageGet(["signals", "pendingRemovals", "syncedSignalIds"]);
   const skip = new Set(
     (Array.isArray(result.pendingRemovals) ? result.pendingRemovals : []).map(String)
@@ -477,6 +521,7 @@ async function pushAllSignals() {
 }
 
 async function syncNow() {
+  await pruneExpiredSignals();
   await nudgeOffscreenWs();
   await flushPendingRemovals();
   await pushUnsyncedSignals();
