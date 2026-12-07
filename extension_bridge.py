@@ -187,6 +187,27 @@ def processed_dir() -> Path:
     return inbox_dir() / "processed"
 
 
+def signal_filter_payload() -> dict:
+    """Hide-list shared with Ticket Factory Settings. Signals stay stored either way."""
+    import backend
+
+    return {
+        "ok": True,
+        "names": backend.load_hidden_signal_names(),
+    }
+
+
+def save_signal_filter(data: dict) -> dict:
+    """Update the shared custom name list. Each app keeps its own on/off tick."""
+    import backend
+
+    if "names" in data:
+        raw = data.get("names")
+        names = raw if isinstance(raw, list) else []
+        backend.save_hidden_signal_names([str(name) for name in names])
+    return signal_filter_payload()
+
+
 def bridge_url() -> str:
     return f"http://{BRIDGE_HOST}:{BRIDGE_PORT}"
 
@@ -398,6 +419,10 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             ids = drain_extension_removals()
             self._send(200, {"ok": True, "ids": ids})
             return
+        if path == "/signal-filter":
+            _mark_extension_seen()
+            self._send(200, signal_filter_payload())
+            return
         self._send(404, {"ok": False, "error": "not found"})
 
     def _handle_websocket(self) -> None:
@@ -528,6 +553,11 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 self._send(400, {"ok": False, "error": "missing id"})
                 return
             self._send(200, {"ok": True, "path": str(written)})
+            return
+
+        if path == "/signal-filter":
+            _mark_extension_seen()
+            self._send(200, save_signal_filter(data))
             return
 
         self._send(404, {"ok": False, "error": "not found"})

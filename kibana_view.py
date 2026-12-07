@@ -29,8 +29,8 @@ from util import DateTimeEdit, Page, SegmentedButton, SegmentedTabs, bold, butto
 
 logger = logging.getLogger(__name__)
 
-SIZE_OPEN_CLOSE = (400, 720)
-SIZE_CARD_SEARCH = (400, 860)
+SIZE_OPEN_CLOSE = (440, 620)
+SIZE_CARD_SEARCH = (440, 760)
 
 _UTC_FMT = "%Y-%m-%d %H:%M:%S UTC"
 _DISCOVER_INDEX = "c138f4e0-4b35-11ef-aec4-ef2b88a0b702"
@@ -115,23 +115,25 @@ def _is_baccarat_style(game_type: str) -> bool:
     return game_type in ("Baccarat", "TC/DT")
 
 
-def _build_card_search_kql(search_by, id_value, game_type, card_code=None) -> str:
+def _build_card_search_kql(search_by, id_value, game_type, card_code=None, *, bonus=False) -> str:
     field = "table_id" if search_by == "Table" else "game_id"
     kql = f'{field}: "{id_value}"'
-    if game_type == "Baccarat":
+    if bonus:
+        kql += " AND event_type: DEALER_BONUS_SCANNED"
+    elif game_type == "Baccarat":
         kql += " AND event_type:(DEALER_BACCARAT_INITIAL_CARD_SCANNED OR DEALER_BACCARAT_ADDITIONAL_CARD_SCANNED)"
     elif game_type == "TC/DT":
         kql += " AND event_type:(DEALER_TC_CARD_SCANNED OR DEALER_DT_CARD_SCANNED)"
     else:
         kql += " AND event_type: DEALER_BJ_CARD_SCANNED"
-    if card_code:
+    if card_code and not bonus:
         kql += f' AND attributes.cardCode: "{card_code}"'
     return kql
 
 
 def _build_card_search_url(search_by, id_value, game_type, start_iso, end_is_now, end_iso,
-                           card_code=None) -> str:
-    kql = _build_card_search_kql(search_by, id_value, game_type, card_code)
+                           card_code=None, *, bonus=False) -> str:
+    kql = _build_card_search_kql(search_by, id_value, game_type, card_code, bonus=bonus)
     columns = ("event_type,attributes.cardId" if _is_baccarat_style(game_type)
                else "event_type,attributes.cardCode")
     return _build_discover_url(start_iso, end_is_now, end_iso, kql, columns=columns)
@@ -145,13 +147,12 @@ class _ToggleGroup:
         self.value = ""
         self.buttons: list[tuple[QPushButton, str]] = []
 
-    def add_row(self, options, btn_width=36, font_pt=10, centered=False) -> QWidget:
+    def add_row(self, options, btn_size=36, font_pt=12) -> QWidget:
         row = QWidget()
         lay = QHBoxLayout(row)
         lay.setContentsMargins(0, 0, 0, 4)
         lay.setSpacing(4)
-        if centered:
-            lay.addStretch(1)
+        lay.addStretch(1)
         for opt in options:
             if isinstance(opt, tuple):
                 text, value, color = opt
@@ -161,7 +162,7 @@ class _ToggleGroup:
             b = QPushButton(text)
             b.setObjectName("cardBtn")
             b.setProperty("on", False)
-            b.setFixedSize(btn_width, 32)
+            b.setFixedSize(btn_size, btn_size)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             font = b.font()
             font.setPointSize(font_pt)
@@ -217,8 +218,17 @@ class KibanaPage(Page):
         self._build_card_search()
         self.tabs.currentChanged.connect(self._on_tab_changed)
 
+    def _card_search_size(self) -> tuple[int, int]:
+        w, h = SIZE_CARD_SEARCH
+        if self.card_mode.value() == "Custom":
+            h += 50
+        return w, h
+
     def _on_tab_changed(self, index: int) -> None:
-        w, h = SIZE_CARD_SEARCH if index == 1 else SIZE_OPEN_CLOSE
+        if index == 1:
+            w, h = self._card_search_size()
+        else:
+            w, h = SIZE_OPEN_CLOSE
         self.size_request.emit(w, h)
 
     def on_show(self) -> None:
@@ -323,7 +333,9 @@ class KibanaPage(Page):
         lay.addWidget(self.game_type, 0, center)
 
         lay.addWidget(bold("Cards"), 0, center)
-        self.card_mode = SegmentedButton(["All cards", "Custom"], "All cards", width=280)
+        self.card_mode = SegmentedButton(
+            ["All cards", "Custom", "Bonus Cards"], "All cards", width=340,
+        )
         self.card_mode.changed.connect(lambda _v: self._refresh_custom_ui())
         lay.addWidget(self.card_mode, 0, center)
 
@@ -339,13 +351,13 @@ class KibanaPage(Page):
         cl.setContentsMargins(0, 0, 0, 0)
         cl.setSpacing(2)
         self.rank_grp, self.suit_grp, self.deck_grp = _ToggleGroup(), _ToggleGroup(), _ToggleGroup()
-        cl.addWidget(bold("Rank"))
-        cl.addWidget(self.rank_grp.add_row(_CARD_RANKS[:7], 36))
-        cl.addWidget(self.rank_grp.add_row(_CARD_RANKS[7:], 36))
+        cl.addWidget(bold("Rank"), 0, center)
+        cl.addWidget(self.rank_grp.add_row(_CARD_RANKS[:7]))
+        cl.addWidget(self.rank_grp.add_row(_CARD_RANKS[7:]))
         cl.addWidget(bold("Suit"), 0, center)
-        cl.addWidget(self.suit_grp.add_row(_CARD_SUITS, 48, 16, centered=True))
-        cl.addWidget(bold("Deck"))
-        cl.addWidget(self.deck_grp.add_row(_CARD_DECKS, 34))
+        cl.addWidget(self.suit_grp.add_row(_CARD_SUITS))
+        cl.addWidget(bold("Deck"), 0, center)
+        cl.addWidget(self.deck_grp.add_row(_CARD_DECKS))
         lay.addWidget(self.custom_frame)
 
         lay.addWidget(bold("Search by"), 0, center)
@@ -379,12 +391,20 @@ class KibanaPage(Page):
         self._on_search_by()
 
     def _refresh_custom_ui(self) -> None:
+        blackjack = self.game_type.value() == "Blackjack"
+        bonus_btn = self.card_mode._buttons.get("Bonus Cards")
+        if bonus_btn is not None:
+            bonus_btn.setVisible(blackjack)
+        if not blackjack and self.card_mode.value() == "Bonus Cards":
+            self.card_mode.set_value("All cards")
         custom = self.card_mode.value() == "Custom"
         self.custom_frame.setVisible(custom)
         self.bacc_note.setVisible(custom and _is_baccarat_style(self.game_type.value()))
         if not custom:
             for g in (self.rank_grp, self.suit_grp, self.deck_grp):
                 g.select("")
+        if self.tabs.currentIndex() == 1:
+            self.size_request.emit(*self._card_search_size())
 
     def _on_search_by(self) -> None:
         by_table = self.search_by.value() == "Table"
@@ -406,6 +426,7 @@ class KibanaPage(Page):
 
     def card_search(self) -> None:
         game_type = self.game_type.value()
+        bonus = game_type == "Blackjack" and self.card_mode.value() == "Bonus Cards"
         card_code = None
         bacc_card_id = None
         if self.card_mode.value() == "Custom":
@@ -445,9 +466,14 @@ class KibanaPage(Page):
             if not resolved_id:
                 util.error(self, "Kibana", f"Table {id_value} was not found or has no ID.")
                 return
-            url = _build_card_search_url(search_by, resolved_id, game_type, start_iso, end_is_now, end_iso,
-                                         card_code=card_code)
-            logger.info("Opening Kibana Card Search (%s) id=%s game=%s", search_by, resolved_id, game_type)
+            url = _build_card_search_url(
+                search_by, resolved_id, game_type, start_iso, end_is_now, end_iso,
+                card_code=card_code, bonus=bonus,
+            )
+            logger.info(
+                "Opening Kibana Card Search (%s) id=%s game=%s bonus=%s",
+                search_by, resolved_id, game_type, bonus,
+            )
             webbrowser.open_new_tab(url)
             if bacc_card_id is not None:
                 util.info(self, "Kibana", f"Search for: attributes.cardId: {bacc_card_id}")

@@ -157,7 +157,10 @@ QPushButton#descBtn {{
     padding: 0px 8px; min-height: 26px; max-height: 26px; height: 26px;
 }}
 QPushButton#descBtn:hover {{ background-color: #04d9ff; color: #111111; }}
-QPushButton#cardBtn {{ background-color: #4d4d4d; padding: 2px 4px; font-weight: bold; }}
+QPushButton#cardBtn {{
+    background-color: #4d4d4d; border: none; border-radius: 8px;
+    padding: 0px; font-weight: bold;
+}}
 QPushButton#cardBtn:hover {{ background-color: #666666; }}
 QPushButton#cardBtn[on="true"] {{ background-color: {ACCENT}; color: {ACCENT_TEXT}; }}
 QPushButton#cardBtn[on="true"]:hover {{ background-color: {ACCENT_HOVER}; color: {ACCENT_TEXT}; }}

@@ -8,8 +8,14 @@ const body = document.body;
 const captureWarning = document.getElementById("capture-warning");
 const captureWarningText = document.getElementById("capture-warning-text");
 const dismissCaptureWarning = document.getElementById("dismiss-capture-warning");
+const hideCustom = document.getElementById("hide-custom");
+const editHiddenBtn = document.getElementById("edit-hidden");
+const hiddenEditor = document.getElementById("hidden-editor");
+const DEFAULT_HIDDEN_NAMES = ["GAME_STALLED", "SCHEDULE_MISMATCH", "GP_INACTIVE", "GAME_STALLED_REMINDER"];
 let selectedId = null;
 let currentSignals = [];
+let hideCustomSignals = false;
+let hiddenSignalNames = DEFAULT_HIDDEN_NAMES.slice();
 
 function signalMatchesFailure(signal, failure) {
   if (!signal || !failure) return false;
@@ -90,9 +96,23 @@ function sortBySignalTime(signals) {
   });
 }
 
-function updateStatus(count) {
-  statusLine.textContent =
-    count === 0 ? "No signals" : `${count} signal${count === 1 ? "" : "s"} captured`;
+function normalizeSignalName(name) {
+  return String(name || "").trim().toUpperCase().split(/\s+/).filter(Boolean).join("_");
+}
+
+function isHiddenSignal(signal) {
+  if (!hideCustomSignals) return false;
+  const name = normalizeSignalName(signal && signal.name);
+  return Boolean(name) && hiddenSignalNames.includes(name);
+}
+
+function updateStatus(shown, hidden) {
+  if (shown === 0 && hidden === 0) {
+    statusLine.textContent = "No signals";
+    return;
+  }
+  const shownText = `${shown} signal${shown === 1 ? "" : "s"}`;
+  statusLine.textContent = hidden > 0 ? `${shownText} · ${hidden} hidden` : `${shownText} captured`;
 }
 
 function selectedSignal() {
@@ -104,24 +124,27 @@ function loadSignals() {
   browser.storage.local.get(["signals"], (result) => {
     currentSignals = sortBySignalTime(result.signals || []);
     container.innerHTML = "";
-    updateStatus(currentSignals.length);
+    const visibleSignals = currentSignals.filter((signal) => !isHiddenSignal(signal));
+    updateStatus(visibleSignals.length, currentSignals.length - visibleSignals.length);
     clearStaleUpdateWarning();
 
-    if (!currentSignals.length) {
-      selectedId = null;
+    if (!visibleSignals.length) {
+      if (selectedId && !visibleSignals.some((s) => s.id === selectedId)) selectedId = null;
       const empty = document.createElement("div");
       empty.className = "empty";
-      empty.innerHTML = "No signals yet.<br>TAKE one in backoffice.";
+      empty.innerHTML = currentSignals.length
+        ? "Custom list is hidden.<br>Uncheck it to see those signals again."
+        : "No signals yet.<br>TAKE one in backoffice.";
       container.appendChild(empty);
       return;
     }
 
-    if (selectedId && !currentSignals.some((s) => s.id === selectedId)) {
+    if (selectedId && !visibleSignals.some((s) => s.id === selectedId)) {
       selectedId = null;
     }
 
     let previousDay = undefined;
-    currentSignals.forEach((signal) => {
+    visibleSignals.forEach((signal) => {
       const date = captureTime(signal);
       const day = dayKey(date);
       if (day !== previousDay) {
@@ -190,8 +213,83 @@ function removeSignal(id) {
   });
 }
 
+function rememberFilter(filter) {
+  hideCustomSignals = Boolean(filter && filter.hide);
+  const names = filter && Array.isArray(filter.names) ? filter.names : DEFAULT_HIDDEN_NAMES;
+  hiddenSignalNames = [...new Set(names.map(normalizeSignalName).filter(Boolean))];
+  hideCustom.checked = hideCustomSignals;
+}
+
+function applySignalFilter(filter) {
+  rememberFilter(filter);
+  browser.storage.local.set({ hideCustomSignals, hiddenSignalNames });
+}
+
+function saveSharedNames(names) {
+  applySignalFilter({ hide: hideCustomSignals, names });
+  loadSignals();
+  fetch("http://127.0.0.1:8765/signal-filter", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ names: hiddenSignalNames }),
+  }).catch(() => {
+    /* Ticket Factory is closed — the names stay in the extension until it opens. */
+  });
+}
+
+function editorNames() {
+  const names = new Set(DEFAULT_HIDDEN_NAMES);
+  hiddenSignalNames.forEach((name) => names.add(name));
+  currentSignals.forEach((signal) => {
+    const name = normalizeSignalName(signal && signal.name);
+    if (name && name !== "UNKNOWN") names.add(name);
+  });
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
+function renderHiddenEditor() {
+  hiddenEditor.innerHTML = "";
+  editorNames().forEach((name) => {
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = name;
+    box.checked = hiddenSignalNames.includes(name);
+    label.appendChild(box);
+    label.appendChild(document.createTextNode(name));
+    hiddenEditor.appendChild(label);
+  });
+  const actions = document.createElement("div");
+  actions.className = "editor-actions";
+  const save = document.createElement("button");
+  save.className = "ghost";
+  save.type = "button";
+  save.textContent = "Save";
+  save.addEventListener("click", () => {
+    const names = [...hiddenEditor.querySelectorAll("input:checked")].map((box) => box.value);
+    saveSharedNames(names);
+    hiddenEditor.hidden = true;
+  });
+  actions.appendChild(save);
+  hiddenEditor.appendChild(actions);
+}
+
+hideCustom.addEventListener("change", () => {
+  hideCustomSignals = hideCustom.checked;
+  browser.storage.local.set({ hideCustomSignals });
+  loadSignals();
+});
+
+editHiddenBtn.addEventListener("click", () => {
+  hiddenEditor.hidden = !hiddenEditor.hidden;
+  if (!hiddenEditor.hidden) renderHiddenEditor();
+});
+
 function clearAllSignals() {
-  if (!confirm("Clear all signals from Ticket Factory Assist? They will not be sent to Ticket Factory.")) return;
+  const hiddenNote = hideCustomSignals && currentSignals.some(isHiddenSignal)
+    ? " Hidden signals are included."
+    : "";
+  if (!confirm(`Clear all signals from Ticket Factory Assist? They will not be sent to Ticket Factory.${hiddenNote}`)) return;
   browser.runtime.sendMessage({ type: "clearStoredSignals" }, (result) => {
     const error = browser.runtime.lastError;
     if (error || !result || !result.ok) {
@@ -241,17 +339,30 @@ themeBtn.addEventListener("click", () => {
 
 clearBtn.addEventListener("click", clearAllSignals);
 
-browser.storage.local.get(["dark"], (result) => {
+browser.storage.local.get(["dark", "hideCustomSignals", "hiddenSignalNames"], (result) => {
   // Default dark like Ticket Factory (CTk dark mode)
   applyTheme(result.dark !== false);
+  rememberFilter({
+    hide: result.hideCustomSignals,
+    names: result.hiddenSignalNames,
+  });
+  loadSignals();
+  fetch("http://127.0.0.1:8765/signal-filter", { cache: "no-store" })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      if (!data || !data.ok) return;
+      applySignalFilter({ hide: hideCustomSignals, names: data.names });
+      loadSignals();
+    })
+    .catch(() => {
+      /* Ticket Factory is closed — keep the extension's own list. */
+    });
 });
 
 browser.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.signals) loadSignals();
   if (area === "local" && changes.lastCaptureError) showCaptureWarning(changes.lastCaptureError.newValue);
 });
-
-loadSignals();
 
 function syncNow() {
   browser.runtime.sendMessage({ type: "syncNow" }, () => {
