@@ -28,7 +28,7 @@ A new **Signals** screen, used with the **Ticket Factory Assist** Chrome extensi
 
 A new **Game** screen for game-issue tickets. The screenshots you add are attached to the Jira ticket.
 
-- These tables are built in: 1208 Crazy Pachinko, 1200, 1650 and 1655 Bac Bo, 1203 Balloon Race, 1207 Mega Ball. Type any other table number and it is accepted when that table is Blackjack.
+- Type any table number. The app looks up its game type and shows the same issue list Signals uses for that game.
 - Pachinko: sensor top, sensor bottom, both sensors, puck stuck, puck fell, puck not delivered, elevator stopped, puck landed at an angle. For a sensor issue you can insert the zone numbers, write your own description, or leave the description out. That choice is in Settings.
 - Bac Bo: dice on edge, dice recognition, dice jumped out of the shaker, shaker issue.
 - Balloon Race and Mega Ball: ball fell back into the bulb, balls not floating, no ball at the top, ball stuck in the valve.

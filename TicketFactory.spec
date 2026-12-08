@@ -45,13 +45,14 @@ a = Analysis(
 )
 
 # Drop auto-collected root copies of the OCR DLLs (keep only Tesseract-OCR\...).
-a.binaries = [b for b in a.binaries if Path(str(b[0])).name not in _TESS_NAMES]
-a.datas = [
-    d for d in a.datas
-    if Path(str(d[0])).name not in _TESS_NAMES
-    or str(d[0]).replace('\\', '/').find('Tesseract-OCR/') >= 0
-    or str(d[1]).replace('\\', '/').startswith('Tesseract-OCR')
-]
+# PyInstaller moves the PE files listed in datas into binaries, so match on the
+# destination folder, not only the file name.
+def _root_tess_copy(entry):
+    dest = str(entry[0]).replace('\\', '/')
+    return '/' not in dest and dest in _TESS_NAMES
+
+a.binaries = [b for b in a.binaries if not _root_tess_copy(b)]
+a.datas = [d for d in a.datas if not _root_tess_copy(d)]
 
 pyz = PYZ(a.pure)
 splash = Splash(
