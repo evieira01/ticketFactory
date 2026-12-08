@@ -547,6 +547,83 @@ function clearPendingTake(meta) {
   else if (pendingTakesFallback.length) pendingTakesFallback.shift();
 }
 
+function savedSignalForTicket(ticketId) {
+  const tid = String(ticketId || "");
+  if (!tid) return null;
+  for (const signal of savedSignalRecords.values()) {
+    if (String(signal.ticketId || "") === tid) return signal;
+  }
+  return null;
+}
+
+/** Write a game id onto a signal that was already saved without one. */
+function fillSavedGameId(ticketId, gameId, source) {
+  const game = String(gameId || "").trim();
+  const existing = savedSignalForTicket(ticketId);
+  if (!game || !existing || existing.gameId) return false;
+  const next = { ...existing, gameId: game, ticketId: String(ticketId) };
+  savedSignalRecords.set(String(existing.id), next);
+  log("Filled gameId via", source + ":", next.id, game);
+  saveSignal(next, source);
+  return true;
+}
+
+function cardRootForTake(armed) {
+  if (!armed) return null;
+  if (armed.signalDiv && armed.signalDiv.isConnected) return armed.signalDiv;
+  const tid = armed.ticketId ? String(armed.ticketId) : "";
+  if (!tid) return null;
+  const btn = document.getElementById(`process-ticket-button-${tid}`)
+    || document.getElementById(`process-ticket-button_${tid}`);
+  return btn ? findSignalContainer(btn) : null;
+}
+
+/** Game id painted on the same card. Ignores an id already stored on another signal. */
+function gameIdFromCard(armed) {
+  const root = cardRootForTake(armed);
+  if (!root) return "";
+  const data = captureSignalFromDom(root);
+  if (!data || !data.gameId || hasSeenGameId(data.gameId)) return "";
+  return data.gameId;
+}
+
+function completeFromGameId(armed, gameId, source) {
+  if (!armed || !gameId) return false;
+  return completeTakeFromEntry({
+    ticketId: armed.ticketId || "",
+    gameId,
+    name: armed.name,
+    number: armed.number,
+  }, armed, source);
+}
+
+const GAME_ID_WATCH_MS = 5 * 60 * 1000;
+
+/** After a blank save, keep checking the card and late ticket messages. */
+function watchSavedGameId(armed) {
+  const tid = armed && armed.ticketId ? String(armed.ticketId) : "";
+  if (!tid) return;
+  const until = Date.now() + GAME_ID_WATCH_MS;
+  const tick = () => {
+    if (dead || Date.now() > until) return;
+    const existing = savedSignalForTicket(tid);
+    if (!existing || existing.gameId) return;
+    const cached = ticketsById.get(tid);
+    if (cached && cached.gameId && fillSavedGameId(tid, cached.gameId, "watch-cache")) return;
+    const fromCard = gameIdFromCard(armed);
+    if (fromCard && fillSavedGameId(tid, fromCard, "watch-dom")) return;
+    lookupSharedTicket(tid, (shared) => {
+      if (dead || Date.now() > until) return;
+      const current = savedSignalForTicket(tid);
+      if (!current || current.gameId || !shared || !shared.gameId) return;
+      const merged = mergeSharedTicket(shared);
+      if (merged && merged.gameId) fillSavedGameId(tid, merged.gameId, "watch-shared");
+    });
+    setTimeout(tick, 2000);
+  };
+  setTimeout(tick, 2000);
+}
+
 function completeTakeFromEntry(entry, meta, source) {
   if (entry && isSosSignal(entry.name)) {
     const captured = captureSos(entry);
@@ -589,6 +666,11 @@ function armPendingTake(meta) {
       tid,
       setTimeout(() => {
         if (pendingTakesByTicket.get(tid) === armed) {
+          const lateId = gameIdFromCard(armed);
+          if (lateId && completeFromGameId(armed, lateId, "TAKE-dom-late")) {
+            pendingTakeTimers.delete(tid);
+            return;
+          }
           pendingTakesByTicket.delete(tid);
           // Don't let the signal vanish — save what we have even without gameId.
           const stub = {
@@ -607,8 +689,10 @@ function armPendingTake(meta) {
               ticketId: tid,
               capturedAt: new Date().toISOString(),
             }, "TAKE-expired-stub");
+            watchSavedGameId(armed);
           } else {
             warn("Pending TAKE expired without gameId (already saved)", armed);
+            watchSavedGameId(armed);
           }
         }
         pendingTakeTimers.delete(tid);
@@ -618,6 +702,8 @@ function armPendingTake(meta) {
     let tries = 0;
     const retryShared = () => {
       if (dead || pendingTakesByTicket.get(tid) !== armed) return;
+      const fromCard = gameIdFromCard(armed);
+      if (fromCard && completeFromGameId(armed, fromCard, "TAKE-dom-retry")) return;
       lookupSharedTicket(tid, (shared) => {
         if (dead || pendingTakesByTicket.get(tid) !== armed) return;
         if (shared && shared.gameId) {
@@ -635,6 +721,8 @@ function armPendingTake(meta) {
   setTimeout(() => {
     const i = pendingTakesFallback.indexOf(armed);
     if (i >= 0) {
+      const lateId = gameIdFromCard(armed);
+      if (lateId && completeFromGameId(armed, lateId, "TAKE-dom-late")) return;
       pendingTakesFallback.splice(i, 1);
       const stub = {
         ticketId: "",
@@ -735,6 +823,7 @@ function mergeSharedTicket(entry) {
 }
 
 function finishTakeAfterCacheMiss(meta, signalDiv) {
+  if (signalDiv) meta.signalDiv = signalDiv;
   // Fallback: scrape DOM if the WS cache missed this ticket (late inject / missed hook)
   const data = captureSignalFromDom(signalDiv);
   if (data) {
@@ -951,6 +1040,7 @@ function storeCreated(msg) {
   if (entry.gameId) {
     const pending = findPendingForEntry(entry, signal.name);
     if (pending) completeTakeFromEntry(entry, pending, "TAKE+WS-created");
+    else fillSavedGameId(ticketId, entry.gameId, "ticket.created-late");
   }
 
   tryFlushTicket(ticketId);
@@ -984,6 +1074,7 @@ function storeAssigned(msg) {
     if (pending && completeTakeFromEntry(entry, pending, "TAKE+WS-assigned")) {
       return;
     }
+    fillSavedGameId(ticketId, entry.gameId, "assigned-late");
   }
 
   if (!myUserId || !assignedToMe) return;
@@ -1061,6 +1152,7 @@ function onSharedTicketCacheChanged(map) {
     if (!merged || !merged.gameId) continue;
     const pending = findPendingForEntry(merged, merged.name);
     if (pending) completeTakeFromEntry(merged, pending, "TAKE+shared-cache-push");
+    else fillSavedGameId(merged.ticketId, merged.gameId, "shared-cache-late");
     tryFlushTicket(String(merged.ticketId));
   }
 }
