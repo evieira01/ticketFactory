@@ -1,6 +1,6 @@
 """Shared app identity (version / credits) — keep Settings and the menu in sync."""
 
-VERSION = "v1.4.0e"
+VERSION = "v1.4.0"
 CREDITS = "Made by Eduardo Vieira & Alin Ciosici"
 
 # UI shell preference values stored in preferences.txt → "ui_shell"
