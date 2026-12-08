@@ -1,0 +1,1116 @@
+"""Signals screen (extension inbox) + the signal ticket form (TicketDialog)."""
+
+from __future__ import annotations
+
+import logging
+import sys
+import webbrowser
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QFont
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+import backend  # noqa: E402
+import extension_bridge  # noqa: E402
+
+import issue_types  # noqa: E402
+import theme  # noqa: E402
+import util  # noqa: E402
+from util import (  # noqa: E402
+    DateTimeEdit,
+    ImagePicker,
+    Page,
+    SegmentedButton,
+    SensorZones,
+    bold,
+    button,
+    label,
+    make_header,
+    run_job,
+)
+
+logger = logging.getLogger(__name__)
+
+SIGNALS_SIZE = (420, 520)
+TICKET_SIZE = (420, 620)
+ARCHIVE_SIZE = (520, 400)
+
+W_TABLE, W_SIGNAL, W_TIME, W_ACTION = 70, 190, 80, 28
+GAT_URL = "https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/{id}"
+_DAY_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+def _signal_day(signal: dict):
+    captured = extension_bridge.signal_capture_datetime(signal)
+    return captured.date() if captured else None
+
+
+def _signal_game_id(signal: dict) -> str:
+    signal_id = str(signal.get("id") or "").strip()
+    if signal_id.startswith(("sig-", "extra-", "sos-")):
+        return str(signal.get("gameId") or "").strip()
+    return str(signal.get("gameId") or signal_id).strip()
+
+
+def _day_action_button(text: str, on_click) -> QPushButton:
+    btn = QPushButton(text)
+    btn.setObjectName("unarchiveAction" if text == "Unarchive" else "dayAction")
+    btn.setFixedSize(86, 22)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.clicked.connect(lambda _checked=False: on_click())
+    return btn
+
+
+def _day_header_widget(heading: str, action_text: str, on_click) -> QWidget:
+    """Day label + Archive/Unarchive sitting right next to it (not shoved to the far edge)."""
+    wrap = QWidget()
+    wrap.setAutoFillBackground(True)
+    wrap.setObjectName("dayHeader")
+    wrap.setStyleSheet("QWidget#dayHeader { background-color: #303030; }")
+    lay = QHBoxLayout(wrap)
+    lay.setContentsMargins(6, 0, 4, 0)
+    lay.setSpacing(10)
+    lb = QLabel(heading)
+    f = QFont(lb.font())
+    f.setBold(True)
+    lb.setFont(f)
+    lb.setStyleSheet("color: #bdbdbd; background: transparent;")
+    lay.addWidget(lb)
+    lay.addWidget(_day_action_button(action_text, on_click))
+    lay.addStretch(1)
+    return wrap
+
+
+def _row_action_button(text: str, on_click, *, danger: bool = False) -> QPushButton:
+    btn = QPushButton(text)
+    btn.setObjectName("deleteX" if danger else "rowAction")
+    btn.setFixedSize(22, 22)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.clicked.connect(lambda _checked=False: on_click())
+    return btn
+
+
+# ====================================================================== #
+#                              SIGNALS LIST                              #
+# ====================================================================== #
+class SignalsPage(Page):
+    open_ticket = pyqtSignal(object)
+    apply_to_payout = pyqtSignal(object)  # selected signal → Payouts form (table + game id)
+
+    def __init__(self):
+        super().__init__(SIGNALS_SIZE)
+        self.signals: list[dict] = []
+        self._selected_id = None
+        self._poll_busy = False
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(1500)
+        self._poll_timer.timeout.connect(self._poll_once)
+
+        prefs = backend.load_signals_preferences()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 12, 16, 12)
+
+        self.mode = SegmentedButton(["GAT", "Ticket"], prefs.get("signals_open_mode", "GAT"),
+                                    width=148, height=32)
+        self.mode.changed.connect(self._mode_changed)
+        back = button("Back", self.go_back.emit, width=80, height=32)
+        outer.addWidget(make_header("Signals", self.mode, back))
+
+        hdr = QWidget()
+        hl = QHBoxLayout(hdr)
+        hl.setContentsMargins(6, 0, 0, 0)
+        hl.setSpacing(0)
+        for text, w in (("Table", W_TABLE), ("Signal", W_SIGNAL), ("Time", W_TIME)):
+            lb = QLabel(text)
+            lb.setFixedWidth(w)
+            lb.setStyleSheet("font-weight: bold; font-size: 9pt; color: #a6a6a6;")
+            hl.addWidget(lb)
+        hl.addStretch(1)
+        outer.addWidget(hdr)
+
+        self.tree = QTreeWidget()
+        self.tree.setObjectName("signals")
+        self.tree.setHeaderHidden(True)
+        self.tree.setColumnCount(4)
+        self.tree.setRootIsDecorated(False)
+        self.tree.setIndentation(0)
+        self.tree.setUniformRowHeights(True)
+        self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tree.setSelectionMode(QTreeWidget.SelectionMode.SingleSelection)
+        for i, w in enumerate((W_TABLE, W_SIGNAL, W_TIME, W_ACTION)):
+            self.tree.setColumnWidth(i, w)
+        self.tree.header().setStretchLastSection(False)
+        self.tree.itemSelectionChanged.connect(self._remember_selection)
+        self.tree.itemDoubleClicked.connect(self._on_double_click)
+        outer.addWidget(self.tree, 1)
+
+        self.hide_custom = QCheckBox("Hide custom list")
+        self.hide_custom.setChecked(prefs.get("hide_custom_signals", False))
+        self.hide_custom.toggled.connect(self._hide_custom_changed)
+        outer.addWidget(self.hide_custom, 0, Qt.AlignmentFlag.AlignLeft)
+
+        row = QHBoxLayout()
+        row.addWidget(button("Clear", self.clear_all, "secondary", 90, 34))
+        row.addWidget(button("Archive", self.open_archive_dialog, None, 90, 34))
+        row.addWidget(button("Use for payout", self._emit_apply_to_payout, "secondary", 120, 34))
+        row.addStretch(1)
+        outer.addLayout(row)
+
+    # ---------------- lifecycle ---------------- #
+    def on_show(self) -> None:
+        super().on_show()
+        self.refresh_list()
+        QTimer.singleShot(500, lambda: self._poll_once(reschedule=False))
+
+    def start_extension_inbox_poller(self) -> None:
+        """Called once at startup: purge old archive, restore signals, start the bridge + poll timer."""
+        extension_bridge.inbox_dir()
+        try:
+            purged = extension_bridge.purge_archive()
+            if purged:
+                logger.info("Startup archive purge removed %s old entr(y/ies)", purged)
+        except Exception:  # noqa: BLE001
+            logger.exception("Archive purge failed")
+        try:
+            purged_inbox = extension_bridge.purge_old_inbox_signals()
+            if purged_inbox:
+                logger.info(
+                    "Startup inbox purge removed %s signal file(s) older than %s days",
+                    purged_inbox,
+                    extension_bridge.INBOX_SIGNAL_KEEP_DAYS,
+                )
+        except Exception:  # noqa: BLE001
+            logger.exception("Inbox signal purge failed")
+        try:
+            restored = extension_bridge.load_active_signals()
+            if restored:
+                self.signals[:] = restored
+                logger.info("Restored %s active signal(s) from disk", len(restored))
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to restore active signals")
+        try:
+            extension_bridge.start_bridge_server()
+        except OSError:
+            logger.exception("Extension bridge HTTP server failed to start — TFA cannot write inbox files")
+        self.refresh_list()
+        self._poll_timer.start()
+        logger.info("Extension inbox poller started (%s) bridge=%s archive=%s",
+                    extension_bridge.inbox_dir(), extension_bridge.bridge_url(),
+                    extension_bridge.archive_path())
+
+    # ---------------- polling ---------------- #
+    def _known_ids(self) -> set:
+        return {str(s.get("id")) for s in self.signals if s.get("id")}
+
+    def _poll_once(self, reschedule: bool = True) -> None:
+        if self._poll_busy:
+            return
+        self._poll_busy = True
+        try:
+            try:
+                result = extension_bridge.poll_inbox(self._known_ids())
+            except Exception:  # noqa: BLE001
+                logger.exception("Extension inbox poll failed")
+                result = {"added": [], "removed_ids": [], "expired_ids": []}
+            changed = False
+            expired = [str(sid) for sid in (result.get("expired_ids") or []) if str(sid).strip()]
+            if expired:
+                extension_bridge.queue_extension_removal(*expired)
+            removed = set(result.get("removed_ids") or [])
+            if removed:
+                before = len(self.signals)
+                for s in list(self.signals):
+                    if str(s.get("id")) in removed:
+                        extension_bridge.archive_signal(s)
+                self.signals[:] = [s for s in self.signals if str(s.get("id")) not in removed]
+                extension_bridge.queue_extension_removal(*removed)
+                changed = changed or len(self.signals) != before
+            for signal in result.get("added") or []:
+                sid = str(signal.get("id") or "")
+                if not sid or sid in removed:
+                    continue
+                if extension_bridge.is_archived(sid):  # don't revive Clear/archive races
+                    continue
+                previous = next((s for s in self.signals if str(s.get("id")) == sid), None)
+                if previous and previous.get("gameId") and not signal.get("gameId"):
+                    signal["gameId"] = previous["gameId"]
+                self.signals[:] = [s for s in self.signals if str(s.get("id")) != sid]
+                self.signals.append(signal)
+                changed = True
+            if changed:
+                self.signals[:] = extension_bridge.sort_signals(self.signals)
+                self.refresh_list()
+        finally:
+            self._poll_busy = False
+
+    # ---------------- list ---------------- #
+    def _mode_changed(self, value: str) -> None:
+        mode = (value or "GAT").strip()
+        if mode not in ("GAT", "Ticket"):
+            mode = "GAT"
+            self.mode.set_value(mode)
+        backend.save_signals_open_mode(mode)
+
+    def _hide_custom_changed(self, checked: bool) -> None:
+        backend.save_hide_custom_signals_preference(checked)
+        self.refresh_list(preserve_scroll=True)
+
+    def _selected_signal(self):
+        items = self.tree.selectedItems()
+        if not items:
+            return None
+        sid = items[0].data(0, Qt.ItemDataRole.UserRole)
+        for s in self.signals:
+            if str(s.get("id")) == str(sid):
+                return s
+        return None
+
+    def _remember_selection(self) -> None:
+        sig = self._selected_signal()
+        self._selected_id = sig.get("id") if sig else None
+
+    def refresh_list(self, *, preserve_scroll: bool = False) -> None:
+        scroll_value = self.tree.verticalScrollBar().value() if preserve_scroll else None
+        self.signals[:] = extension_bridge.sort_signals(self.signals)
+        try:
+            extension_bridge.save_active_signals(self.signals)
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to persist active signals")
+        prev_id = self._selected_id
+        self.tree.blockSignals(True)
+        self.tree.clear()
+        select_item = None
+        previous_day = object()
+        hidden_names = set(backend.load_hidden_signal_names()) if self.hide_custom.isChecked() else set()
+        for signal in self.signals:
+            sid = str(signal.get("id") or "")
+            if not sid:
+                continue
+            if backend.normalize_signal_name(signal.get("name")) in hidden_names:
+                continue
+            day = _signal_day(signal)
+            if day != previous_day:
+                heading = extension_bridge.format_signal_day_heading(day)
+                hdr = QTreeWidgetItem(["", "", "", ""])
+                hdr.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                hdr.setData(0, _DAY_ROLE, day.isoformat() if day else "")
+                for c in range(4):
+                    hdr.setBackground(c, QBrush(QColor("#303030")))
+                self.tree.addTopLevelItem(hdr)
+                hdr.setFirstColumnSpanned(True)
+                self.tree.setItemWidget(
+                    hdr, 0,
+                    _day_header_widget(
+                        heading, "Archive",
+                        lambda d=day, h=heading: self.archive_day(d, h),
+                    ),
+                )
+                previous_day = day
+            item = QTreeWidgetItem([
+                str(signal.get("number") or "—"),
+                str(signal.get("name") or "Unknown"),
+                str(signal.get("time") or "—"),
+            ])
+            item.setData(0, Qt.ItemDataRole.UserRole, sid)
+            self.tree.addTopLevelItem(item)
+            if sid.startswith("sos-"):
+                for column in range(self.tree.columnCount()):
+                    item.setBackground(column, QBrush(QColor("#9b3333")))
+                    item.setForeground(column, QBrush(QColor("#ffffff")))
+                remove = _row_action_button(
+                    "×", lambda signal_id=sid: self.dismiss_sos(signal_id))
+                remove.setObjectName("signalRemove")
+                remove.setToolTip("Remove SOS from your list")
+                remove.setAccessibleName("Remove SOS from your list")
+                self.tree.setItemWidget(item, 3, remove)
+            else:
+                archive_btn = _row_action_button(
+                    "×",
+                    lambda signal_id=sid: self.archive_one_by_id(signal_id),
+                )
+                archive_btn.setObjectName("signalRemove")
+                archive_btn.setToolTip("Archive signal")
+                archive_btn.setAccessibleName("Archive signal")
+                self.tree.setItemWidget(item, 3, archive_btn)
+            if prev_id and sid == str(prev_id):
+                select_item = item
+        self.tree.blockSignals(False)
+        if select_item is not None:
+            self.tree.setCurrentItem(select_item)
+            if not preserve_scroll:
+                self.tree.scrollToItem(select_item)
+        if scroll_value is not None:
+            self.tree.doItemsLayout()
+            self.tree.verticalScrollBar().setValue(scroll_value)
+
+    # ---------------- actions ---------------- #
+    def archive_day(self, day, heading: str | None = None) -> None:
+        """Archive every active signal that belongs to the given calendar day."""
+        matches = [s for s in self.signals if _signal_day(s) == day]
+        if not matches:
+            return
+        label = heading or extension_bridge.format_signal_day_heading(day)
+        if not util.confirm(
+            self,
+            "Archive day",
+            f"Archive all {len(matches)} signal(s) from {label}?",
+        ):
+            return
+        ids = []
+        for sig in list(matches):
+            sid = str(sig.get("id") or "").strip()
+            if not sid:
+                continue
+            extension_bridge.archive_signal(sig)
+            extension_bridge.delete_signal_files(sid)
+            ids.append(sid)
+        if ids:
+            extension_bridge.queue_extension_removal(*ids)
+        id_set = set(ids)
+        self.signals[:] = [s for s in self.signals if str(s.get("id")) not in id_set]
+        if self._selected_id in id_set:
+            self._selected_id = None
+        self.refresh_list()
+        logger.info(
+            "User archived day %s (%s signal(s)): %s",
+            label,
+            len(ids),
+            ", ".join(
+                f"#{(s.get('number') or '—')} {(s.get('name') or '?')} [{str(s.get('id') or '')[:12]}]"
+                for s in matches if str(s.get("id") or "").strip()
+            ),
+        )
+
+    def clear_all(self) -> None:
+        """Move every active signal into the archive (kept 3 days) and sync the extension popup."""
+        if not self.signals:
+            return
+        snapshot = list(self.signals)
+        ids = []
+        for sig in snapshot:
+            sid = str(sig.get("id") or "").strip()
+            if not sid:
+                continue
+            extension_bridge.archive_signal(sig)
+            extension_bridge.delete_signal_files(sid)
+            ids.append(sid)
+        if ids:
+            extension_bridge.queue_extension_removal(*ids)
+        self.signals[:] = []
+        self._selected_id = None
+        self.refresh_list()
+        logger.info(
+            "User cleared %s signal(s) into archive: %s",
+            len(ids),
+            ", ".join(
+                f"#{(s.get('number') or '—')} {(s.get('name') or '?')} [{str(s.get('id') or '')[:12]}]"
+                for s in snapshot if str(s.get("id") or "").strip()
+            ),
+        )
+
+    def dismiss_sos(self, signal_id: str) -> None:
+        """Remove this SOS locally without putting it in the archive."""
+        sig = next((s for s in self.signals if str(s.get("id")) == signal_id), None)
+        try:
+            extension_bridge.dismiss_sos(signal_id)
+            extension_bridge.delete_signal_files(signal_id)
+            extension_bridge.queue_extension_removal(signal_id)
+        except (OSError, ValueError):
+            logger.exception("Failed to remove SOS signal: %s", signal_id)
+            util.error(self, "Signals", "Could not remove the SOS signal. Please try again.")
+            return
+        self.signals[:] = [s for s in self.signals if str(s.get("id")) != signal_id]
+        if self._selected_id == signal_id:
+            self._selected_id = None
+        self.refresh_list(preserve_scroll=True)
+        logger.info(
+            "User deleted SOS signal (not archived): table=%s name=%s id=%s",
+            (sig or {}).get("number"),
+            (sig or {}).get("name"),
+            signal_id,
+        )
+
+    def archive_one_by_id(self, signal_id: str) -> None:
+        sid = str(signal_id or "").strip()
+        if not sid:
+            return
+        sig = next((s for s in self.signals if str(s.get("id")) == sid), None)
+        if sig:
+            self.archive_one(sig, preserve_scroll=True)
+
+    def archive_one(self, sig: dict, *, preserve_scroll: bool = False) -> None:
+        if not sig:
+            return
+        sid = str(sig.get("id") or "").strip()
+        if not sid:
+            return
+        extension_bridge.archive_signal(sig)
+        extension_bridge.delete_signal_files(sid)
+        extension_bridge.queue_extension_removal(sid)
+        self.signals[:] = [s for s in self.signals if str(s.get("id")) != sid]
+        if self._selected_id == sid:
+            self._selected_id = None
+        self.refresh_list(preserve_scroll=preserve_scroll)
+        logger.info(
+            "User archived signal: table=%s name=%s id=%s gameId=%s ticketId=%s",
+            sig.get("number"),
+            sig.get("name"),
+            sid,
+            sig.get("gameId") or "",
+            sig.get("ticketId") or "",
+        )
+
+    def _emit_apply_to_payout(self) -> None:
+        sig = self._selected_signal()
+        if not sig or not sig.get("id"):
+            util.warning(self, "Payouts", "Select a signal first.")
+            return
+        self.apply_to_payout.emit(sig)
+
+    def _on_double_click(self, item, _col=0) -> None:
+        if item is None or not item.data(0, Qt.ItemDataRole.UserRole):
+            return  # date header row
+        sig = self._selected_signal()
+        if not sig or not sig.get("id"):
+            logger.warning("Signals double-click: nothing selected")
+            return
+        if str(sig.get("id") or "").startswith("sos-"):
+            SosTicketDialog(sig, self).exec()
+            return
+        game_id = _signal_game_id(sig)
+        if not game_id:
+            util.warning(self, "Signal", "This signal has no game ID, so its GAT or ticket cannot be opened.")
+            return
+        webbrowser.open(GAT_URL.format(id=game_id))
+        if (self.mode.value() or "GAT") == "Ticket":
+            logger.info("Signals Ticket mode → Signal Ticket + GAT (id=%s)", sig.get("id"))
+            self.open_ticket.emit(sig)
+            return
+        self.archive_one(sig)
+
+    def open_archive_dialog(self) -> None:
+        ArchiveDialog(self).exec()
+        self.refresh_list()
+
+    def revert(self, sid: str) -> bool:
+        restored = extension_bridge.restore_from_archive(sid)
+        if not restored:
+            return False
+        self.signals[:] = [s for s in self.signals if str(s.get("id")) != sid]
+        self.signals.append(restored)
+        self.signals[:] = extension_bridge.sort_signals(self.signals)
+        self._selected_id = sid
+        self.refresh_list()
+        logger.info("Reverted signal from archive: id=%s", sid)
+        return True
+
+
+class SosTicketDialog(QDialog):
+    """Create an SOS downtime ticket using the table and game from the signal."""
+
+    def __init__(self, signal: dict, parent=None):
+        super().__init__(parent)
+        self.signal = dict(signal)
+        self._busy = False
+        self.setWindowTitle("SOS ticket")
+        self.setMinimumWidth(340)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.addWidget(bold("SOS — Table " + str(self.signal.get("number") or "—")))
+        lay.addWidget(bold("Start Time (YYYY-MM-DD HH:MM)"))
+        self.start_edit = DateTimeEdit()
+        lay.addWidget(self.start_edit)
+        lay.addWidget(bold("End Time (YYYY-MM-DD HH:MM)"))
+        self.end_edit = DateTimeEdit()
+        lay.addWidget(self.end_edit)
+        self.create_btn = button("Create Ticket", self.create_ticket, "big", 160, 36)
+        lay.addWidget(self.create_btn, 0, Qt.AlignmentFlag.AlignHCenter)
+
+    def create_ticket(self) -> None:
+        if self._busy:
+            return
+        table = str(self.signal.get("number") or "").strip()
+        game_id = str(self.signal.get("gameId") or "").strip()
+        if not table or not game_id:
+            util.error(self, "SOS", "The signal is missing its table number or game ID. A ticket cannot be created from it.")
+            return
+        start, end = self.start_edit.text().strip(), self.end_edit.text().strip()
+        if not util.valid_time_range(self, start, end):
+            return
+        self._busy = True
+        self.create_btn.setEnabled(False)
+        util.show_creating_overlay()
+
+        def work():
+            return backend.dt(table, start, end, game_id, 0, "")
+
+        def finish(rc):
+            self._busy = False
+            self.create_btn.setEnabled(True)
+            if rc == 0:
+                page = self.parent()
+                if page is not None and hasattr(page, "archive_one"):
+                    page.archive_one(self.signal)
+                self.accept()
+                util.play_sound()
+                util.show_tickets_created_popup()
+            elif rc == -2:
+                util.hide_creating_overlay(force=True)
+                util.play_nudge_sound()
+                util.show_jira_timeout_popup([table], on_retry=lambda *_: self.create_ticket())
+            else:
+                util.hide_creating_overlay(force=True)
+                util.play_nudge_sound()
+                util.show_ticket_bad_request_popup([table], on_retry=lambda *_: self.create_ticket())
+
+        def failed(exc):
+            self._busy = False
+            self.create_btn.setEnabled(True)
+            util.hide_creating_overlay(force=True)
+            util.error(self, "SOS ticket", str(exc))
+
+        run_job(work, finish, failed)
+
+    def reject(self) -> None:
+        if not self._busy:
+            super().reject()
+
+    def closeEvent(self, event) -> None:
+        if self._busy:
+            event.ignore()
+        else:
+            super().closeEvent(event)
+
+
+class ArchiveDialog(QDialog):
+    """Browse archived signals — day unarchive, plus Revert/Delete modes for per-row actions."""
+
+    def __init__(self, page: SignalsPage):
+        super().__init__(page)
+        self._page = page
+        self._mode = None  # None | "revert" | "delete"
+        self.setWindowTitle("Archive")
+        self.setFixedSize(*ARCHIVE_SIZE)
+        self.setModal(True)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 14, 14, 14)
+        lay.addWidget(label("Archived signals", "bold"))
+
+        hdr = QWidget()
+        hl = QHBoxLayout(hdr)
+        hl.setContentsMargins(6, 0, 0, 0)
+        hl.setSpacing(0)
+        for text, w in (("Table", W_TABLE), ("Signal", W_SIGNAL), ("Time", W_TIME)):
+            lb = QLabel(text)
+            lb.setFixedWidth(w)
+            lb.setStyleSheet("font-weight: bold; font-size: 9pt; color: #a6a6a6;")
+            hl.addWidget(lb)
+        hl.addStretch(1)
+        lay.addWidget(hdr)
+
+        self.tree = QTreeWidget()
+        self.tree.setObjectName("archive")
+        self.tree.setHeaderHidden(True)
+        self.tree.setColumnCount(4)
+        self.tree.setRootIsDecorated(False)
+        self.tree.setIndentation(0)
+        self.tree.setUniformRowHeights(True)
+        self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tree.setSelectionMode(QTreeWidget.SelectionMode.NoSelection)
+        for i, w in enumerate((W_TABLE, W_SIGNAL, W_TIME, W_ACTION)):
+            self.tree.setColumnWidth(i, w)
+        self.tree.header().setStretchLastSection(False)
+        lay.addWidget(self.tree, 1)
+
+        row = QHBoxLayout()
+        self.revert_btn = button("Revert", self._toggle_revert, "secondary", 100)
+        self.delete_btn = button("Delete", self._toggle_delete, "danger", 100)
+        self.delete_all_btn = button("Delete all", self._delete_all, "danger", 110)
+        row.addWidget(self.revert_btn)
+        row.addWidget(self.delete_btn)
+        row.addWidget(self.delete_all_btn)
+        row.addStretch(1)
+        row.addWidget(button("Close", self.accept, None, 80))
+        lay.addLayout(row)
+        self._refresh()
+
+    def _set_mode(self, mode: str | None) -> None:
+        self._mode = mode
+        if mode == "revert":
+            self.revert_btn.set_chrome(bg="#2d7d2d", hover="#236b23")
+        else:
+            self.revert_btn.set_chrome(bg=theme.GRAY_BTN, hover=theme.GRAY_BTN_HOVER)
+        if mode == "delete":
+            self.delete_btn.set_chrome(bg=theme.DANGER, hover=theme.DANGER_HOVER)
+        else:
+            self.delete_btn.set_chrome(bg=theme.DANGER, hover=theme.DANGER_HOVER)
+        self._refresh()
+
+    def _toggle_revert(self) -> None:
+        self._set_mode(None if self._mode == "revert" else "revert")
+
+    def _toggle_delete(self) -> None:
+        self._set_mode(None if self._mode == "delete" else "delete")
+
+    def _refresh(self) -> None:
+        entries = extension_bridge.sort_signals(extension_bridge.list_archive())
+        self.delete_all_btn.setEnabled(
+            any(str(entry.get("id") or "").strip() for entry in entries)
+        )
+        self.tree.clear()
+        if not entries:
+            empty = QTreeWidgetItem(["", "(empty)", "", ""])
+            empty.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            self.tree.addTopLevelItem(empty)
+            return
+        previous_day = object()
+        for entry in entries:
+            sid = str(entry.get("id") or "")
+            if not sid:
+                continue
+            day = _signal_day(entry)
+            if day != previous_day:
+                heading = extension_bridge.format_signal_day_heading(day)
+                hdr = QTreeWidgetItem(["", "", "", ""])
+                hdr.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                for c in range(4):
+                    hdr.setBackground(c, QBrush(QColor("#303030")))
+                self.tree.addTopLevelItem(hdr)
+                hdr.setFirstColumnSpanned(True)
+                self.tree.setItemWidget(
+                    hdr, 0,
+                    _day_header_widget(
+                        heading, "Unarchive",
+                        lambda d=day, h=heading: self._unarchive_day(d, h),
+                    ),
+                )
+                previous_day = day
+            item = QTreeWidgetItem([
+                str(entry.get("number") or "—"),
+                str(entry.get("name") or "Unknown"),
+                str(entry.get("time") or "—"),
+            ])
+            item.setData(0, Qt.ItemDataRole.UserRole, sid)
+            self.tree.addTopLevelItem(item)
+            if self._mode == "revert":
+                self.tree.setItemWidget(
+                    item, 3,
+                    _row_action_button("↩", lambda signal_id=sid: self._revert_one(signal_id)),
+                )
+            elif self._mode == "delete":
+                btn = _row_action_button(
+                    "×", lambda signal_id=sid: self._delete_one(signal_id), danger=True)
+                btn.setToolTip("Delete permanently")
+                self.tree.setItemWidget(item, 3, btn)
+
+    def _unarchive_day(self, day, heading: str | None = None) -> None:
+        matches = [e for e in extension_bridge.list_archive() if _signal_day(e) == day]
+        if not matches:
+            return
+        label = heading or extension_bridge.format_signal_day_heading(day)
+        if not util.confirm(
+            self,
+            "Unarchive day",
+            f"Unarchive all {len(matches)} signal(s) from {label}?",
+        ):
+            return
+        restored = 0
+        for entry in matches:
+            if self._page.revert(str(entry.get("id") or "")):
+                restored += 1
+        self._refresh()
+        logger.info("Unarchived day %s (%s signal(s))", label, restored)
+
+    def _revert_one(self, sid: str) -> None:
+        if self._page.revert(sid):
+            self._refresh()
+
+    def _delete_one(self, sid: str) -> None:
+        if not sid:
+            return
+        if not util.confirm(
+            self,
+            "Delete archived signal",
+            "Permanently delete this archived signal? This cannot be undone.",
+            danger=True,
+        ):
+            return
+        entry = next((e for e in extension_bridge.list_archive() if str(e.get("id")) == sid), None)
+        if extension_bridge.delete_from_archive(sid):
+            extension_bridge.queue_extension_removal(sid)
+            self._refresh()
+            logger.info(
+                "User permanently deleted archived signal: table=%s name=%s id=%s",
+                (entry or {}).get("number"),
+                (entry or {}).get("name"),
+                sid,
+            )
+
+    def _delete_all(self) -> None:
+        entries = extension_bridge.list_archive()
+        count = sum(1 for entry in entries if str(entry.get("id") or "").strip())
+        if count == 0:
+            return
+        noun = "signal" if count == 1 else "signals"
+        if not util.confirm(
+            self,
+            "Delete all",
+            f"Are you sure you want to permanently delete all {count} archived {noun}? "
+            "This cannot be undone.",
+            danger=True,
+        ):
+            return
+        removed = extension_bridge.delete_all_from_archive()
+        if removed:
+            extension_bridge.queue_extension_removal(*removed)
+        self._refresh()
+        logger.info("User permanently deleted all archived signals (%s)", len(removed))
+
+
+# ====================================================================== #
+#                      SIGNAL TICKET FORM (Ticket mode)                  #
+# ====================================================================== #
+class TicketDialog(Page):
+    """Ticket form for a signal. Shown as a page (same as the original app's screen)."""
+
+    open_signals = pyqtSignal()
+    ticket_created = pyqtSignal(object)  # archived by SignalsPage after a successful create
+
+    def __init__(self):
+        super().__init__(TICKET_SIZE)
+        self._signal: dict | None = None
+        self._busy = False
+
+        prefs = backend.load_signals_preferences()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 12, 16, 12)
+        outer.addWidget(make_header("Ticket", button("Back", self.go_back.emit, width=80)))
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body = QWidget()
+        scroll.setWidget(body)
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(0, 8, 8, 0)
+        lay.setSpacing(2)
+        outer.addWidget(scroll, 1)
+
+        # ---- read-only info ----
+        top = QHBoxLayout()
+        col1, col2 = QVBoxLayout(), QVBoxLayout()
+        col1.addWidget(bold("Table number"))
+        col2.addWidget(bold("Game Type"))
+        self.table_entry = self._ro_entry()
+        self.game_type_entry = self._ro_entry()
+        col1.addWidget(self.table_entry)
+        col2.addWidget(self.game_type_entry)
+        top.addLayout(col1)
+        top.addSpacing(8)
+        top.addLayout(col2)
+        lay.addLayout(top)
+        lay.addSpacing(8)
+        lay.addWidget(bold("Table name"))
+        self.name_entry = self._ro_entry()
+        lay.addWidget(self.name_entry)
+        lay.addSpacing(10)
+
+        # ---- downtime ----
+        self.downtime_cb = QCheckBox("Downtime from screenshots")
+        self.downtime_cb.setChecked(bool(prefs.get("signal_downtime_from_screenshots", False)))
+        self.downtime_cb.toggled.connect(self._on_downtime_toggle)
+        lay.addWidget(self.downtime_cb)
+        self.dt_fields = QWidget()
+        dl = QVBoxLayout(self.dt_fields)
+        dl.setContentsMargins(0, 4, 0, 6)
+        dl.setSpacing(2)
+        dl.addWidget(bold("Start Time (YYYY-MM-DD HH:MM)"))
+        self.start_edit = DateTimeEdit(placeholder="e.g. 2026-01-31 12:30")
+        self.start_edit.setText("")
+        dl.addWidget(self.start_edit)
+        dl.addSpacing(6)
+        dl.addWidget(bold("End Time (YYYY-MM-DD HH:MM)"))
+        self.end_edit = DateTimeEdit(placeholder="e.g. 2026-01-31 12:45")
+        self.end_edit.setText("")
+        dl.addWidget(self.end_edit)
+        lay.addWidget(self.dt_fields)
+        self.dt_fields.setEnabled(not self.downtime_cb.isChecked())
+
+        # ---- issue type ----
+        self.roulette_sel = SegmentedButton(["Roulette", "Lightning Roulette"], "Roulette")
+        self.roulette_sel.changed.connect(lambda _v: self._apply_issue_types())
+        self.roulette_sel.hide()
+        lay.addWidget(self.roulette_sel, 0, Qt.AlignmentFlag.AlignLeft)
+        lay.addSpacing(6)
+        lay.addWidget(bold("Issue type"))
+        self.issue_combo = QComboBox()
+        self.issue_combo.setFixedWidth(280)
+        self.issue_combo.addItems(issue_types.GAME_ISSUE_TYPES)
+        self.issue_combo.currentTextChanged.connect(self._issue_changed)
+        lay.addWidget(self.issue_combo, 0, Qt.AlignmentFlag.AlignLeft)
+        lay.addSpacing(8)
+
+        self.zones = SensorZones()
+        lay.addWidget(self.zones)
+
+        self.ball_frame = QWidget()
+        bl = QHBoxLayout(self.ball_frame)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.addWidget(QLabel("Game resolution"))
+        self.ball_resolution = QComboBox()
+        self.ball_resolution.addItems(["Canceled", "Resolved"])
+        self.ball_resolution.setFixedWidth(120)
+        bl.addWidget(self.ball_resolution)
+        bl.addStretch(1)
+        lay.addWidget(self.ball_frame)
+
+        self.undo_cb = QCheckBox("Undo ball(s)")
+        self.undo_cb.setChecked(True)
+        lay.addWidget(self.undo_cb)
+
+        self.shaker_frame = QWidget()
+        sl = QVBoxLayout(self.shaker_frame)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.addWidget(QLabel("Shaker number"))
+        srow = QHBoxLayout()
+        self.shaker_cbs = [QCheckBox(str(n)) for n in range(1, 5)]
+        for cb in self.shaker_cbs:
+            srow.addWidget(cb)
+        srow.addStretch(1)
+        sl.addLayout(srow)
+        lay.addWidget(self.shaker_frame)
+
+        lay.addSpacing(4)
+        lay.addWidget(bold("Images"))
+        self.images = ImagePicker(110, 80)
+        lay.addWidget(self.images)
+        lay.addSpacing(4)
+        self.create_btn = button("Create Ticket", self.create_ticket, "big", 160, 36)
+        lay.addWidget(self.create_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        lay.addStretch(1)
+
+        self._issue_changed()
+
+    # ---------------- helpers ---------------- #
+    @staticmethod
+    def _ro_entry() -> QLineEdit:
+        e = QLineEdit()
+        e.setReadOnly(True)
+        return e
+
+    def _game_type(self) -> str:
+        return self.game_type_entry.text().strip()
+
+    def _on_downtime_toggle(self, enabled: bool) -> None:
+        backend.save_signal_downtime_from_screenshots_preference(enabled)
+        self.dt_fields.setEnabled(not enabled)
+
+    def _issue_changed(self, *_args) -> None:
+        issue = self.issue_combo.currentText()
+        self.zones.set_history_game_type(self._game_type())
+        self.zones.set_issue(issue)
+        self.ball_frame.setVisible(issue == "Ball fell back into the bulb")
+        self.undo_cb.setVisible(issue == "Balls not floating")
+        self.shaker_frame.setVisible(issue == "Shaker issue")
+
+    def _apply_issue_types(self) -> None:
+        values = issue_types.choices(self._game_type(), self.roulette_sel.value()) or ["(no issue types)"]
+        current = self.issue_combo.currentText()
+        self.issue_combo.blockSignals(True)
+        self.issue_combo.clear()
+        self.issue_combo.addItems(values)
+        self.issue_combo.setCurrentText(current if current in values else values[0])
+        self.issue_combo.blockSignals(False)
+        self._issue_changed(self.issue_combo.currentText())
+        self._issue_changed()
+
+    # ---------------- load ---------------- #
+    def load(self, sig) -> None:
+        """Fill the read-only fields from the signal + tables.csv and reset the form extras."""
+        self._signal = sig if isinstance(sig, dict) else None
+        table_num, table_name, game_type = "", "—", "—"
+        if isinstance(sig, dict):
+            table_num = str(sig.get("number") or "").strip()
+            if table_num:
+                if backend.load_table_fetch_mode() == "on_demand":
+                    table_name = game_type = "Looking up table…"
+                else:
+                    looked = backend.getTableName(table_num)
+                    table_name = str(looked) if (looked != -1 and looked) else "(not in tables.csv)"
+                    gt = backend.getTableGameType(table_num)
+                    if gt != -1 and gt:
+                        game_type = str(gt)
+                    elif table_name == "(not in tables.csv)":
+                        game_type = "(not in tables.csv)"
+            else:
+                table_name = game_type = "(no table on signal)"
+        self.table_entry.setText(table_num or "—")
+        self.name_entry.setText(table_name)
+        self.game_type_entry.setText(game_type)
+        if "roulette" in game_type.casefold():
+            self.roulette_sel.show()
+            self.roulette_sel.set_value("Lightning Roulette" if "lightning" in game_type.casefold()
+                                        else "Roulette")
+        else:
+            self.roulette_sel.hide()
+        self._apply_issue_types()
+        self.images.clear()
+        self.zones.reset()
+        self.ball_resolution.setCurrentText("Canceled")
+        self.undo_cb.setChecked(True)
+        for cb in self.shaker_cbs:
+            cb.setChecked(False)
+        self.start_edit.setText("")
+        self.end_edit.setText("")
+        prefs = backend.load_signals_preferences()
+        self.downtime_cb.blockSignals(True)
+        self.downtime_cb.setChecked(bool(prefs.get("signal_downtime_from_screenshots", False)))
+        self.downtime_cb.blockSignals(False)
+        self.dt_fields.setEnabled(not self.downtime_cb.isChecked())
+        self._lookup_generation = getattr(self, "_lookup_generation", 0) + 1
+        generation = self._lookup_generation
+        self.create_btn.setEnabled(not self._busy)
+        if table_num and backend.load_table_fetch_mode() == "on_demand":
+            self.create_btn.setEnabled(False)
+            def complete(entry):
+                if generation != self._lookup_generation:
+                    return
+                if not entry:
+                    self.name_entry.setText("(table not found)")
+                    self.game_type_entry.setText("—")
+                    self._apply_issue_types()
+                    return
+                self.name_entry.setText(entry[2] or "—")
+                self.game_type_entry.setText(entry[5] or "—")
+                self._apply_issue_types()
+                self.create_btn.setEnabled(not self._busy)
+            def failed(exc):
+                if generation != self._lookup_generation:
+                    return
+                self.name_entry.setText("(lookup failed)")
+                self.game_type_entry.setText("—")
+                self._apply_issue_types()
+                util.error(self, "Table lookup", f"Could not look up table {table_num}: {exc}")
+            run_job(lambda: backend._lookup_table(table_num), complete, failed)
+
+    # ---------------- create ---------------- #
+    def create_ticket(self) -> None:
+        logger.info("Button pressed: Create Ticket (Signal)")
+        if self._busy:
+            logger.warning("Signal ticket create ignored — already in progress")
+            return
+        sig = self._signal or {}
+        table = str(sig.get("number") or "").strip()
+        game_id = _signal_game_id(sig)
+        if not table or not game_id:
+            util.error(self, "Ticket", "Signal is missing table number or game id.")
+            return
+
+        images = list(self.images.paths)
+        if self.downtime_cb.isChecked():
+            times = sorted(t for image in images if (t := util.parse_time_from_filename(image)))
+            if len(times) < 2:
+                util.warning(self, "Ticket", "Add at least 2 images with a timestamp in the file name "
+                             "(e.g. 2026-01-31_12-30-45) for downtime.")
+                return
+            start_time, end_time = (t.strftime("%Y-%m-%d %H:%M") for t in times[:2])
+        else:
+            start_time, end_time = self.start_edit.text().strip(), self.end_edit.text().strip()
+            if not start_time and not end_time:
+                start_time = end_time = util.now()  # Jira "table not affected" path
+        if not util.valid_time_range(self, start_time, end_time):
+            return
+        include_dt = start_time != end_time
+
+        game_type = self._game_type()
+        issue_label = self.issue_combo.currentText()
+        values = issue_types.choices(game_type, self.roulette_sel.value())
+        if not issue_label or issue_label not in values or issue_label.startswith("("):
+            util.error(self, "Ticket", f"No valid issue type for game type “{game_type}”.")
+            return
+
+        issue_type = issue_types.jira_issue_type(game_type, issue_label, undo_balls=self.undo_cb.isChecked())
+        if issue_type is None:
+            util.info(self, "Ticket", f"Jira field mapping is not implemented yet for: {issue_label}")
+            return
+
+        shakers = [i for i, cb in enumerate(self.shaker_cbs, 1) if cb.isChecked()]
+        if issue_type == "shaker_issue" and not shakers:
+            util.error(self, "Ticket", "Select at least one shaker number.")
+            return
+        description = self.zones.description()
+        if description is None:
+            util.error(self, "Ticket", "Select the required sensor zones.")
+            return
+        typed_description = (
+            description
+            if backend.load_pachinko_description_mode() == "description" and description.strip()
+            else ""
+        )
+        if issue_type == "ball_fell_into_bulb" and self.ball_resolution.currentText() == "Resolved":
+            issue_type = "ball_fell_into_bulb_resolved"
+            description = "Game resumed as the ball was still in the tube."
+            typed_description = ""
+
+        timestamp = extension_bridge.format_payout_timestamp(sig) or str(sig.get("time") or "")
+        logger.info("Signal ticket create: table=%s game_type=%s game_id=%s issue=%s downtime=%s",
+                    table, game_type, game_id, issue_label, include_dt)
+
+        self._busy = True
+        self.create_btn.setEnabled(False)
+        util.show_creating_overlay()
+
+        def work():
+            return backend.gameIssue(table, start_time, end_time, game_id, issue_type, timestamp,
+                                     images, description=description, shakers=shakers)
+
+        def finish(rc):
+            try:
+                if rc == 0:
+                    if typed_description:
+                        util.note_description_used(
+                            typed_description,
+                            section="game",
+                            game_type=game_type,
+                        )
+                    # GAT already opened on signal double-click — don't open again here.
+                    util.play_sound()
+                    util.show_tickets_created_popup()
+                    self._apply_issue_types()
+                    self.images.clear()
+                    if isinstance(sig, dict) and sig.get("id"):
+                        self.ticket_created.emit(dict(sig))
+                elif rc == -2:
+                    util.hide_creating_overlay(force=True)
+                    util.play_nudge_sound()
+                    util.show_jira_timeout_popup([table], on_retry=lambda *_: self.create_ticket())
+                else:
+                    util.hide_creating_overlay(force=True)
+                    util.play_nudge_sound()
+                    util.show_ticket_bad_request_popup([table], on_retry=lambda *_: self.create_ticket())
+            finally:
+                util.hide_creating_overlay()
+                self._busy = False
+                self.create_btn.setEnabled(True)
+
+        def failed(_exc):
+            finish(-1)
+
+        run_job(work, finish, failed)

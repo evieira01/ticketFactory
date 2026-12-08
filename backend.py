@@ -14,6 +14,8 @@ import csv
 import logging
 import time
 from typing import Callable, List, Optional
+import mimetypes
+from contextlib import ExitStack
 
 from windows_tz import WINDOWS_TZ_TO_IANA
 
@@ -88,16 +90,26 @@ def setPAT(newPAT):
     if not newPAT:
         logger.warning("New PAT is empty, deleting password")
         keyring.delete_password("ticketFactory", "PAT")
+        invalidate_pat_status_cache()
         return False
     keyring.set_password("ticketFactory", "PAT", newPAT)
     logger.info("New PAT saved")
+    invalidate_pat_status_cache()
     return True
 
 
 JIRA_MYSELF_URL = "https://jira.evolution.com/rest/api/2/myself"
 
+# Menu / Payouts re-check at most once per TTL (Verify / Retry can force).
+_STATUS_CACHE_TTL_S = 20 * 60
+_pat_status_cache: dict = {"status": None, "checked_at": 0.0, "token": None}
 
-def verifyPatStatus():
+
+def invalidate_pat_status_cache() -> None:
+    _pat_status_cache.update(status=None, checked_at=0.0, token=None)
+
+
+def verifyPatStatus(force: bool = False):
     """
     Probe the stored PAT against Jira REST (GET /myself).
 
@@ -105,37 +117,56 @@ def verifyPatStatus():
         'empty' — nothing stored in keyring
         'ok' — HTTP 200 and JSON body (token accepted)
         'invalid' — missing/invalid token, non-200, or network error
+
+    Cached for ``_STATUS_CACHE_TTL_S`` unless ``force=True`` or the stored PAT changes.
     """
-    logger.info("Verifying Personal Access Token")
     pat = getPAT()
-    if pat is None or not str(pat).strip():
+    token = str(pat).strip() if pat is not None else ""
+    if not token:
         logger.info("PAT: Missing (not stored or empty)")
+        invalidate_pat_status_cache()
         return "empty"
+
+    now = time.monotonic()
+    cached = _pat_status_cache
+    if (
+        not force
+        and cached.get("status") in ("ok", "invalid")
+        and cached.get("token") == token
+        and (now - float(cached.get("checked_at") or 0.0)) < _STATUS_CACHE_TTL_S
+    ):
+        age = now - float(cached["checked_at"])
+        logger.info("PAT: using cached status %s (%.0fs old)", cached["status"], age)
+        return cached["status"]
+
+    logger.info("Verifying Personal Access Token%s", " (forced)" if force else "")
     try:
         r = requests.get(
             JIRA_MYSELF_URL,
             headers={
-                "Authorization": f"Bearer {str(pat).strip()}",
+                "Authorization": f"Bearer {token}",
                 "Accept": "application/json",
             },
             timeout=12,
         )
         if r.status_code != 200:
             logger.info("PAT: Invalid (Jira HTTP %s)", r.status_code)
-            return "invalid"
-        try:
-            r.json()
-        except ValueError:
-            logger.info("PAT: Invalid (response was not valid JSON)")
-            return "invalid"
-        logger.info("PAT: Valid")
-        return "ok"
+            status = "invalid"
+        else:
+            try:
+                r.json()
+            except ValueError:
+                logger.info("PAT: Invalid (response was not valid JSON)")
+                status = "invalid"
+            else:
+                logger.info("PAT: Valid")
+                status = "ok"
+        _pat_status_cache.update(status=status, checked_at=time.monotonic(), token=token)
+        return status
     except requests.RequestException as e:
         logger.info("PAT: Invalid (network: %s)", e)
+        _pat_status_cache.update(status="invalid", checked_at=time.monotonic(), token=token)
         return "invalid"
-
-
-# -----------PAT------------
 
 
 _TABLE_CACHE = {"mtime": None, "index": {}}
@@ -154,9 +185,22 @@ def _casinos_csv_path() -> Path:
     return _factory_root() / "casinos.csv"
 
 
+def casinos_refresh_due(ttl_s: float = _STATUS_CACHE_TTL_S) -> bool:
+    """True when casinos.csv is missing/empty or older than ``ttl_s`` (file mtime)."""
+    path = _casinos_csv_path()
+    try:
+        if not path.is_file() or path.stat().st_size <= 0:
+            return True
+        age = time.time() - path.stat().st_mtime
+    except OSError:
+        return True
+    return age >= float(ttl_s)
+
+
 def _load_table_index_from_csv(path: Path) -> dict:
     """
-    Build lookup: table_number(str) -> (table_key, floor_key, table_name, studio_code, insight_id).
+    Build lookup: table_number(str) ->
+      (table_key, floor_key, table_name, studio_code, insight_id, game_type).
     """
     out = {}
     with open(path, newline="", encoding="utf-8") as f:
@@ -171,9 +215,17 @@ def _load_table_index_from_csv(path: Path) -> dict:
             table_name = str(row.get("Name", "")).strip()
             studio_code = str(row.get("Studio Code Key", "")).strip()
             insight_id = str(row.get("ID", "")).strip()
+            game_type = str(row.get("Game Type", "")).strip()
             if not table_number or not table_key or not floor_key:
                 continue
-            out[table_number] = (table_key, floor_key, table_name, studio_code, insight_id)
+            out[table_number] = (
+                table_key,
+                floor_key,
+                table_name,
+                studio_code,
+                insight_id,
+                game_type,
+            )
     return out
 
 
@@ -202,8 +254,67 @@ def _get_table_index() -> dict:
     return _TABLE_CACHE["index"]
 
 
+_ON_DEMAND_CACHE = {}
+_ON_DEMAND_CACHE_LOCK = threading.Lock()
+
+
+def load_table_fetch_mode() -> str:
+    mode = _read_payout_preferences_raw().get("table_fetch_mode", "download_all")
+    return mode if mode in ("download_all", "on_demand") else "download_all"
+
+
+def save_table_fetch_mode(mode: str) -> None:
+    if mode not in ("download_all", "on_demand"):
+        raise ValueError("Invalid table fetch mode")
+    _write_payout_preferences_merged({"table_fetch_mode": mode})
+    with _ON_DEMAND_CACHE_LOCK:
+        _ON_DEMAND_CACHE.clear()
+
+
+def _lookup_tables(table_numbers):
+    """Resolve tables together; cache only verified results for the current studios and PAT."""
+    numbers = list(dict.fromkeys(str(number).strip() for number in table_numbers))
+    if load_table_fetch_mode() != "on_demand":
+        index = _get_table_index()
+        return {number: index.get(number) for number in numbers}
+    studios = tuple(sorted(x["bodata_key"] for x in load_studio_locations()))
+    pat = getPAT()
+    if not studios:
+        raise ValueError("Select a studio location before looking up a table.")
+    if not pat:
+        raise ValueError("Configure a PAT before looking up a table.")
+    import hashlib
+    fingerprint = hashlib.sha256(pat.encode("utf-8")).digest()
+    result = {}
+    missing = []
+    with _ON_DEMAND_CACHE_LOCK:
+        for number in numbers:
+            key = (studios, number, fingerprint)
+            cached = _ON_DEMAND_CACHE.get(key)
+            if cached and time.monotonic() - cached[0] < 30:
+                result[number] = cached[1]
+            else:
+                missing.append(number)
+    if missing:
+        import fetch
+        fetched = fetch.find_tables_on_demand(list(studios), missing, pat)
+        with _ON_DEMAND_CACHE_LOCK:
+            now = time.monotonic()
+            for number in missing:
+                entry = fetched.get(number)
+                result[number] = entry
+                if entry is not None:
+                    _ON_DEMAND_CACHE[(studios, number, fingerprint)] = (now, entry)
+    return result
+
+
+def _lookup_table(table_number):
+    number = str(table_number).strip()
+    return _lookup_tables([number]).get(number)
+
+
 def getTableName(table_number: str):
-    entry = _get_table_index().get(str(table_number))
+    entry = _lookup_table(table_number)
     if not entry:
         return -1
     _table_key, _floor_key, table_name, studio_code, *_rest = entry
@@ -212,11 +323,20 @@ def getTableName(table_number: str):
 
 def getTableInsightId(table_number: str) -> str | None:
     """Kibana table_id from tables.csv column ID, keyed by table number."""
-    entry = _get_table_index().get(str(table_number).strip())
+    entry = _lookup_table(table_number)
     if not entry or len(entry) < 5:
         return None
     insight_id = entry[4]
     return insight_id if insight_id else None
+
+
+def getTableGameType(table_number: str):
+    """Game Type from tables.csv column G, keyed by table number. -1 if missing."""
+    entry = _lookup_table(table_number)
+    if not entry or len(entry) < 6:
+        return -1
+    game_type = entry[5]
+    return game_type if game_type else -1
 
 
 logger.info("PAT present at startup: %s", patDefined())  # FIX #9: log PAT status on startup
@@ -231,7 +351,7 @@ def _get_headers():
         "Content-Type": "application/json"
     }
 
-def _handle_response(response, caller="request", open_browser=True):
+def _handle_response(response, caller="request", open_browser=True, images=None):
     """
     Parse Jira create-issue response. Returns issue key on success, None on failure.
     If open_browser is True, opens the new issue in the default browser.
@@ -249,6 +369,8 @@ def _handle_response(response, caller="request", open_browser=True):
     if key:
         browse_url = f"{JIRA_BROWSE_URL}{key}"
         logger.info("[%s] Created issue %s", caller, key)
+        if images != None:
+            add_images_to_issue(key, images)
         if open_browser:
             logger.info("[%s] Opening %s", caller, browse_url)
             webbrowser.open(browse_url)
@@ -257,7 +379,7 @@ def _handle_response(response, caller="request", open_browser=True):
     return None
 
 
-def _safe_post_issue(payload, caller="request", open_browser=True) -> int:
+def _safe_post_issue(payload, caller="request", open_browser=True, images=None) -> int:
     """
     POST create-issue payload. Returns:
       0  success
@@ -266,7 +388,7 @@ def _safe_post_issue(payload, caller="request", open_browser=True) -> int:
     """
     try:
         response = requests.post(JIRA_URL, headers=_get_headers(), json=payload, timeout=30)
-        key = _handle_response(response, caller, open_browser=open_browser)
+        key = _handle_response(response, caller, open_browser=open_browser, images=images)
         return 0 if key else -1
     except requests.Timeout as e:
         logger.error("[%s] timed out: %s", caller, e)
@@ -276,7 +398,7 @@ def _safe_post_issue(payload, caller="request", open_browser=True) -> int:
         return -1
 
 
-_TABLE_JOB_JOIN_TIMEOUT_S = 35
+_TABLE_JOB_JOIN_TIMEOUT_S = 55
 
 
 def _run_parallel_table_jobs(job_specs: list, on_table_done=None) -> dict:
@@ -286,18 +408,18 @@ def _run_parallel_table_jobs(job_specs: list, on_table_done=None) -> dict:
     on_table_done: optional callback(table_num: str, rc: int) after each job finishes.
     Returns {"errors": [table_nums], "timeouts": [table_nums]}.
     """
-    results: dict[str, int] = {}
+    results: dict[int, int] = {}
     results_lock = threading.Lock()
-    threads: list[tuple[threading.Thread, str]] = []
+    threads: list[tuple[threading.Thread, str, int]] = []
 
-    for table_num, fn, args, kwargs in job_specs:
-        def run(tnum=table_num, func=fn, a=args, kw=kwargs):
+    for index, (table_num, fn, args, kwargs) in enumerate(job_specs):
+        def run(tnum=table_num, func=fn, a=args, kw=kwargs, job_index=index):
             rc = func(*a, **kw)
             if rc is None:
                 rc = -1
             rc = int(rc)
             with results_lock:
-                results[str(tnum)] = rc
+                results[job_index] = rc
             if on_table_done is not None:
                 try:
                     on_table_done(str(tnum), rc)
@@ -305,12 +427,12 @@ def _run_parallel_table_jobs(job_specs: list, on_table_done=None) -> dict:
                     logger.error("on_table_done failed for %s: %s", tnum, e)
 
         thread = threading.Thread(target=run, daemon=True)
-        threads.append((thread, str(table_num)))
+        threads.append((thread, str(table_num), index))
         thread.start()
 
     errors: list[str] = []
     timeouts: list[str] = []
-    for thread, table_num in threads:
+    for thread, table_num, index in threads:
         thread.join(timeout=_TABLE_JOB_JOIN_TIMEOUT_S)
         if thread.is_alive():
             logger.error(
@@ -320,7 +442,7 @@ def _run_parallel_table_jobs(job_specs: list, on_table_done=None) -> dict:
             )
             timeouts.append(table_num)
             continue
-        rc = results.get(table_num, -1)
+        rc = results.get(index, -1)
         if rc == -2:
             timeouts.append(table_num)
         elif rc != 0:
@@ -738,6 +860,108 @@ def get_shift(dt_utc):
 
 # -----------HELPERS------------
 
+def add_images_to_issue(issue_key, image_paths, batch_size=10, max_batch_bytes=50 * 1024 * 1024):
+    """Attach several local image files to a Jira issue using as few requests as possible.
+
+    Files are validated first, then uploaded in batches (several files per POST)
+    over a single reused connection.
+
+    Returns a list of the attachment dicts Jira created. Files that were invalid
+    or whose batch failed are logged and skipped.
+    """
+    logger.info("Request to add %d image(s) to issue %s", len(image_paths), issue_key)
+
+    # --- Validate everything up front, without touching the network ---
+    valid = []  # list of (path, filename, mime, size)
+    for path in image_paths:
+        if not os.path.isfile(path):
+            logger.error("Image file not found: %s", path)
+            continue
+        size = os.path.getsize(path)
+        if size == 0:
+            logger.error("Image file is empty: %s", path)
+            continue
+        filename = os.path.basename(path)
+        mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        valid.append((path, filename, mime, size))
+
+    if not valid:
+        return []
+
+    # --- Group into batches by file count and total size ---
+    batches, current, current_bytes = [], [], 0
+    for item in valid:
+        size = item[3]
+        if current and (len(current) >= batch_size or current_bytes + size > max_batch_bytes):
+            batches.append(current)
+            current, current_bytes = [], 0
+        current.append(item)
+        current_bytes += size
+    if current:
+        batches.append(current)
+
+    url = f"{JIRA_URL}/{issue_key}/attachments"
+    headers = {
+        "Authorization": f"Bearer {str(getPAT()).strip()}",  # fetched once, not per file
+        "Accept": "application/json",
+        "X-Atlassian-Token": "no-check",  # required; don't set Content-Type
+    }
+
+    results = []
+    with requests.Session() as session:
+        session.headers.update(headers)
+
+        for i, batch in enumerate(batches, start=1):
+            names = [b[1] for b in batch]
+            logger.debug("Uploading batch %d/%d: %s", i, len(batches), names)
+            try:
+                with ExitStack() as stack:
+                    files = [
+                        ("file", (filename, stack.enter_context(open(path, "rb")), mime))
+                        for path, filename, mime, _ in batch
+                    ]
+                    resp = session.post(
+                        url,
+                        files=files,
+                        timeout=(5, 120),  # (connect, read) - batches can be slow
+                    )
+                resp.raise_for_status()
+                attached = resp.json()
+                results.extend(attached)
+                logger.info("Attached %d file(s) to %s: %s", len(attached), issue_key, names)
+
+            except requests.exceptions.HTTPError as e:
+                status = e.response.status_code
+                body = e.response.text[:500]
+                if status == 401:
+                    logger.error("Auth failed (401) attaching to %s - check the PAT", issue_key)
+                elif status == 403:
+                    logger.error(
+                        "Forbidden (403) attaching to %s - missing 'Create Attachments' "
+                        "permission or X-Atlassian-Token issue. Body: %s", issue_key, body,
+                    )
+                elif status == 404:
+                    logger.error("Issue %s not found or not visible (404). Body: %s", issue_key, body)
+                elif status == 413:
+                    logger.error(
+                        "Batch too large (413) for %s - lower max_batch_bytes. Files: %s",
+                        issue_key, names,
+                    )
+                else:
+                    logger.error("HTTP %s attaching %s to %s. Body: %s", status, names, issue_key, body)
+
+            except requests.exceptions.Timeout:
+                logger.error("Timeout attaching %s to %s", names, issue_key)
+            except requests.exceptions.ConnectionError:
+                logger.exception("Connection error attaching %s to %s", names, issue_key)
+            except ValueError:
+                logger.exception("Non-JSON response from Jira for %s on %s", names, issue_key)
+            except Exception:
+                logger.exception("Unexpected error attaching %s to %s", names, issue_key)
+
+    logger.info("Finished: %d/%d file(s) attached to %s", len(results), len(valid), issue_key)
+    return results
+
 
 def mute_request(table, floor, formatted_datetime, shift, studioCode):
     logger.info("New MUTE_REQUEST for table %s", table)
@@ -953,7 +1177,261 @@ def close_request(table, floor, formatted_datetime, shift, tableName, studioCode
             logger.error("Network error in close_request for table %s: %s", table, e)
             return -1
 
+def _valid_request_time_range(start_time, end_time):
+    """Reject invalid or reversed Jira timestamps before creating any ticket."""
+    try:
+        start = datetime.fromisoformat(start_time)
+        end = datetime.fromisoformat(end_time)
+        valid = start <= end
+    except (ValueError, TypeError):
+        valid = False
+    if not valid:
+        logger.error("Ticket blocked: invalid time range start=%s end=%s", start_time, end_time)
+    return valid
+
+
+def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, tableName, description, studioCode, studioName, timeStamp, images, table_number=None, shakers=None):
+    if not _valid_request_time_range(startTime, endTime):
+        return -1
+    logger.info("New issue_request for table %s", table)
+    tableNameFormated = tableName.split("-", 1)[0] if tableName else ""
+    with WORKER_SEMAPHORE:
+        date_only = startTime[:10]
+        shift_date = get_shift_date(_utc_dt_from_jira_string(startTime)).isoformat()
+
+        payload = {
+            "fields": {
+                "project": {"id": "45030"},
+                "issuetype": {"id": "18202"},
+                "summary": "Table incident",
+                "description": description,
+                "priority": {"id": "4"},
+
+                "customfield_54540": [{"key": "BODATA-1345079"}],  # BO Environment
+                "customfield_64241": [{"key": table}],  # Affected table (assets)
+                "customfield_51948": studioName,  # Studio
+
+                "customfield_64242": {"id": "91583"},  # Current state -> Resolved
+                "customfield_64243": {"id": "91586"},  # Game Resolution -> Resolved
+                "customfield_64244": {"id": "91588"},  # Resolve immediately -> Yes
+                "customfield_18156": date_only,  # Date of event
+                "customfield_22051": {"id": shift},  # Shift type (local tz via get_shift)
+                "customfield_16861": shift_date,  # Shift date
+
+                "customfield_54048": [gameID],  # Game Id
+                "customfield_64640": timeStamp,  # Game time stamp
+                "customfield_64863": f'backoffice#/ext/bo-frontend/angular/#/gat/view/{gameID}',
+            }
+        }
+        if tableNameFormated:
+            payload["fields"]["customfield_10649"] = tableNameFormated  # Table Name
+        if table_number:
+            payload["fields"]["customfield_18301"] = str(table_number)  # Table Number
+
+        match issue_type:
+            case 0:
+                # Crazy Pachinko — Sensor malfunction TOP (discovered via Custom Field pack)
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72887"},  # Game incident -> Pachinko bonus round
+                    "customfield_64750": {"id": "92428"},  # What happened with Pachinko? -> Sensor(s) malfunction
+                    "customfield_64773": [{"id": "92643"}],  # Affected component -> Top sensor
+                    "customfield_64584": [{"id": "92821"}],  # Top Sensor actions -> 1. Result entered manually
+                })
+            case 1:
+                # Crazy Pachinko — Sensor malfunction BOTTOM (Custom Field pack)
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72887"},  # Game incident -> Pachinko bonus round
+                    "customfield_64750": {"id": "92428"},  # What happened with Pachinko? -> Sensor(s) malfunction
+                    "customfield_64773": [{"id": "92637"}],  # Affected component -> Bottom sensor
+                    "customfield_64590": [{"id": "92837"}],  # Bottom sensor actions -> Correct result entered manually
+                })
+            case 2:
+                # Crazy Pachinko — Puck stuck (Custom Field pack; ignore unrelated Dice/Bingo/Opsdesk noise)
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72887"},  # Game incident -> Pachinko bonus round
+                    "customfield_64750": {"id": "92426"},  # What happened with Pachinko? -> Puck stuck in the wall
+                    "customfield_64773": [{"id": "92641"}],  # Affected component -> Puck
+                    "customfield_64569": [{"id": "92780"}],  # Puck jumped/dropped actions -> REDROP was made
+                })
+            case 3:
+                # Crazy Pachinko — Puck fell (Custom Field pack; ignore unrelated Dice/Bingo/Opsdesk noise)
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72887"},  # Game incident -> Pachinko bonus round
+                    "customfield_64750": {"id": "92423"},  # What happened with Pachinko? -> Puck fell out from the wall
+                    "customfield_64773": [{"id": "92641"}],  # Affected component -> Puck
+                    "customfield_64569": [{"id": "92780"}],  # Puck jumped/dropped actions -> REDROP was made
+                })
+            case 4:
+                # Crazy Pachinko — Puck not delivered to GH (pack meta said "Puck fell" but 64750=92419)
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72887"},  # Game incident -> Pachinko bonus round
+                    "customfield_64750": {"id": "92419"},  # What happened with Pachinko? -> CP - Puck not delivered to GH
+                    "customfield_64773": [{"id": "92638"}, {"id": "92641"}],  # Elevator + Puck
+                    "customfield_64597": [{"id": "92866"}],  # Elevator actions -> Puck removed by hand
+                })
+            case 5:
+                payload["fields"].update({  # Elevator stopped working
+                    "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
+                    "customfield_64750": {"id": "92415"}, #What happened with pachinko? -> Elevator stopped working
+                    "customfield_64773": [{"id": "92638"}], #Affected component -> elevator
+                    "customfield_64597": [{"id": "92866"}], #Actions taken bottom -> puck removed by hand.
+                })
+            case 6:
+                payload["fields"].update({  # Puck angle
+                    "customfield_31580": {"id": "72887"}, #Crazy pachinko bonus round
+                    "customfield_64750": {"id": "92417"}, #What happened with pachinko? -> angle
+                    "customfield_64773": [{"id": "92641"}], #Affected component -> puck
+                })
+            case 9: #dice_recognition
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72883"},
+                    "customfield_64553": [{"id": "92023"}],
+                    "customfield_64556": [{"id": "92035"}],
+                    "customfield_64745": {"id": "92258"},
+                    "customfield_64769": [{"id": "92603"}],
+                })
+            case 10: #dice_jumped
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72883"},
+                    "customfield_64553": [{"id": "92019"}],
+                    "customfield_64555": [{"id": "92029"}, {"id": "92030"}],
+                    "customfield_64556": [{"id": "92035"}],
+                    "customfield_64745": {"id": "92252"},
+                    "customfield_64769": [{"id": "92604"}],
+                })
+            case 11: #balls_not_floating (numeric / Game screen)
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72875"},
+                    "customfield_64243": {"id": "91586"},
+                    "customfield_64746": {"id": "92384"},
+                    "customfield_64763": [{"id": "92514"}],
+                    "description": "Video turned off, balls were mixed, video turned back on. Game resumed.",
+                })
+            case 12: #No ball at top
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72875"}, # Game incidentRequired -> Bingo Games
+                    "customfield_64746": {"id": "92396"},  # What happened with Bingo Games? -> No ball at the top
+                    "description": "No ball reached top valve. SSS resumed the game.",
+                })
+            case 13: #ball fell back into the bulb (cancelled)
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72875"},  # Game incidentRequired -> Bingo Games
+                    "customfield_64746": {"id": "92379"},  # What happened with Bingo Games?Required -> Ball fell back in to the BULB
+                    "customfield_64243": {"id": "91584"},  # Game ResolutionRequired -> Cancelled
+                    "description": "One ball reached the top valve but fell back into the bulb. The game was cancelled.",
+                })
+            case 8: #dice on edge
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72883"}, 
+                    "customfield_64553": [{"id": "92019"}],
+                    "customfield_64745": {"id": "92254"},
+                    "customfield_64769": [{"id": "92604"}],
+                })
+            case 7:
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72887"},
+                    "customfield_64750": {"id": "92428"},
+                    "customfield_64773": [{"id": "92643"}, {"id": "92637"}],
+                    "customfield_64584": [{"id": "92821"}],
+                    "customfield_64590": [{"id": "92837"}],
+                })
+            case "blackjack_card_change_blue":
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72876"},  # Card Games
+                    "customfield_64743": {"id": "92216"},  # Card change/Shuffle issues
+                    "customfield_64768": [{"id": "92587"}],  # Cards Blue
+                })
+            case "shaker_issue":
+                if not shakers or any(n not in (1, 2, 3, 4) for n in shakers):
+                    logger.error("Invalid shaker numbers: %s", shakers)
+                    return -1
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72883"},
+                    "customfield_64553": [{"id": "92019"}],
+                    "customfield_64555": [{"id": "92029"}, {"id": "92030"}],
+                    "customfield_64556": [{"id": "92035"}],
+                    "customfield_64745": {"id": "92373"},
+                    "customfield_64769": [{"id": "92602"}],
+                    "customfield_66042": [{"id": str(94363 + n)} for n in shakers],
+                })
+            case "balls_not_floating" | "balls_not_floating_undo":
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72875"},
+                    "customfield_64243": {"id": "91586" if issue_type == "balls_not_floating_undo" else "91584"},
+                    "customfield_64746": {"id": "92384"},
+                    "customfield_64763": [{"id": "92514"}],
+                })
+                if issue_type == "balls_not_floating_undo":
+                    payload["fields"]["customfield_64854"] = [{"id": "92295"}]
+                    payload["fields"]["description"] = (
+                        "Video turned off, balls were mixed, video turned back on. Game resumed."
+                    )
+            case "ball_stuck_valve":
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72875"},
+                    "customfield_64746": {"id": "111861"},
+                    "customfield_64763": [{"id": "92514"}],
+                    "customfield_64854": [{"id": "92295"}],
+                })
+            case "roulette_wrong_number":
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72890"},
+                    "customfield_64243": {"id": "91587"},
+                    "customfield_64741": {"id": "92204"},
+                    "customfield_64766": [{"id": "92560"}],
+                    "customfield_18140": [{"id": "18860"}],
+                })
+            case "roulette_wheel":
+                # Wheel does not respond (field pack: 64741=92200, Nano-Poler + re-plug)
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72890"},  # Game incident -> Roulette Games
+                    "customfield_64741": {"id": "92200"},  # What happened -> Wheel does not respond
+                    "customfield_64766": [{"id": "92569"}],  # Affected component -> Nano-Poler
+                    "customfield_18194": [{"id": "19135"}],  # Nano-poler actions -> 1. re-plug
+                })
+            case "roulette_launch" | "roulette_sensor":
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72890"},
+                    "customfield_64741": {"id": "92198"},
+                    "customfield_64766": [{"id": "92550" if issue_type == "roulette_launch" else "92555"}],
+                })
+                if issue_type == "roulette_launch":
+                    payload["fields"]["customfield_18312"] = {"id": "19560"}
+                else:
+                    payload["fields"]["customfield_18316"] = {"id": "19568"}
+            case "ball_fell_into_bulb" | "ball_fell_into_bulb_resolved":
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72875"},
+                    "customfield_64243": {
+                        "id": "91586" if issue_type == "ball_fell_into_bulb_resolved" else "91584"
+                    },
+                    "customfield_64746": {"id": "92379"},
+                    "customfield_64763": [{"id": "92514"}],
+                })
+            case _:
+                logger.error("Invalid issue type: %s", issue_type)
+                return -1
+
+        # Signals/Game downtime: same start/end → not affected; else unavailability window
+        if startTime == endTime:
+            payload["fields"].update({
+                    "customfield_64643": startTime,  # Issue start time
+                    "customfield_18169": endTime,  # Issue end time
+                    "customfield_17258": {"id": "17707"},  # Table Availability -> not affected
+                })
+        else:
+            payload["fields"].update({
+                    "customfield_17258": {"id": "17706"},  # Table Availability -> Affected
+                    "customfield_12763": [{"id": "30602"}],  # All platforms
+                    "customfield_64644": startTime,  # Unavailability start
+                    "customfield_64645": endTime,  # Unavailability end
+                })
+
+        return _safe_post_issue(payload, "issue_request", images=images)
+
 def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableName, description, studioCode, studioName):
+    if not _valid_request_time_range(startTime, endTime):
+        return -1
     logger.info("New DT_REQUEST for table %s", table)
     tableNameFormated = tableName.split("-", 1)[0]
     with WORKER_SEMAPHORE:
@@ -965,6 +1443,7 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
             case 2: type_code = "93286"  # Wheel
             case 3: type_code = "93273"  # Layout
             case 4: type_code = "93260"  # Facility
+            case 6: type_code = "92754"  # Promo DT -> Decoration installation
             case _:
                 logger.error("Invalid DT type: %s", dt_type)
                 return -1
@@ -998,7 +1477,12 @@ def dt_request(table, floor, startTime, endTime, gameID, shift, dt_type, tableNa
                 "description": description
             }
         }
-        if gameID.strip():
+        if dt_type == 6:
+            # Promo DT: announcement + game resolution always set.
+            payload["fields"]["customfield_64647"] = [{"id": "92063"}]  # Announcement needed? -> Yes
+            payload["fields"]["customfield_64648"] = {"id": "92073"}  # Promotion maintenance
+            payload["fields"]["customfield_64243"] = {"id": "91585"}  # Game Resolution -> Not affected
+        elif gameID.strip():
             payload["fields"]["customfield_64243"] = {"id": "91586"}
 
         return _safe_post_issue(payload, "dt_request")
@@ -1017,6 +1501,8 @@ def cleaning_request(
     notify_timeout=False,
 ):
     """Create one daily-cleaning ticket. Returns 0 / -1 / -2. UI owns timeout popups."""
+    if not _valid_request_time_range(startTime, endTime):
+        return -1
     logger.info("New CLEANING_REQUEST for table %s", table)
     tableNameFormated = tableName.split("-", 1)[0]
     with WORKER_SEMAPHORE:
@@ -1091,7 +1577,6 @@ def cleaning(tables, startTime, endTime, on_table_done=None):
             )
         )
     return _run_parallel_table_jobs(jobs, on_table_done=on_table_done)
-
 
 def mute(tables, startTime, on_table_done=None):
     """Create mute tickets; returns {"errors": [...], "timeouts": [...]}."""
@@ -1173,6 +1658,52 @@ def close(tables, startTime, on_table_done=None):
         )
     return _run_parallel_table_jobs(jobs, on_table_done=on_table_done)
 
+def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp, images, description="", shakers=None):
+    """Create one gameIssue ticket; returns 0 / -1 / -2."""
+    dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
+    dtB = datetime.strptime(endTime, "%Y-%m-%d %H:%M")
+    dtA_utc = dtA.replace(tzinfo=timezone.utc)
+    dtB_utc = dtB.replace(tzinfo=timezone.utc)
+    formattedA = dtA_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+    formattedB = dtB_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+    logger.info("Request to game issue table %s at %s", table, formattedA)
+    currentTable, currentGF, studioCode = getTable(table)
+    studioName = getStudioName(studioCode)
+    if currentTable == -1:
+        logger.warning("Table %s not found, ignoring", table)
+        return -1
+    tableName = getTableName(table)
+    shift = get_shift(dtA_utc)
+    result_box = {"rc": -1}
+
+    def run():
+        result_box["rc"] = issue_request(
+            currentTable,
+            currentGF,
+            formattedA,
+            formattedB,
+            gameID,
+            shift,
+            issue_type,
+            tableName,
+            description,
+            studioCode,
+            studioName,
+            timestamp,
+            images,
+            table_number=table,
+            shakers=shakers,
+        )
+
+    thread = threading.Thread(target=run, daemon=True)
+    logger.debug("Spawning thread for issueType (type %s) on table %s", issue_type, table)
+    thread.start()
+    thread.join(timeout=_TABLE_JOB_JOIN_TIMEOUT_S)
+    if thread.is_alive():
+        logger.error("issue did not finish within %ss for table %s", _TABLE_JOB_JOIN_TIMEOUT_S, table)
+        return -2
+    return int(result_box.get("rc", -1))
+
 
 def dt(table, startTime, endTime, gameID, dt_type, description=""):
     """Create one downtime/cleaning ticket; returns 0 / -1 / -2."""
@@ -1230,6 +1761,71 @@ def dt(table, startTime, endTime, gameID, dt_type, description=""):
         logger.error("dt did not finish within %ss for table %s", _TABLE_JOB_JOIN_TIMEOUT_S, table)
         return -2
     return int(result_box.get("rc", -1))
+
+
+def dts(tables, startTime, endTime, gameID, dt_type, description="", on_table_done=None):
+    """Create downtime tickets for many tables; returns {"errors": [...], "timeouts": [...]}."""
+    if not tables:
+        return {"errors": [], "timeouts": []}
+
+    dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
+    dtB = datetime.strptime(endTime, "%Y-%m-%d %H:%M")
+    dtA_utc = dtA.replace(tzinfo=timezone.utc)
+    dtB_utc = dtB.replace(tzinfo=timezone.utc)
+    formattedA = dtA_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+    formattedB = dtB_utc.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
+    shift = get_shift(dtA_utc)
+
+    jobs = []
+    for x in tables:
+        logger.info("Request to downtime table %s at %s", x, formattedA)
+        currentTable, currentGF, studioCode = getTable(x)
+        if currentTable == -1:
+            logger.warning("Table %s not found, ignoring", x)
+            continue
+        studioName = getStudioName(studioCode)
+        tableName = getTableName(x)
+        if dt_type != 5:
+            jobs.append(
+                (
+                    str(x),
+                    dt_request,
+                    (
+                        currentTable,
+                        currentGF,
+                        formattedA,
+                        formattedB,
+                        gameID,
+                        shift,
+                        dt_type,
+                        tableName,
+                        description,
+                        studioCode,
+                        studioName,
+                    ),
+                    {},
+                )
+            )
+        else:
+            jobs.append(
+                (
+                    str(x),
+                    cleaning_request,
+                    (
+                        currentTable,
+                        currentGF,
+                        formattedA,
+                        formattedB,
+                        gameID,
+                        shift,
+                        tableName,
+                        studioCode,
+                        studioName,
+                    ),
+                    {"table_number": x, "notify_timeout": False},
+                )
+            )
+    return _run_parallel_table_jobs(jobs, on_table_done=on_table_done)
 
 def factory_root_dir() -> Path:
     """Root folder for refund output and preferences.txt (override with TICKET_FACTORY_DIR)."""
@@ -1303,6 +1899,292 @@ def save_payout_preferences(funds_transfer_casinos, transaction_ids_casinos):
 def save_open_individual_payout_tabs_preference(enabled: bool):
     """Persist 'also open each payout issue' checkbox."""
     _write_payout_preferences_merged({"open_individual_payout_tabs": bool(enabled)})
+
+
+def load_hide_divide_refunds() -> bool:
+    """Hide Divide Refunds by default until the user opts to show it."""
+    value = _read_payout_preferences_raw().get("hide_divide_refunds", True)
+    return value if isinstance(value, bool) else True
+
+
+def save_hide_divide_refunds(enabled: bool) -> None:
+    _write_payout_preferences_merged({"hide_divide_refunds": bool(enabled)})
+
+
+def load_ui_shell() -> str:
+    """Which UI shell to launch: ``classic`` or ``tabbed``.
+
+    Missing / unreadable / gibberish preferences always fall back to classic.
+    Legacy values ``fusion`` / ``default`` are accepted as aliases.
+    """
+    from app_info import (  # local import avoids cycles
+        UI_SHELL_ALIASES,
+        UI_SHELL_CHOICES,
+        UI_SHELL_CLASSIC,
+    )
+
+    raw = _read_payout_preferences_raw().get("ui_shell", UI_SHELL_CLASSIC)
+    value = str(raw or "").strip().lower()
+    value = UI_SHELL_ALIASES.get(value, value)
+    return value if value in UI_SHELL_CHOICES else UI_SHELL_CLASSIC
+
+
+def save_ui_shell(shell: str) -> str:
+    """Persist UI shell preference; returns the value actually stored (after validation)."""
+    from app_info import UI_SHELL_ALIASES, UI_SHELL_CHOICES, UI_SHELL_CLASSIC
+
+    value = str(shell or "").strip().lower()
+    value = UI_SHELL_ALIASES.get(value, value)
+    if value not in UI_SHELL_CHOICES:
+        value = UI_SHELL_CLASSIC
+    _write_payout_preferences_merged({"ui_shell": value})
+    return value
+
+
+def load_classic_accent() -> str:
+    """Classic shell accent color key (blue / yellow / green / pink / red)."""
+    from app_info import CLASSIC_ACCENT_CHOICES, CLASSIC_ACCENT_DEFAULT
+
+    raw = _read_payout_preferences_raw().get("classic_accent", CLASSIC_ACCENT_DEFAULT)
+    value = str(raw or "").strip().lower()
+    return value if value in CLASSIC_ACCENT_CHOICES else CLASSIC_ACCENT_DEFAULT
+
+
+def save_classic_accent(accent: str) -> str:
+    """Persist Classic accent; returns the value actually stored (after validation)."""
+    from app_info import CLASSIC_ACCENT_CHOICES, CLASSIC_ACCENT_DEFAULT
+
+    value = str(accent or "").strip().lower()
+    if value not in CLASSIC_ACCENT_CHOICES:
+        value = CLASSIC_ACCENT_DEFAULT
+    _write_payout_preferences_merged({"classic_accent": value})
+    return value
+
+
+def load_pachinko_description_mode() -> str:
+    """How Pachinko sensor descriptions are entered."""
+    mode = _read_payout_preferences_raw().get("pachinko_description_mode", "zones")
+    return mode if mode in ("zones", "description", "none") else "zones"
+
+
+def save_pachinko_description_mode(mode: str) -> None:
+    if mode not in ("zones", "description", "none"):
+        raise ValueError("Invalid Pachinko description mode")
+    _write_payout_preferences_merged({"pachinko_description_mode": mode})
+
+
+RECENT_DESCRIPTIONS_MAX = 3
+# Flat sections: one list each. Game/Signals use nested per-game-type buckets.
+# ``maintenance`` is the old shared T3/Promo list; reads fold it into T3.
+DESCRIPTION_HISTORY_SECTIONS = ("game", "t3", "promo", "payouts")
+DESCRIPTION_HISTORY_FLAT_SECTIONS = ("t3", "promo", "payouts")
+
+
+def description_history_path() -> Path:
+    """Separate from preferences.txt — recent description MRU only."""
+    return factory_root_dir() / "description_history.txt"
+
+
+def _normalize_description_section(section: str) -> str:
+    key = str(section or "").strip().lower()
+    if key in ("signal", "signals", "ticket"):
+        return "game"
+    if key in ("t3", "t3 request", "downtime", "maintenance"):
+        return "t3"
+    if key in ("promo", "promo dt", "promodt"):
+        return "promo"
+    if key in ("payout", "refund", "reason"):
+        return "payouts"
+    if key in DESCRIPTION_HISTORY_SECTIONS:
+        return key
+    return "game"
+
+
+def _normalize_history_list(raw) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        text = str(item or "").strip()
+        if text and text not in out:
+            out.append(text)
+        if len(out) >= RECENT_DESCRIPTIONS_MAX:
+            break
+    return out
+
+
+def _normalize_game_history(raw) -> dict[str, list[str]]:
+    """Game section: {bucket: [desc, ...]}. Migrate a legacy flat list into pachinko."""
+    import issue_types
+
+    known = {
+        "blackjack", "pachinko", "bacbo", "ball_game", "roulette",
+        "lightning_roulette", "other",
+    }
+    if isinstance(raw, list):
+        legacy = _normalize_history_list(raw)
+        return {"pachinko": legacy} if legacy else {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, list[str]] = {}
+    for key, value in raw.items():
+        bucket = str(key) if str(key) in known else issue_types.history_bucket(str(key))
+        items = _normalize_history_list(value)
+        if not items:
+            continue
+        out[bucket] = _normalize_history_list((out.get(bucket) or []) + items)
+    return out
+
+
+def _read_description_history_file() -> dict:
+    """Load history file. ``game`` is a bucket map; other sections are flat lists."""
+    empty = {"game": {}, "t3": [], "promo": [], "payouts": []}
+    path = description_history_path()
+    if not path.is_file():
+        return empty
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError, TypeError) as e:
+        logger.warning("Could not read description history from %s: %s", path, e)
+        return empty
+    if isinstance(data, list):
+        empty["game"] = _normalize_game_history(data)
+        return empty
+    if not isinstance(data, dict):
+        return empty
+    t3 = _normalize_history_list(data.get("t3"))
+    # Descriptions saved before T3 and Promo DT had separate lists.
+    if not t3:
+        t3 = _normalize_history_list(data.get("maintenance"))
+    out = {
+        "game": _normalize_game_history(data.get("game")),
+        "t3": t3,
+        "promo": _normalize_history_list(data.get("promo")),
+        "payouts": _normalize_history_list(data.get("payouts")),
+    }
+    # Older single-list format under ``descriptions``
+    if not out["game"] and isinstance(data.get("descriptions"), list):
+        out["game"] = _normalize_game_history(data.get("descriptions"))
+    # Older flat ``game`` list already handled inside _normalize_game_history
+    return out
+
+
+def _write_description_history_file(sections: dict) -> None:
+    root = factory_root_dir()
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        logger.error("Could not create factory directory %s: %s", root, e)
+        return
+    payload = {
+        "game": _normalize_game_history(sections.get("game")),
+        "t3": _normalize_history_list(sections.get("t3")),
+        "promo": _normalize_history_list(sections.get("promo")),
+        "payouts": _normalize_history_list(sections.get("payouts")),
+    }
+    path = description_history_path()
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+    except OSError as e:
+        logger.warning("Could not write description history to %s: %s", path, e)
+
+
+def load_recent_descriptions(section: str = "game", game_type: str | None = None) -> list[str]:
+    """Last descriptions for one section (MRU, max 3). Game/Signals also filter by game type."""
+    import issue_types
+
+    key = _normalize_description_section(section)
+    data = _read_description_history_file()
+    if key in DESCRIPTION_HISTORY_FLAT_SECTIONS:
+        return list(data.get(key) or [])
+    bucket = issue_types.history_bucket(game_type)
+    game_map = data.get("game") or {}
+    if not isinstance(game_map, dict):
+        return _normalize_history_list(game_map)
+    return list(game_map.get(bucket) or [])
+
+
+def remember_recent_description(
+    text: str,
+    section: str = "game",
+    game_type: str | None = None,
+) -> None:
+    """Push a used description to the front of that section / game-type list."""
+    import issue_types
+
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        return
+    key = _normalize_description_section(section)
+    sections = _read_description_history_file()
+    if key in DESCRIPTION_HISTORY_FLAT_SECTIONS:
+        previous = sections.get(key) or []
+        sections[key] = _normalize_history_list([cleaned] + [t for t in previous if t != cleaned])
+    else:
+        bucket = issue_types.history_bucket(game_type)
+        game_map = sections.get("game") if isinstance(sections.get("game"), dict) else {}
+        previous = list(game_map.get(bucket) or [])
+        game_map[bucket] = _normalize_history_list([cleaned] + [t for t in previous if t != cleaned])
+        sections["game"] = game_map
+    _write_description_history_file(sections)
+
+
+def load_signals_preferences():
+    """Load Signals display and ticket preferences."""
+    data = _read_payout_preferences_raw()
+    mode = str(data.get("signals_open_mode", "GAT") or "GAT").strip()
+    if mode not in ("GAT", "Ticket"):
+        mode = "GAT"
+    return {
+        "signals_open_mode": mode,
+        "signal_ticket_downtime": bool(data.get("signal_ticket_downtime", False)),
+        "signal_downtime_from_screenshots": bool(data.get("signal_downtime_from_screenshots", False)),
+        "hide_custom_signals": bool(data.get("hide_custom_signals", data.get("hide_game_stalled", False))),
+    }
+
+
+def save_signals_open_mode(mode: str):
+    cleaned = str(mode or "GAT").strip()
+    if cleaned not in ("GAT", "Ticket"):
+        cleaned = "GAT"
+    _write_payout_preferences_merged({"signals_open_mode": cleaned})
+
+
+def save_hide_custom_signals_preference(enabled: bool):
+    _write_payout_preferences_merged({"hide_custom_signals": bool(enabled)})
+
+
+def normalize_signal_name(name: str) -> str:
+    """Use the same form for display names containing spaces or underscores."""
+    return "_".join(str(name or "").strip().upper().split())
+
+
+DEFAULT_HIDDEN_SIGNAL_NAMES = ("GAME_STALLED", "SCHEDULE_MISMATCH", "GP_INACTIVE", "GAME_STALLED_REMINDER")
+
+
+def load_hidden_signal_names() -> list[str]:
+    names = _read_payout_preferences_raw().get("hidden_signal_names", list(DEFAULT_HIDDEN_SIGNAL_NAMES))
+    if not isinstance(names, list):
+        names = list(DEFAULT_HIDDEN_SIGNAL_NAMES)
+    return list(dict.fromkeys(normalize_signal_name(name) for name in names
+                              if isinstance(name, str) and normalize_signal_name(name)))
+
+
+def save_hidden_signal_names(names: list[str]) -> None:
+    clean = list(dict.fromkeys(normalize_signal_name(name) for name in names
+                               if isinstance(name, str) and normalize_signal_name(name)))
+    _write_payout_preferences_merged({"hidden_signal_names": clean})
+
+
+def save_signal_ticket_downtime_preference(enabled: bool):
+    _write_payout_preferences_merged({"signal_ticket_downtime": bool(enabled)})
+
+
+def save_signal_downtime_from_screenshots_preference(enabled: bool):
+    _write_payout_preferences_merged({"signal_downtime_from_screenshots": bool(enabled)})
 
 
 def load_studio_locations():
@@ -1500,12 +2382,12 @@ def getTable(x):
     logger.debug("Requested to get table %s", x)
     if(len(x) < 2):
         logger.warning("Table has less than 2 digits, ignoring")
-        return -1, None #prevent that numbers <2 digts crashes the app
+        return -1, None, None # prevent malformed table numbers
     table_key = str(x).strip()
-    entry = _get_table_index().get(table_key)
+    entry = _lookup_table(table_key)
     if entry is None:
         logger.warning("Table %s not found in tables.csv index", table_key)
-        return -1, None
+        return -1, None, None
     table_bodata_key, gf_key, _table_name, studio_code, *_rest = entry
     logger.debug("Found table '%s' => key=%s floor=%s studio=%s", table_key, table_bodata_key, gf_key, studio_code)
     return table_bodata_key, gf_key, studio_code

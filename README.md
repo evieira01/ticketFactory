@@ -70,7 +70,19 @@ Use this to create individual cleaning tickets for multiple tables at once.
 
 ---
 
-## 4. Important Notes & Troubleshooting
+## 4. Ticket Factory Assist (TFA) Chrome extension
+
+Unpacked extension in [`extension/tfa`](extension/tfa) captures **TAKE** on live-casino backoffice and lists signals in a Ticket Factory–style popup.
+
+* **Load in Chrome:** `chrome://extensions` → Developer mode → **Load unpacked** → select `extension/tfa` (remove any older unpacked load of this extension first).
+* **Bridge:** each TAKE (assigned to your BO profile) POSTs to Ticket Factory’s local bridge (`http://127.0.0.1:8765`), which writes `Documents\factory\inbox\signal_<gameId>.json`. Ticket Factory polls that folder onto the **Signals** screen.
+* **Clear** moves all active signals into `Documents\factory\inbox\archive.jsonl` and syncs the TFA popup. **Archive** opens a dialog (by date/time) with **Revert** / **Delete**. Rows older than **3 days** are purged when Ticket Factory starts. Double-click a row to open GAT.
+* Lists are sorted by the signal’s own `time` from backoffice, newest first.
+* TAKE is always saved in the extension. If Ticket Factory is closed, TFA keeps them and **broadcasts** to `Documents\factory\inbox` when TF opens (unless you deleted them in the popup first).
+
+---
+
+## 5. Important Notes & Troubleshooting
 
 * **Validation**: If a table number is not recognized, it will stay in the list after you click an action button so you can fix it.
 * **Success Confirmation**: A short sound and a "Tickets created successfully" popup appear when all requested tickets for that action were sent without timeout (Daily Cleaning only shows this when every selected table succeeded).

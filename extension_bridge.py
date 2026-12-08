@@ -1,0 +1,1278 @@
+"""File bridge between the Ticket Factory Assist (TFA) Chrome extension and Ticket Factory.
+
+Inbox: ~/Documents/factory/inbox/
+  signal_<signal-id>.json  — new captures
+  remove_<signal-id>.json  — per-signal delete tombstones
+  processed/            — ingested signal files (purged after 3 days)
+  active_signals.json   — current Signals list (restored on TF launch; 3-day purge)
+  archive.jsonl         — soft-deleted signals (kept 3 days for restore)
+  tfa_removals.json     — durable TF→TFA clear queue
+
+Local bridge on 127.0.0.1:8765:
+  HTTP  POST /signal, /remove  (and legacy GET /health, /removals)
+  WS    /ws  — push clears instantly; extension reconnects only when down
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import struct
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from socketserver import ThreadingMixIn
+from typing import Any, Dict, List, Optional, Set, Tuple
+from urllib.parse import urlparse
+
+logger = logging.getLogger(__name__)
+
+_SIGNAL_RE = re.compile(r"^signal_(.+)\.json$", re.IGNORECASE)
+_REMOVE_RE = re.compile(r"^remove_(.+)\.json$", re.IGNORECASE)
+
+BRIDGE_HOST = "127.0.0.1"
+BRIDGE_PORT = 8765
+ARCHIVE_KEEP_DAYS = 3
+# Drop stale signal_*.json under inbox/ and inbox/processed/
+INBOX_SIGNAL_KEEP_DAYS = 3
+_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+_http_server: Optional[HTTPServer] = None
+_http_thread: Optional[threading.Thread] = None
+_extension_removal_queue: List[str] = []
+_removal_lock = threading.Lock()
+_inbox_io_lock = threading.Lock()
+_ws_clients: Set[Any] = set()
+_ws_lock = threading.Lock()
+# Offscreen probes /health then opens /ws; keep a short grace so reconnect flaps
+# don't flash the Signals button offline while the socket is mid-handshake.
+_EXTENSION_SEEN_GRACE_S = 12.0
+_last_extension_seen = 0.0
+# One full re-push per TF process (or when the active list is empty). Reconnects
+# from theme toggles / SW wakes must not clear TFA's "already sent" marks again.
+_full_sync_requested = False
+
+
+def _mark_extension_seen() -> None:
+    global _last_extension_seen
+    _last_extension_seen = time.monotonic()
+
+
+def _ws_accept_key(sec_key: str) -> str:
+    digest = hashlib.sha1((sec_key + _WS_GUID).encode("utf-8")).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+
+def _ws_send_text(sock, text: str) -> None:
+    payload = text.encode("utf-8")
+    header = bytearray([0x81])
+    n = len(payload)
+    if n < 126:
+        header.append(n)
+    elif n < 65536:
+        header.append(126)
+        header.extend(struct.pack("!H", n))
+    else:
+        header.append(127)
+        header.extend(struct.pack("!Q", n))
+    sock.sendall(bytes(header) + payload)
+
+
+def _ws_recv_text(sock) -> Optional[str]:
+    """Read one text frame. Returns None on close / error."""
+    try:
+        hdr = sock.recv(2)
+        if not hdr or len(hdr) < 2:
+            return None
+        opcode = hdr[0] & 0x0F
+        masked = (hdr[1] & 0x80) != 0
+        length = hdr[1] & 0x7F
+        if length == 126:
+            ext = sock.recv(2)
+            if len(ext) < 2:
+                return None
+            length = struct.unpack("!H", ext)[0]
+        elif length == 127:
+            ext = sock.recv(8)
+            if len(ext) < 8:
+                return None
+            length = struct.unpack("!Q", ext)[0]
+        mask = b""
+        if masked:
+            mask = sock.recv(4)
+            if len(mask) < 4:
+                return None
+        data = b""
+        while len(data) < length:
+            chunk = sock.recv(length - len(data))
+            if not chunk:
+                return None
+            data += chunk
+        if masked:
+            data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        if opcode == 0x8:  # close
+            return None
+        if opcode == 0x9:  # ping → pong
+            # echo pong
+            try:
+                sock.sendall(bytes([0x8A, len(data)]) + data)
+            except OSError:
+                return None
+            return ""
+        if opcode != 0x1:  # only text
+            return ""
+        return data.decode("utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+class _WsClient:
+    __slots__ = ("sock",)
+
+    def __init__(self, sock):
+        self.sock = sock
+
+    def send_dict(self, payload: dict) -> None:
+        _ws_send_text(self.sock, json.dumps(payload))
+
+
+def broadcast_ws(payload: dict) -> int:
+    """Push JSON to all connected TFA clients. Returns number of successful sends."""
+    dead: list = []
+    sent = 0
+    with _ws_lock:
+        clients = list(_ws_clients)
+    for client in clients:
+        try:
+            client.send_dict(payload)
+            sent += 1
+        except OSError:
+            dead.append(client)
+    if dead:
+        with _ws_lock:
+            for client in dead:
+                _ws_clients.discard(client)
+                try:
+                    client.sock.close()
+                except OSError:
+                    pass
+    return sent
+
+
+def inbox_dir() -> Path:
+    target = Path.home() / "Documents" / "factory" / "inbox"
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "processed").mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def archive_path() -> Path:
+    return inbox_dir() / "archive.jsonl"
+
+
+def active_signals_path() -> Path:
+    """Persisted active Signals list (survives Ticket Factory restart)."""
+    return inbox_dir() / "active_signals.json"
+
+
+def processed_dir() -> Path:
+    return inbox_dir() / "processed"
+
+
+def signal_filter_payload() -> dict:
+    """Hide-list shared with Ticket Factory Settings. Signals stay stored either way."""
+    import backend
+
+    return {
+        "ok": True,
+        "names": backend.load_hidden_signal_names(),
+    }
+
+
+def save_signal_filter(data: dict) -> dict:
+    """Update the shared custom name list. Each app keeps its own on/off tick."""
+    import backend
+
+    if "names" in data:
+        raw = data.get("names")
+        names = raw if isinstance(raw, list) else []
+        backend.save_hidden_signal_names([str(name) for name in names])
+    return signal_filter_payload()
+
+
+def bridge_url() -> str:
+    return f"http://{BRIDGE_HOST}:{BRIDGE_PORT}"
+
+
+def extension_connected() -> bool:
+    """True when TFA has a live WebSocket, or hit the bridge very recently.
+
+    Probes sockets (drops half-open ones) so a dead Chrome session cannot leave
+    Signals lit forever. Grace covers the offscreen health→WS reconnect window.
+    """
+    if _http_server is None:
+        return False
+    # Ping prunes dead clients via broadcast_ws OSError handling
+    if broadcast_ws({"type": "ping"}) > 0:
+        _mark_extension_seen()
+        return True
+    return (time.monotonic() - _last_extension_seen) < _EXTENSION_SEEN_GRACE_S
+
+
+def extension_client_count() -> int:
+    with _ws_lock:
+        return len(_ws_clients)
+
+
+def save_active_signals(signals: List[dict]) -> None:
+    """Write the current Signals screen list so it restores on next launch."""
+    clean: list[dict] = []
+    for s in signals or []:
+        if not s or not s.get("id"):
+            continue
+        clean.append(
+            {
+                "id": str(s["id"]),
+                "name": str(s.get("name") or "Unknown"),
+                "number": s.get("number"),
+                "time": str(s.get("time") or ""),
+                "capturedAt": str(s.get("capturedAt") or ""),
+                "gameId": str(s.get("gameId") or ""),
+                "ticketId": s.get("ticketId"),
+                "assigneeId": s.get("assigneeId"),
+            }
+        )
+    _write_json_file(active_signals_path(), {"signals": clean})
+
+
+def load_active_signals() -> List[dict]:
+    path = active_signals_path()
+    if not path.is_file():
+        return []
+    data = _read_json(path)
+    if not data:
+        return []
+    raw = data.get("signals")
+    if not isinstance(raw, list):
+        return []
+    out: list[dict] = []
+    for s in raw:
+        if not isinstance(s, dict) or not s.get("id") or is_sos_dismissed(str(s["id"])):
+            continue
+        out.append(
+            {
+                "id": str(s["id"]),
+                "name": str(s.get("name") or "Unknown"),
+                "number": str(s["number"]) if s.get("number") not in (None, "") else None,
+                "time": str(s.get("time") or ""),
+                "capturedAt": str(s.get("capturedAt") or ""),
+                **({"gameId": str(s["gameId"])} if s.get("gameId") else {}),
+                **({"ticketId": s["ticketId"]} if s.get("ticketId") else {}),
+                **({"assigneeId": s["assigneeId"]} if s.get("assigneeId") else {}),
+            }
+        )
+    return sort_signals(out)
+
+
+def _write_json_file(path: Path, payload: dict) -> None:
+    """Atomic write with lock + retries (Windows file locking / antivirus)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = json.dumps(payload, indent=2) + "\n"
+    with _inbox_io_lock:
+        last_err: Optional[Exception] = None
+        for attempt in range(6):
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+            try:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(body)
+                os.replace(str(tmp), str(path))
+                return
+            except OSError as e:
+                last_err = e
+                try:
+                    if tmp.exists():
+                        tmp.unlink()
+                except OSError:
+                    pass
+                time.sleep(0.05 * (attempt + 1))
+        raise last_err or OSError(f"Failed to write {path}")
+
+
+def write_signal_payload(data: dict) -> Optional[Path]:
+    sid = str((data or {}).get("id") or "").strip()
+    if not sid:
+        return None
+    payload = {
+        "id": sid,
+        "name": str(data.get("name") or "Unknown"),
+        "number": data.get("number"),
+        "time": str(data.get("time") or ""),
+        "capturedAt": str(data.get("capturedAt") or datetime.now().isoformat()),
+        "gameId": str(data.get("gameId") or ""),
+        "ticketId": str(data.get("ticketId") or ""),
+        "assigneeId": str(data.get("assigneeId") or ""),
+    }
+    path = inbox_dir() / f"signal_{sid}.json"
+    _write_json_file(path, payload)
+    logger.info("Inbox signal written: %s", path)
+    return path
+
+
+def write_remove_payload(signal_id: str) -> Optional[Path]:
+    sid = str(signal_id or "").strip()
+    if not sid:
+        return None
+    path = inbox_dir() / f"remove_{sid}.json"
+    _write_json_file(
+        path,
+        {"id": sid, "action": "remove", "removedAt": datetime.now().isoformat()},
+    )
+    logger.info("Inbox remove written: %s", path)
+    return path
+
+
+class _BridgeHandler(BaseHTTPRequestHandler):
+    # Quiet by default — health/removals are legacy; WS is preferred
+    def log_message(self, fmt: str, *args) -> None:
+        msg = fmt % args if args else fmt
+        if " /health " in msg or " /removals " in msg or " /ws" in msg:
+            return
+        logger.debug("bridge http: %s", msg)
+
+    def _send(self, code: int, payload: dict) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.end_headers()
+            self.wfile.write(body)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            # Client (extension) closed early — normal on health polls
+            return
+        except OSError as e:
+            if getattr(e, "winerror", None) in (10053, 10054):
+                return
+            raise
+
+    def _read_json(self) -> Optional[dict]:
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            length = 0
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        try:
+            data = json.loads(raw.decode("utf-8") or "{}")
+            return data if isinstance(data, dict) else None
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None
+
+    def do_OPTIONS(self) -> None:
+        try:
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.end_headers()
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            return
+        except OSError as e:
+            if getattr(e, "winerror", None) in (10053, 10054):
+                return
+            raise
+
+    def do_GET(self) -> None:
+        path = urlparse(self.path).path
+        if path == "/ws" and self.headers.get("Upgrade", "").lower() == "websocket":
+            self._handle_websocket()
+            return
+        if path in ("/", "/health"):
+            # Offscreen always probes /health before opening WS — treat as presence
+            _mark_extension_seen()
+            with _ws_lock:
+                n_ws = len(_ws_clients)
+            self._send(
+                200,
+                {
+                    "ok": True,
+                    "inbox": str(inbox_dir()),
+                    "port": BRIDGE_PORT,
+                    "ws": f"ws://{BRIDGE_HOST}:{BRIDGE_PORT}/ws",
+                    "clients": n_ws,
+                },
+            )
+            return
+        if path == "/removals":
+            # Legacy poll fallback (WS push is preferred)
+            _mark_extension_seen()
+            ids = drain_extension_removals()
+            self._send(200, {"ok": True, "ids": ids})
+            return
+        if path == "/signal-filter":
+            _mark_extension_seen()
+            self._send(200, signal_filter_payload())
+            return
+        self._send(404, {"ok": False, "error": "not found"})
+
+    def _handle_websocket(self) -> None:
+        key = self.headers.get("Sec-WebSocket-Key", "").strip()
+        if not key:
+            self.send_error(400, "Missing Sec-WebSocket-Key")
+            return
+        try:
+            self.send_response(101, "Switching Protocols")
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", _ws_accept_key(key))
+            self.end_headers()
+        except OSError:
+            return
+
+        import socket as _socket
+
+        sock = self.connection
+        try:
+            sock.setsockopt(_socket.SOL_SOCKET, _socket.SO_KEEPALIVE, 1)
+            sock.settimeout(None)
+        except OSError:
+            pass
+
+        client = _WsClient(sock)
+        with _ws_lock:
+            # One live TFA client is enough — drop stale duplicates from old SW sessions
+            stale = [c for c in _ws_clients if c is not client]
+            _ws_clients.clear()
+            _ws_clients.add(client)
+        _mark_extension_seen()
+        for old in stale:
+            try:
+                old.sock.close()
+            except OSError:
+                pass
+        logger.debug("TFA WebSocket connected (%s client(s))", len(_ws_clients))
+
+        try:
+            pending = drain_extension_removals()
+            active = load_active_signals()
+            known_ids = [
+                str(s.get("id")).strip()
+                for s in active
+                if isinstance(s, dict) and str(s.get("id") or "").strip()
+            ]
+            # Tell TFA which ids TF already has so a Classic/Tabbed restart does not
+            # re-POST the whole list (synced marks may have been wiped by older sync_all).
+            client.send_dict({"type": "hello", "ok": True, "knownIds": known_ids})
+            global _full_sync_requested
+            if not known_ids:
+                _full_sync_requested = True
+                client.send_dict({"type": "sync_all"})
+                logger.info("TFA full sync requested (active list empty)")
+            elif not _full_sync_requested:
+                _full_sync_requested = True
+                logger.info(
+                    "TFA connected — %s known signal(s), no full sync",
+                    len(known_ids),
+                )
+            if pending:
+                client.send_dict({"type": "remove", "ids": pending})
+
+            while True:
+                raw = _ws_recv_text(sock)
+                if raw is None:
+                    break
+                if not raw:
+                    continue
+                try:
+                    msg = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                kind = str(msg.get("type") or "")
+                if kind == "ping":
+                    client.send_dict({"type": "pong"})
+                elif kind == "signal":
+                    written = write_signal_payload(msg)
+                    client.send_dict(
+                        {
+                            "type": "signalAck",
+                            "ok": bool(written),
+                            "id": msg.get("id"),
+                            "path": str(written) if written else None,
+                        }
+                    )
+                elif kind == "remove":
+                    sid = str(msg.get("id") or "").strip()
+                    written = write_remove_payload(sid) if sid else None
+                    client.send_dict(
+                        {"type": "removeAck", "ok": bool(written), "id": sid}
+                    )
+        except OSError:
+            pass
+        finally:
+            with _ws_lock:
+                _ws_clients.discard(client)
+            try:
+                sock.close()
+            except OSError:
+                pass
+            logger.debug("TFA WebSocket disconnected (%s client(s))", len(_ws_clients))
+
+    def do_POST(self) -> None:
+        path = urlparse(self.path).path
+        data = self._read_json()
+        if data is None:
+            self._send(400, {"ok": False, "error": "invalid json"})
+            return
+
+        if path == "/signal":
+            _mark_extension_seen()
+            written = write_signal_payload(data)
+            if not written:
+                self._send(400, {"ok": False, "error": "missing id"})
+                return
+            self._send(200, {"ok": True, "path": str(written)})
+            return
+
+        if path == "/remove":
+            _mark_extension_seen()
+            sid = str(data.get("id") or "").strip()
+            written = write_remove_payload(sid)
+            if not written:
+                self._send(400, {"ok": False, "error": "missing id"})
+                return
+            self._send(200, {"ok": True, "path": str(written)})
+            return
+
+        if path == "/signal-filter":
+            _mark_extension_seen()
+            self._send(200, save_signal_filter(data))
+            return
+
+        self._send(404, {"ok": False, "error": "not found"})
+
+
+class _BridgeServer(ThreadingMixIn, HTTPServer):
+    """Threaded so WebSocket clients don't block HTTP. File IO uses locks."""
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def handle_error(self, request, client_address) -> None:
+        import sys
+
+        exc = sys.exc_info()[1]
+        if isinstance(
+            exc, (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)
+        ):
+            return
+        if isinstance(exc, OSError) and getattr(exc, "winerror", None) in (10053, 10054):
+            return
+        super().handle_error(request, client_address)
+
+
+def start_bridge_server() -> str:
+    """Start localhost HTTP + WebSocket bridge on a background thread."""
+    global _http_server, _http_thread
+    inbox_dir()
+    if _http_server is not None:
+        return bridge_url()
+
+    try:
+        server = _BridgeServer((BRIDGE_HOST, BRIDGE_PORT), _BridgeHandler)
+    except OSError as e:
+        logger.error(
+            "Could not bind extension bridge on %s:%s: %s",
+            BRIDGE_HOST,
+            BRIDGE_PORT,
+            e,
+        )
+        raise
+
+    _http_server = server
+    _http_thread = threading.Thread(
+        target=server.serve_forever,
+        name="tf-extension-bridge",
+        daemon=True,
+    )
+    _http_thread.start()
+    logger.info(
+        "Extension bridge listening on %s (ws=/ws, inbox=%s)",
+        bridge_url(),
+        inbox_dir(),
+    )
+    return bridge_url()
+
+
+def stop_bridge_server() -> None:
+    global _http_server, _http_thread
+    if _http_server is None:
+        return
+    try:
+        _http_server.shutdown()
+    except Exception:
+        pass
+    _http_server = None
+    _http_thread = None
+
+
+def signal_capture_datetime(signal: dict) -> Optional[datetime]:
+    """Return the local capture time, or a dated signal time for older records."""
+    captured = str(signal.get("capturedAt") or "").strip()
+    if captured:
+        try:
+            dt = datetime.fromisoformat(captured.replace("Z", "+00:00"))
+            return dt.astimezone().replace(tzinfo=None) if dt.tzinfo else dt
+        except (ValueError, OverflowError):
+            pass
+    value = str(signal.get("time") or "").strip()
+    if not value or re.fullmatch(r"\d{1,2}:\d{2}(?::\d{2})?", value):
+        return None
+    return parse_signal_time(value)
+
+
+def format_signal_day_heading(day) -> str:
+    """Section label for a signal day: TODAY / YESTERDAY / ``02 Nov 2026``."""
+    if day is None:
+        return "Date unknown"
+    today = datetime.now().date()
+    if day == today:
+        return "TODAY"
+    if day == today - timedelta(days=1):
+        return "YESTERDAY"
+    return day.strftime("%d %b %Y")
+
+
+def signal_sort_key(signal: dict) -> Tuple:
+    """Keep captures grouped by local day, with newest captures first."""
+    ts = signal_capture_datetime(signal)
+    if ts is None:
+        return (1, 0, str(signal.get("id") or ""))
+    return (0, -ts.timestamp(), str(signal.get("id") or ""))
+
+
+def parse_signal_time(value: Any) -> Optional[datetime]:
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    formats = (
+        "%Y-%m-%d %H:%M:%S UTC",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%SZ",
+        "%Y-%m-%dT%H:%M:%S",
+        "%d/%m/%Y %H:%M:%S",
+        "%m/%d/%Y %H:%M:%S",
+        "%H:%M:%S",
+        "%H:%M",
+    )
+    for fmt in formats:
+        try:
+            dt = datetime.strptime(s, fmt)
+            if fmt in ("%H:%M:%S", "%H:%M"):
+                now = datetime.now()
+                return now.replace(
+                    hour=dt.hour,
+                    minute=dt.minute,
+                    second=getattr(dt, "second", 0),
+                    microsecond=0,
+                )
+            return dt
+        except ValueError:
+            continue
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def sort_signals(signals: List[dict]) -> List[dict]:
+    return sorted(signals, key=signal_sort_key)
+
+
+def _read_json(path: Path) -> Optional[dict]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except (OSError, json.JSONDecodeError) as e:
+        logger.warning("Failed to read %s: %s", path, e)
+        return None
+
+
+def _safe_unlink(path: Path) -> None:
+    try:
+        if path.is_file():
+            path.unlink()
+    except OSError as e:
+        logger.warning("Failed to delete %s: %s", path, e)
+
+
+def delete_signal_files(signal_id: str) -> None:
+    """Delete only files related to one signal id."""
+    sid = str(signal_id).strip()
+    if not sid:
+        return
+    root = inbox_dir()
+    for path in (
+        root / f"signal_{sid}.json",
+        root / "processed" / f"signal_{sid}.json",
+        root / f"remove_{sid}.json",
+    ):
+        _safe_unlink(path)
+    logger.info("Extension signal removed: id=%s", sid)
+
+
+def _dismissed_sos_path() -> Path:
+    return inbox_dir() / "dismissed_sos.json"
+
+
+def is_sos_dismissed(signal_id: str) -> bool:
+    sid = str(signal_id or "").strip()
+    if not sid.startswith("sos-"):
+        return False
+    path = _dismissed_sos_path()
+    if not path.is_file():
+        return False
+    data = _read_json(path) or {}
+    ids = data.get("ids", [])
+    return isinstance(ids, list) and sid in ids
+
+
+def dismiss_sos(signal_id: str) -> None:
+    """Persist a local SOS deletion to prevent a delayed extension sync restoring it."""
+    sid = str(signal_id or "").strip()
+    if not re.fullmatch(r"sos-[0-9a-f]+", sid):
+        raise ValueError("Invalid SOS signal ID")
+    path = _dismissed_sos_path()
+    data = _read_json(path) if path.is_file() else {"ids": []}
+    if data is None:
+        raise ValueError("Could not read SOS deletion list")
+    ids = data.get("ids", [])
+    if not isinstance(ids, list):
+        raise ValueError("Invalid SOS deletion list")
+    if sid not in ids:
+        _write_json_file(_dismissed_sos_path(), {"ids": ids + [sid]})
+
+
+def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
+    """
+    Process inbox files.
+    Returns {
+      "added": [signal dicts],
+      "removed_ids": [str],
+      "expired_ids": [str],
+    }
+    """
+    with _inbox_io_lock:
+        known = set(known_ids or ())
+        root = inbox_dir()
+        added: list[dict] = []
+        removed_ids: list[str] = []
+        expired_ids: list[str] = []
+
+        for path in sorted(root.glob("remove_*.json")):
+            m = _REMOVE_RE.match(path.name)
+            data = _read_json(path)
+            sid = None
+            if data and data.get("id"):
+                sid = str(data["id"])
+            elif m:
+                sid = m.group(1)
+            if sid:
+                removed_ids.append(sid)
+                delete_signal_files(sid)
+            else:
+                _safe_unlink(path)
+
+        for path in sorted(root.glob("signal_*.json")):
+            # Skip our own temp files
+            if ".tmp" in path.name:
+                continue
+            m = _SIGNAL_RE.match(path.name)
+            data = _read_json(path)
+            if not data:
+                # Leave file for next poll — may be mid-write; only drop empty stubs
+                try:
+                    if path.is_file() and path.stat().st_size == 0:
+                        _safe_unlink(path)
+                except OSError:
+                    pass
+                continue
+            sid = str(data.get("id") or (m.group(1) if m else "")).strip()
+            if not sid:
+                _safe_unlink(path)
+                continue
+            # The SOS X is a local deletion, including across extension restarts.
+            if is_sos_dismissed(sid):
+                _safe_unlink(path)
+                continue
+            # Tombstone wins for this poll cycle only
+            if sid in removed_ids:
+                logger.debug("Inbox signal skipped (removed this poll): %s", sid)
+                dest = processed_dir() / path.name
+                try:
+                    if dest.exists():
+                        dest.unlink()
+                    shutil.move(str(path), str(dest))
+                except OSError:
+                    _safe_unlink(path)
+                continue
+            # Clear/archive race: TFA may re-POST an id we just archived — don't revive it
+            if is_archived(sid):
+                logger.info(
+                    "Inbox signal skipped (archived — Clear/sync race): id=%s",
+                    sid,
+                )
+                dest = processed_dir() / path.name
+                try:
+                    if dest.exists():
+                        dest.unlink()
+                    shutil.move(str(path), str(dest))
+                except OSError:
+                    _safe_unlink(path)
+                continue
+            signal = {
+                "id": sid,
+                "name": str(data.get("name") or "Unknown"),
+                "number": str(data["number"]) if data.get("number") not in (None, "") else None,
+                "time": str(data.get("time") or ""),
+                "capturedAt": str(data.get("capturedAt") or ""),
+                "gameId": str(data.get("gameId") or ""),
+                "ticketId": str(data.get("ticketId") or ""),
+                "assigneeId": str(data.get("assigneeId") or ""),
+            }
+            if signal_is_expired(signal):
+                logger.info(
+                    "Inbox signal dropped (older than %s days): id=%s capturedAt=%s",
+                    INBOX_SIGNAL_KEEP_DAYS,
+                    sid,
+                    signal.get("capturedAt"),
+                )
+                expired_ids.append(sid)
+                _safe_unlink(path)
+                continue
+            # Always upsert — never drop a written signal just because id was already known
+            # (known-skip previously caused re-broadcasts to vanish after Clear/restore races)
+            already = sid in known
+            added.append(signal)
+            known.add(sid)
+            dest = processed_dir() / path.name
+            try:
+                if dest.exists():
+                    dest.unlink()
+                shutil.move(str(path), str(dest))
+            except OSError as e:
+                logger.warning("Could not move %s to processed: %s", path, e)
+            if already:
+                logger.info(
+                    "Extension signal refreshed: table=%s id=%s name=%s time=%s",
+                    signal.get("number"),
+                    sid,
+                    signal.get("name"),
+                    signal.get("time"),
+                )
+            else:
+                logger.info(
+                    "Extension signal ingested: table=%s id=%s name=%s time=%s",
+                    signal.get("number"),
+                    sid,
+                    signal.get("name"),
+                    signal.get("time"),
+                )
+
+        return {"added": added, "removed_ids": removed_ids, "expired_ids": expired_ids}
+
+
+def format_payout_timestamp(signal: dict) -> Optional[str]:
+    """Best-effort YYYY-MM-DD HH:MM:SS UTC for payouts fields."""
+    dt = parse_signal_time(signal.get("time"))
+    if dt is None:
+        dt = parse_signal_time(signal.get("capturedAt"))
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        dt = dt.replace(tzinfo=None)
+    return dt.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def _parse_archived_at(value: Any) -> Optional[datetime]:
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        return parse_signal_time(s)
+
+
+def _read_archive_entries() -> List[dict]:
+    path = archive_path()
+    if not path.is_file():
+        return []
+    entries: list[dict] = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    data = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(data, dict) and data.get("id"):
+                    entries.append(data)
+    except OSError as e:
+        logger.warning("Failed to read archive: %s", e)
+    return entries
+
+
+def is_archived(signal_id: str) -> bool:
+    """True if this signal id is currently in archive (soft-deleted)."""
+    sid = str(signal_id or "").strip()
+    if not sid:
+        return False
+    return any(str(e.get("id")) == sid for e in _read_archive_entries())
+
+
+def _write_archive_entries(entries: List[dict]) -> None:
+    path = archive_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".jsonl.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            for entry in entries:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        tmp.replace(path)
+    except OSError as e:
+        logger.warning("Failed to write archive: %s", e)
+        _safe_unlink(tmp)
+
+
+def signal_is_expired(data: dict, keep_days: int = INBOX_SIGNAL_KEEP_DAYS) -> bool:
+    """True when capturedAt is older than keep_days. Undated signals are kept."""
+    raw = str((data or {}).get("capturedAt") or "").strip()
+    if not raw or keep_days < 1:
+        return False
+    try:
+        captured = datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        return False
+    return captured < datetime.now() - timedelta(days=keep_days)
+
+
+def _signal_file_age_cutoff(path: Path) -> Optional[datetime]:
+    """Best-effort signal age: capturedAt from JSON, else file mtime."""
+    data = _read_json(path)
+    if data:
+        raw = str(data.get("capturedAt") or "").strip()
+        if raw:
+            try:
+                return datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
+            except ValueError:
+                pass
+    try:
+        return datetime.fromtimestamp(path.stat().st_mtime)
+    except OSError:
+        return None
+
+
+def purge_old_inbox_signals(keep_days: int = INBOX_SIGNAL_KEEP_DAYS) -> int:
+    """Delete signal_*.json in inbox/ and processed/ older than keep_days.
+
+    Also drops matching rows from active_signals.json. Returns files removed.
+    """
+    if keep_days < 1:
+        return 0
+    cutoff = datetime.now() - timedelta(days=keep_days)
+    root = inbox_dir()
+    removed = 0
+    stale_ids: set[str] = set()
+    dropped_ids: set[str] = set()
+
+    candidates = list(root.glob("signal_*.json")) + list(processed_dir().glob("signal_*.json"))
+    for path in candidates:
+        if ".tmp" in path.name:
+            continue
+        age = _signal_file_age_cutoff(path)
+        if age is None or age >= cutoff:
+            continue
+        m = _SIGNAL_RE.match(path.name)
+        if m:
+            stale_ids.add(m.group(1))
+            dropped_ids.add(m.group(1))
+        _safe_unlink(path)
+        removed += 1
+
+    if stale_ids:
+        try:
+            active = load_active_signals()
+            kept = [s for s in active if str(s.get("id") or "") not in stale_ids]
+            if len(kept) != len(active):
+                save_active_signals(kept)
+        except (OSError, ValueError, TypeError) as e:
+            logger.warning("Could not prune active_signals after inbox purge: %s", e)
+
+    # Also drop active rows older than keep_days even if their json was already gone
+    try:
+        active = load_active_signals()
+        kept_active: list[dict] = []
+        dropped_active = 0
+        for s in active:
+            if signal_is_expired(s, keep_days):
+                sid = str(s.get("id") or "").strip()
+                if sid:
+                    dropped_ids.add(sid)
+                dropped_active += 1
+                continue
+            kept_active.append(s)
+        if dropped_active:
+            save_active_signals(kept_active)
+            logger.info(
+                "Active signals purge: removed %s entr(y/ies) older than %s days",
+                dropped_active,
+                keep_days,
+            )
+    except (OSError, ValueError, TypeError) as e:
+        logger.warning("Active signals age purge failed: %s", e)
+
+    if removed:
+        logger.info(
+            "Inbox signal purge: removed %s file(s) older than %s days",
+            removed,
+            keep_days,
+        )
+    if dropped_ids:
+        queue_extension_removal(*sorted(dropped_ids))
+    return removed
+
+
+def purge_archive(keep_days: int = ARCHIVE_KEEP_DAYS) -> int:
+    """Drop archive rows older than keep_days. Returns number removed."""
+    cutoff = datetime.now() - timedelta(days=max(1, int(keep_days)))
+    entries = _read_archive_entries()
+    kept: list[dict] = []
+    removed = 0
+    for entry in entries:
+        archived_at = _parse_archived_at(entry.get("archivedAt"))
+        if archived_at is not None and archived_at < cutoff:
+            removed += 1
+            continue
+        kept.append(entry)
+    if removed:
+        _write_archive_entries(kept)
+        logger.info("Archive purge: removed %s entr(y/ies) older than %s days", removed, keep_days)
+    return removed
+
+
+def list_archive(keep_days: int = ARCHIVE_KEEP_DAYS) -> List[dict]:
+    """Return archived signals (newest first), purging expired rows first."""
+    purge_archive(keep_days)
+    entries = _read_archive_entries()
+
+    def sort_key(entry: dict):
+        dt = _parse_archived_at(entry.get("archivedAt"))
+        return dt.timestamp() if dt else 0.0
+
+    return sorted(entries, key=sort_key, reverse=True)
+
+
+def archive_signal(signal: dict) -> Optional[dict]:
+    """Append a signal to archive.jsonl (soft delete). Replaces older row with same id."""
+    if not signal or not signal.get("id"):
+        return None
+    sid = str(signal["id"]).strip()
+    if not sid:
+        return None
+
+    purge_archive()
+    entries = [e for e in _read_archive_entries() if str(e.get("id")) != sid]
+    entry = {
+        "id": sid,
+        "name": str(signal.get("name") or "Unknown"),
+        "number": signal.get("number"),
+        "time": str(signal.get("time") or ""),
+        "capturedAt": str(signal.get("capturedAt") or ""),
+        "gameId": str(signal.get("gameId") or ""),
+        "ticketId": signal.get("ticketId"),
+        "assigneeId": signal.get("assigneeId"),
+        "archivedAt": datetime.now().isoformat(timespec="seconds"),
+    }
+    entries.append(entry)
+    _write_archive_entries(entries)
+    logger.info(
+        "Signal archived: table=%s name=%s id=%s gameId=%s ticketId=%s",
+        entry.get("number"),
+        entry.get("name"),
+        sid,
+        entry.get("gameId") or "",
+        entry.get("ticketId") or "",
+    )
+    return entry
+
+
+def restore_from_archive(signal_id: str) -> Optional[dict]:
+    """Remove one id from archive and return the signal dict (without archivedAt)."""
+    sid = str(signal_id or "").strip()
+    if not sid:
+        return None
+    entries = _read_archive_entries()
+    found: Optional[dict] = None
+    kept: list[dict] = []
+    for entry in entries:
+        if str(entry.get("id")) == sid and found is None:
+            found = entry
+            continue
+        kept.append(entry)
+    if found is None:
+        return None
+    _write_archive_entries(kept)
+    restored = {
+        "id": sid,
+        "name": str(found.get("name") or "Unknown"),
+        "number": str(found["number"]) if found.get("number") not in (None, "") else None,
+        "time": str(found.get("time") or ""),
+        "capturedAt": str(found.get("capturedAt") or ""),
+    }
+    if found.get("gameId"):
+        restored["gameId"] = str(found["gameId"])
+    if found.get("ticketId"):
+        restored["ticketId"] = found["ticketId"]
+    if found.get("assigneeId"):
+        restored["assigneeId"] = found["assigneeId"]
+    logger.info("Signal restored from archive: id=%s", sid)
+    return restored
+
+
+def delete_all_from_archive() -> list[str]:
+    """Permanently delete every archived signal. Returns the removed ids."""
+    entries = _read_archive_entries()
+    ids = [str(entry.get("id") or "").strip() for entry in entries]
+    ids = [sid for sid in ids if sid]
+    if not ids:
+        return []
+    _write_archive_entries([])
+    for sid in ids:
+        delete_signal_files(sid)
+    logger.info("Archive cleared: %s signal(s) permanently deleted", len(ids))
+    return ids
+
+
+def delete_from_archive(signal_id: str) -> bool:
+    """Permanently delete one archived signal."""
+    sid = str(signal_id or "").strip()
+    if not sid:
+        return False
+    entries = _read_archive_entries()
+    deleted = next((e for e in entries if str(e.get("id")) == sid), None)
+    kept = [e for e in entries if str(e.get("id")) != sid]
+    if deleted is None:
+        return False
+    _write_archive_entries(kept)
+    delete_signal_files(sid)
+    logger.info(
+        "Signal permanently deleted from archive: table=%s name=%s id=%s",
+        deleted.get("number"),
+        deleted.get("name"),
+        sid,
+    )
+    return True
+
+
+def tfa_removals_path() -> Path:
+    """Persisted TF→TFA clear queue (survives Ticket Factory exit)."""
+    return inbox_dir() / "tfa_removals.json"
+
+
+def _read_tfa_removals_file() -> List[str]:
+    path = tfa_removals_path()
+    if not path.is_file():
+        return []
+    data = _read_json(path)
+    if not data:
+        return []
+    raw = data.get("ids")
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        sid = str(item or "").strip()
+        if sid and sid not in seen:
+            seen.add(sid)
+            out.append(sid)
+    return out
+
+
+def _write_tfa_removals_file(ids: List[str]) -> None:
+    path = tfa_removals_path()
+    if not ids:
+        _safe_unlink(path)
+        return
+    _write_json_file(path, {"ids": list(ids)})
+
+
+def queue_extension_removal(*signal_ids: str) -> None:
+    """Push clears to TFA over WebSocket; persist so they survive if TFA is offline."""
+    global _extension_removal_queue
+    new_ids: list[str] = []
+    with _removal_lock:
+        merged = _read_tfa_removals_file()
+        for sid in _extension_removal_queue:
+            if sid not in merged:
+                merged.append(sid)
+        for raw in signal_ids:
+            sid = str(raw or "").strip()
+            if sid and sid not in merged:
+                merged.append(sid)
+                new_ids.append(sid)
+        _extension_removal_queue = list(merged)
+        _write_tfa_removals_file(merged)
+
+    if not new_ids:
+        return
+
+    sent = broadcast_ws({"type": "remove", "ids": new_ids})
+    logger.info(
+        "Queued %s id(s) for TFA clear (ws_clients_notified=%s, pending=%s)",
+        len(new_ids),
+        sent,
+        len(new_ids) if sent == 0 else 0,
+    )
+    if sent > 0:
+        # Live TFA got the push — drop from durable queue
+        drop = set(new_ids)
+        with _removal_lock:
+            left = [x for x in _read_tfa_removals_file() if x not in drop]
+            _extension_removal_queue = [
+                x for x in _extension_removal_queue if x not in drop
+            ]
+            _write_tfa_removals_file(left)
+
+
+def drain_extension_removals() -> List[str]:
+    """Return pending TF→TFA removals and clear the durable queue."""
+    global _extension_removal_queue
+    with _removal_lock:
+        merged = _read_tfa_removals_file()
+        for sid in _extension_removal_queue:
+            if sid not in merged:
+                merged.append(sid)
+        _extension_removal_queue = []
+        _write_tfa_removals_file([])
+        return merged

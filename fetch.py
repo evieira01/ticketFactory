@@ -3,6 +3,8 @@ import csv
 import logging
 import os
 import time
+import re
+import tempfile
 
 logger = logging.getLogger(__name__)
 logger.debug("FETCH_TABLES module loaded")
@@ -16,6 +18,7 @@ STUDIO_CODE_ID = "2752"
 FLOOR_ID       = "3418"
 TABLE_NUM_ID   = "2753"
 ID             = "2747"
+GAME_TYPE_ID   = "2750"
 TABLES_FETCH_WALL_LIMIT_S = 600
 
 
@@ -180,6 +183,33 @@ def _write_csv(filename: str, headers: list, rows: list[list]) -> None:
     logger.info("CSV written  |  path=%s  |  rows=%d", filename, len(rows))
 
 
+def _write_tables_csv_atomic(filename: str, headers: list, rows: list[list]) -> None:
+    """Replace the table list only after the entire new CSV has been written."""
+    directory = os.path.dirname(filename) or "."
+    os.makedirs(directory, exist_ok=True)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", newline="", encoding="utf-8", dir=directory,
+            prefix=".tables-", suffix=".tmp", delete=False,
+        ) as f:
+            temp_path = f.name
+            writer = csv.writer(f)
+            writer.writerow(headers)
+            writer.writerows(rows)
+        os.replace(temp_path, filename)
+        temp_path = None
+        logger.info("CSV written  |  path=%s  |  rows=%d", filename, len(rows))
+    finally:
+        if temp_path is not None:
+            try:
+                os.unlink(temp_path)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                logger.warning("Could not remove temporary tables CSV %s", temp_path, exc_info=True)
+
+
 def get_attr_by_id(attributes: list, attr_id: str, use_key: bool = False) -> str:
     """
     Finds an attribute value by its objectTypeAttributeId.
@@ -267,16 +297,72 @@ def fetchTables(studioList: list, pat: str) -> int:
             get_attr_by_id(obj.get("attributes", []), FLOOR_ID, use_key=True),
             get_attr_by_id(obj.get("attributes", []), TABLE_NUM_ID, use_key=False),
             get_attr_by_id(obj.get("attributes", []), ID, use_key=False),
+            get_attr_by_id(obj.get("attributes", []), GAME_TYPE_ID, use_key=False),
         ]
         for obj in objects
     ]
 
-    _write_csv(
+    _write_tables_csv_atomic(
         filename=f"{FACTORY_FOLDER}/tables.csv",
-        headers=["Key", "Name", "Studio Code Key", "Floor Key", "Table Number", "ID"],
+        headers=[
+            "Key",
+            "Name",
+            "Studio Code Key",
+            "Floor Key",
+            "Table Number",
+            "ID",
+            "Game Type",
+        ],
         rows=rows,
     )
     return 0
+
+
+def find_tables_on_demand(studio_keys: list[str], table_numbers: list[str], pat: str) -> dict:
+    """Look up requested table numbers in the selected studios, in bounded batches."""
+    numbers = list(dict.fromkeys(str(number).strip() for number in table_numbers))
+    keys = sorted(set(str(key).strip() for key in studio_keys))
+    if any(not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", number) for number in numbers):
+        raise ValueError("Invalid table number")
+    if not keys or any(not re.fullmatch(r"BODATA-[0-9]+", key) for key in keys):
+        raise ValueError("Select at least one valid studio location")
+    if not pat:
+        raise ValueError("Configure a PAT before looking up tables")
+    if not numbers:
+        return {}
+    result = {}
+    for offset in range(0, len(numbers), 40):
+        chunk = numbers[offset:offset + 40]
+        requested = set(chunk)
+        terms = [f'"Table Number" IN ("{number}")' for number in chunk]
+        table_filter = terms[0] if len(terms) == 1 else "(" + " OR ".join(terms) + ")"
+        deadline = time.monotonic() + 30
+        objects = _fetch_all_iql_objects(pat, table_filter, True, 100, deadline=deadline)
+        if objects is None:
+            raise RuntimeError("Jira table lookup failed")
+        for obj in objects:
+            attrs = obj.get("attributes") or []
+            number = get_attr_by_id(attrs, TABLE_NUM_ID).strip()
+            studio = get_attr_by_id(attrs, STUDIO_CODE_ID, use_key=True)
+            if number not in requested or studio not in keys:
+                continue
+            if number in result:
+                raise ValueError(f"Table {number} matches multiple selected studios or records")
+            floor = get_attr_by_id(attrs, FLOOR_ID, use_key=True)
+            if not re.fullmatch(r"BODATA-[0-9]+", floor or ""):
+                raise ValueError(f"Table {number} has no valid floor code")
+            key = str(obj.get("objectKey") or "").strip()
+            if not re.fullmatch(r"BODATA-[0-9]+", key):
+                raise ValueError(f"Table {number} has no valid object key")
+            result[number] = (key, floor, str(obj.get("label") or ""), studio,
+                              get_attr_by_id(attrs, ID), get_attr_by_id(attrs, GAME_TYPE_ID))
+    return result
+
+
+def find_table_on_demand(studio_keys: list[str], table_number: str, pat: str) -> tuple | None:
+    """Look up one table in the selected studios."""
+    number = str(table_number).strip()
+    return find_tables_on_demand(studio_keys, [number], pat).get(number)
 
 
 def fetchStudios(pat: str) -> dict | None:
