@@ -39,10 +39,35 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    # These are installed on the build machine and get pulled in by hooks.
+    # The app does not use them, and they blow past the 50MB wiki limit.
+    excludes=[
+        'torch', 'torchaudio', 'torchvision',
+        'sklearn', 'scipy', 'pandas', 'numpy',
+        'onnx', 'onnxruntime',
+        'llvmlite', 'numba',
+        'transformers', 'tokenizers', 'huggingface_hub', 'hf_xet',
+        'tensorflow', 'keras', 'matplotlib',
+    ],
     noarchive=False,
     optimize=0,
 )
+
+# Qt's software OpenGL fallback, plus ML libraries that hooks pull in from the
+# build machine. Neither is used by Ticket Factory, and both break the 50MB wiki limit.
+_DROP = (
+    'torch', 'sklearn', 'scipy', 'pandas', 'numpy', 'onnx', 'llvmlite', 'numba',
+    'transformers', 'tokenizers', 'huggingface', 'hf_xet',
+)
+
+def _ship(entry):
+    name = str(entry[0]).replace('\\', '/').lower()
+    if name.endswith('opengl32sw.dll'):
+        return False
+    return not any(part in name for part in _DROP)
+
+a.binaries = [entry for entry in a.binaries if _ship(entry)]
+a.datas = [entry for entry in a.datas if _ship(entry)]
 
 # Drop auto-collected root copies of the OCR DLLs (keep only Tesseract-OCR\...).
 # PyInstaller moves the PE files listed in datas into binaries, so match on the

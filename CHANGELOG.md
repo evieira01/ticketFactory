@@ -11,18 +11,35 @@ Changes since v1.3.3.
 
 ## Signals
 
-A new **Signals** screen, used with the **Ticket Factory Assist** Chrome extension.
+A new **Signals** screen. It fills from the **Ticket Factory Assist** Chrome extension when you press TAKE in backoffice.
 
-- When you press TAKE in backoffice, and the signal is assigned to you, it shows up in Ticket Factory. Newest first, grouped by day.
-- If Ticket Factory is closed, the extension keeps those TAKEs and sends them when you open the app. If you delete one in the extension first, it is not sent.
-- **Clear** moves the current signals into the archive. **Archive** lets you look through old ones by date, put one back, or delete it. Anything older than 3 days is removed when the app starts. You can archive or restore a whole day at once.
-- **Hide custom list** hides signal names you picked in Settings.
+- A signal assigned to you shows up in Ticket Factory. Newest first, grouped by day.
+- **Clear** moves the current signals into the archive. **Archive** lets you look through old ones by date, put one back, or delete it. **Delete all** removes every archived signal after you confirm. Anything older than 3 days is removed when the app starts. You can archive or restore a whole day at once.
+- **Hide custom list** hides signal names you picked in Settings. The extension has its own hide switch and uses the same names.
 - **Use for payout** fills the payout time from the signal you selected.
-- Double-click a signal to open it in GAT. Doing that from the extension also archives the signal, including SOS signals.
+- Double-click a signal to open it in GAT.
 - Open a signal to create a ticket for that table. The issue list matches the game: Crazy Pachinko, Bac Bo, Balloon Race, Mega Ball, Roulette, Lightning Roulette, or Blackjack (card change / shuffle, blue cards).
 - On that ticket you can add screenshots, use the times read from them, add a downtime, set sensor zones, mark which shakers were involved, and choose whether balls were undone.
 - An SOS signal can be turned into a ticket, or dismissed.
 - Descriptions you have used are remembered for each kind of game, so you can pick a recent one again.
+
+## Ticket Factory Assist
+
+The Chrome extension popup is the list of TAKEs from backoffice, before and after they reach Ticket Factory.
+
+- Each row shows the table, the signal name, and the time. The count at the top includes how many are hidden.
+- If Ticket Factory is closed, the extension keeps those TAKEs and sends them when you open the app.
+- **Hide custom list** only hides rows in the popup. Hidden signals are still captured and still sent. **Edit list** changes the shared name list used by Ticket Factory as well.
+- **Clear all** asks you to confirm, then removes every signal from the extension, including hidden ones. They are not sent.
+- Signals older than 3 days are removed from the extension too, so an old TAKE cannot come back into Ticket Factory.
+- Double-click a row to open it in GAT. That also archives it in Ticket Factory, including SOS signals.
+- If the game id is not on the card at the moment you press TAKE, the extension keeps looking and fills it in when it appears.
+- The popup can be switched between Light and Dark.
+
+## Kibana
+
+- Blackjack card search has **Bonus Cards**, next to Custom. It uses the same time range, and you can search by table or by game id. The search looks for bonus card scans (`DEALER_BONUS_SCANNED`). It does not ask for a rank, suit, or deck.
+- On Custom, the rank, suit, and deck buttons are the same size, with rounded corners, and each row is centered.
 
 ## Game
 

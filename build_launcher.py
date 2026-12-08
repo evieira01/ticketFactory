@@ -105,9 +105,9 @@ def main() -> int:
         destination.parent.mkdir(exist_ok=True)
         os.replace(staged_exe, destination)
 
-    print(f"Built: {destination}")
-    print("First launch installs into Documents\\factory\\bin; later launches reuse that copy.")
-    return 0
+        print(f"Built: {destination}")
+        print("First launch installs into Documents\\factory\\bin; later launches reuse that copy.")
+        return 0
 
 
 if __name__ == "__main__":
