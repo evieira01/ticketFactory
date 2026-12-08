@@ -1902,9 +1902,9 @@ def save_open_individual_payout_tabs_preference(enabled: bool):
 
 
 def load_hide_divide_refunds() -> bool:
-    """Show Divide Refunds unless the user has chosen to hide it."""
-    value = _read_payout_preferences_raw().get("hide_divide_refunds", False)
-    return value if isinstance(value, bool) else False
+    """Hide Divide Refunds by default until the user opts to show it."""
+    value = _read_payout_preferences_raw().get("hide_divide_refunds", True)
+    return value if isinstance(value, bool) else True
 
 
 def save_hide_divide_refunds(enabled: bool) -> None:
