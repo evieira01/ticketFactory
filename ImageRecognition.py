@@ -3,7 +3,6 @@ import pytesseract
 import re
 import sys
 import os
-import zipfile
 from datetime import datetime
 import logging
 import shutil
@@ -15,67 +14,10 @@ def resource_path(rel):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base, rel)
 
-def factory_dir():
-    root = os.environ.get("TICKET_FACTORY_DIR")
-    if root:
-        return root
-    return os.path.join(os.path.expanduser("~"), "Documents", "factory")
-
-
-def _extract_tesseract_zip(zip_path, dest):
-    root = os.path.normpath(dest)
-    os.makedirs(root, exist_ok=True)
-    with zipfile.ZipFile(zip_path) as archive:
-        for info in archive.infolist():
-            name = info.filename.replace("\\", "/").lstrip("/")
-            if not name or ".." in name.split("/"):
-                continue
-            target = os.path.normpath(os.path.join(root, *name.split("/")))
-            if target != root and not target.startswith(root + os.sep):
-                continue
-            if info.is_dir() or name.endswith("/"):
-                os.makedirs(target, exist_ok=True)
-                continue
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            with archive.open(info) as src, open(target, "wb") as out:
-                shutil.copyfileobj(src, out)
-
-
-def _unpack_tesseract_zip():
-    """Wiki ships OCR as its own file because attachments cannot exceed 50MB."""
-    home = os.path.join(factory_dir(), "Tesseract-OCR")
-    exe = os.path.join(home, "tesseract.exe")
-    if os.path.isfile(exe):
-        return exe
-    folders = [factory_dir(), os.path.dirname(os.path.abspath(sys.executable))]
-    if sys.argv and sys.argv[0]:
-        folders.append(os.path.dirname(os.path.abspath(sys.argv[0])))
-    seen = set()
-    for folder in folders:
-        if not folder or folder in seen:
-            continue
-        seen.add(folder)
-        zip_path = os.path.join(folder, "Tesseract-OCR.zip")
-        if not os.path.isfile(zip_path):
-            continue
-        try:
-            _extract_tesseract_zip(zip_path, home)
-        except Exception:
-            logger.exception("Could not unpack %s", zip_path)
-            continue
-        if os.path.isfile(exe):
-            logger.info("Unpacked Tesseract from %s", zip_path)
-            return exe
-    return None
-
-
 def find_tesseract():
-    unpacked = _unpack_tesseract_zip()
     candidates = [
         resource_path(os.path.join("Tesseract-OCR", "tesseract.exe")),         # bundled in the exe
         resource_path(os.path.join("vendor", "Tesseract-OCR", "tesseract.exe")),  # running from source
-        unpacked,
-        os.path.join(factory_dir(), "Tesseract-OCR", "tesseract.exe"),
         os.environ.get("TESSERACT_CMD"),
         shutil.which("tesseract"),
         os.path.join(os.environ.get("LOCALAPPDATA", ""), r"Programs\Tesseract-OCR\tesseract.exe"),

@@ -44,8 +44,6 @@ internal static class TicketFactoryLauncher
             if (String.IsNullOrEmpty(installed))
                 throw new InvalidOperationException("Ticket Factory is not installed.");
 
-            CopySiblingOcrZip();
-
             var start = new ProcessStartInfo();
             start.FileName = Path.Combine(installed, "TicketFactory.exe");
             start.Arguments = ForwardedArguments();
@@ -69,22 +67,6 @@ internal static class TicketFactoryLauncher
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
-    }
-
-    private static void CopySiblingOcrZip()
-    {
-        // The wiki file sits next to the launcher. The app itself looks in Documents\factory.
-        string source = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Tesseract-OCR.zip");
-        if (!File.Exists(source))
-            return;
-        string bin = GetCacheRoot();
-        DirectoryInfo parent = Directory.GetParent(bin);
-        if (parent == null)
-            return;
-        Directory.CreateDirectory(parent.FullName);
-        string dest = Path.Combine(parent.FullName, "Tesseract-OCR.zip");
-        if (!File.Exists(dest) || File.GetLastWriteTimeUtc(source) > File.GetLastWriteTimeUtc(dest))
-            File.Copy(source, dest, true);
     }
 
     private static string GetCacheRoot()
