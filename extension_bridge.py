@@ -497,7 +497,10 @@ def lookup_gat_crop(game_id: str) -> Optional[Path]:
     alias = gat_crops_dir() / f"{gid}.png"
     if alias.is_file() and alias.stat().st_size > 32:
         return alias
-    meta = _read_json(gat_crops_dir() / f"{gid}.json") or {}
+    meta_path = gat_crops_dir() / f"{gid}.json"
+    if not meta_path.is_file():
+        return None
+    meta = _read_json(meta_path) or {}
     path = Path(str(meta.get("path") or ""))
     if path.is_file() and path.stat().st_size > 32:
         return path

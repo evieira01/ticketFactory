@@ -338,9 +338,15 @@ function postBridge(path, payload) {
 }
 
 const gatCropPosted = new Set();
+const gatCropInflight = new Set();
+const gameStartPostedAt = new Map(); // gid -> { start, at }
 
 function clamp(n, lo, hi) {
   return Math.min(hi, Math.max(lo, n));
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** Crop captureVisibleTab using DOM CSS rect × devicePixelRatio (zoom-safe). */
@@ -400,6 +406,48 @@ function pokeTabFrames(tabId, payload) {
   }
 }
 
+function sendTabMessage(tabId, payload, frameId) {
+  return new Promise((resolve) => {
+    const opts = frameId == null || frameId === undefined ? undefined : { frameId };
+    try {
+      chrome.tabs.sendMessage(tabId, payload, opts, (response) => {
+        if (chrome.runtime.lastError) resolve(null);
+        else resolve(response || null);
+      });
+    } catch (e) {
+      resolve(null);
+    }
+  });
+}
+
+async function listTabFrames(tabId) {
+  if (!chrome.webNavigation || !chrome.webNavigation.getAllFrames) {
+    return [{ frameId: 0 }];
+  }
+  return new Promise((resolve) => {
+    chrome.webNavigation.getAllFrames({ tabId }, (frames) => {
+      void chrome.runtime.lastError;
+      resolve(Array.isArray(frames) && frames.length ? frames : [{ frameId: 0 }]);
+    });
+  });
+}
+
+/** Ask every frame for the general+details union rect; first hit wins. */
+async function measureCropFromTab(tabId) {
+  const frames = await listTabFrames(tabId);
+  for (const frame of frames) {
+    const res = await sendTabMessage(tabId, { type: "measureGatCrop" }, frame.frameId);
+    if (res && res.ok && res.rect && res.rect.width > 2 && res.rect.height > 2) {
+      return res.rect;
+    }
+  }
+  const top = await sendTabMessage(tabId, { type: "measureGatCrop" });
+  if (top && top.ok && top.rect && top.rect.width > 2 && top.rect.height > 2) {
+    return top.rect;
+  }
+  return null;
+}
+
 async function captureAndPostGatCrop(tab, gameId, gameStart, rect) {
   const gid = String(gameId || "").trim().toLowerCase();
   if (!gid || !tab || tab.id == null || !rect) {
@@ -407,14 +455,11 @@ async function captureAndPostGatCrop(tab, gameId, gameStart, rect) {
   }
   if (gatCropPosted.has(gid)) return { ok: true, posted: false, skipped: true };
   try {
-    if (!tab.active) {
-      await chrome.tabs.update(tab.id, { active: true });
-      await new Promise((r) => setTimeout(r, 150));
-    }
-    // Focus the window so captureVisibleTab is allowed / accurate.
+    await chrome.tabs.update(tab.id, { active: true });
     if (tab.windowId != null) {
       try { await chrome.windows.update(tab.windowId, { focused: true }); } catch (e) { /* ignore */ }
     }
+    await sleep(180);
     const pngBase64 = await cropVisibleTabPng(tab.windowId, rect);
     await postBridge("/gat-crop", {
       gameId: gid,
@@ -428,6 +473,47 @@ async function captureAndPostGatCrop(tab, gameId, gameStart, rect) {
     const msg = String((err && err.message) || err || "capture failed");
     console.warn("[TFA] GAT crop failed:", gid, msg);
     return { ok: false, error: msg };
+  }
+}
+
+/**
+ * Background-owned crop: measure cards in any frame, then captureVisibleTab once.
+ * Content-script-only capture was never reaching /gat-crop.
+ */
+async function ensureGatCrop(tabId, gameId, gameStart) {
+  const gid = String(gameId || "").trim().toLowerCase();
+  const start = String(gameStart || "").trim();
+  if (!gid || tabId == null) return;
+  if (gatCropPosted.has(gid) || gatCropInflight.has(gid)) return;
+  gatCropInflight.add(gid);
+  console.log("[TFA] GAT crop ensure start:", gid);
+  try {
+    for (let attempt = 0; attempt < 24; attempt++) {
+      if (gatCropPosted.has(gid)) return;
+      let tab;
+      try {
+        tab = await chrome.tabs.get(tabId);
+      } catch (e) {
+        console.warn("[TFA] GAT crop tab gone:", gid);
+        return;
+      }
+      pokeTabFrames(tabId, { type: "prepareGatCrop" });
+      await sleep(250);
+      const rect = await measureCropFromTab(tabId);
+      if (!rect) {
+        if (attempt === 0 || attempt % 4 === 3) {
+          console.log("[TFA] GAT crop waiting for cards…", gid, "attempt=", attempt);
+        }
+        await sleep(450);
+        continue;
+      }
+      const result = await captureAndPostGatCrop(tab, gid, start, rect);
+      if (result && result.ok) return;
+      await sleep(500);
+    }
+    console.warn("[TFA] GAT crop ensure gave up:", gid);
+  } finally {
+    gatCropInflight.delete(gid);
   }
 }
 
@@ -477,7 +563,13 @@ async function postGameStart(gameId, gameStart) {
   const gid = String(gameId || "").trim();
   const start = String(gameStart || "").trim();
   if (!gid || !start) return false;
+  const key = gid.toLowerCase();
+  const prev = gameStartPostedAt.get(key);
+  if (prev && prev.start === start && (Date.now() - prev.at) < 8000) {
+    return true; // frames spam applyGatScrape — one POST is enough
+  }
   await postBridge("/game-start", { gameId: gid, gameStart: start });
+  gameStartPostedAt.set(key, { start, at: Date.now() });
   return true;
 }
 
@@ -909,13 +1001,11 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         } catch (e) {
           console.warn("[TFA] /game-start failed:", gameId, e);
         }
-        // Ask every frame to crop — cards may live in a different frame than Start Time.
+        // Background drives the crop (measure any frame → captureVisibleTab → /gat-crop).
         const tabId = sender && sender.tab && sender.tab.id;
         if (tabId != null) {
-          pokeTabFrames(tabId, {
-            type: "armGatCrop",
-            gameId,
-            gameStart,
+          ensureGatCrop(tabId, gameId, gameStart).catch((err) => {
+            console.warn("[TFA] ensureGatCrop failed:", err);
           });
         }
       }

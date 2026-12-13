@@ -1558,16 +1558,44 @@ try {
     }
   });
   try {
-    chrome.runtime.onMessage.addListener((message) => {
+    chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (!message || !message.type) return;
+      if (message.type === "prepareGatCrop") {
+        const els = findGatCropElements();
+        if (els[0]) {
+          try {
+            els[0].scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
+          } catch (e) {
+            try { els[0].scrollIntoView(true); } catch (e2) { /* ignore */ }
+          }
+        }
+        sendResponse({ ok: true, found: els.length });
+        return true;
+      }
+      if (message.type === "measureGatCrop") {
+        const els = findGatCropElements();
+        if (els[0]) {
+          try {
+            els[0].scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
+          } catch (e) {
+            try { els[0].scrollIntoView(true); } catch (e2) { /* ignore */ }
+          }
+        }
+        const rect = gatCropTabRect(findGatCropElements());
+        sendResponse(rect ? { ok: true, rect, found: findGatCropElements().length } : { ok: false, found: 0 });
+        return true;
+      }
       if (message.type === "armGatCrop") {
         armGatCropWatch(message.gameId, message.gameStart);
-        return;
+        sendResponse({ ok: true });
+        return true;
       }
       if (message.type !== "scrapeGatNow") return;
       const forcedId = String(message.gameId || "").trim();
       armGatPageWatch(forcedId);
       scrapeGatPage("GAT-scrape-now", forcedId);
+      sendResponse({ ok: true });
+      return true;
     });
   } catch (e) {
     /* ignore */
