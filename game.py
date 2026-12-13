@@ -12,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QFrame,
     QHBoxLayout,
     QLineEdit,
@@ -92,7 +91,7 @@ class GamePage(Page):
         lay.addWidget(self.roulette_sel, 0, Qt.AlignmentFlag.AlignLeft)
 
         lay.addWidget(bold("Issue type"))
-        self.issue = QComboBox()
+        self.issue = util.NoScrollComboBox()
         self.issue.setFixedWidth(280)
         self.issue.currentTextChanged.connect(self._issue_changed)
         lay.addWidget(self.issue, 0, Qt.AlignmentFlag.AlignLeft)
@@ -121,7 +120,7 @@ class GamePage(Page):
         bl = QHBoxLayout(self.ball_frame)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.addWidget(label("Game resolution"))
-        self.ball_resolution = QComboBox()
+        self.ball_resolution = util.NoScrollComboBox()
         self.ball_resolution.addItems(["Canceled", "Resolved"])
         self.ball_resolution.setFixedWidth(120)
         bl.addWidget(self.ball_resolution)

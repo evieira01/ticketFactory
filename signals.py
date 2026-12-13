@@ -13,7 +13,6 @@ from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QFont
 from PyQt6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -882,7 +881,7 @@ class TicketDialog(Page):
         lay.addWidget(self.roulette_sel, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addSpacing(6)
         lay.addWidget(bold("Issue type"))
-        self.issue_combo = QComboBox()
+        self.issue_combo = util.NoScrollComboBox()
         self.issue_combo.setFixedWidth(280)
         self.issue_combo.addItems(issue_types.GAME_ISSUE_TYPES)
         self.issue_combo.currentTextChanged.connect(self._issue_changed)
@@ -896,7 +895,7 @@ class TicketDialog(Page):
         bl = QHBoxLayout(self.ball_frame)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.addWidget(QLabel("Game resolution"))
-        self.ball_resolution = QComboBox()
+        self.ball_resolution = util.NoScrollComboBox()
         self.ball_resolution.addItems(["Canceled", "Resolved"])
         self.ball_resolution.setFixedWidth(120)
         bl.addWidget(self.ball_resolution)

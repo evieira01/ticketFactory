@@ -439,7 +439,7 @@ class MaintenancePage(Page):
         # DT Type first so Description can appear below it without overlapping.
         lay.addWidget(bold("DT Type"), 0, center)
         lay.addSpacing(5)
-        self.dt_type = QComboBox()
+        self.dt_type = util.NoScrollComboBox()
         self.dt_type.addItems([o[0] for o in DT_TYPE_OPTIONS])
         self.dt_type.setFixedWidth(200)
         self.dt_type.currentTextChanged.connect(self._on_dt_type_change)

@@ -17,6 +17,7 @@ from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QComboBox,
     QDialog,
     QFileDialog,
     QFrame,
@@ -633,6 +634,20 @@ def button(text: str, slot=None, name: Optional[str] = None, width: Optional[int
     if slot is not None:
         b.clicked.connect(lambda _checked=False: slot())
     return b
+
+
+class NoScrollComboBox(QComboBox):
+    """Combo that ignores the mouse wheel unless its dropdown list is open.
+
+    Stops page scrolling from accidentally changing the selected item when the
+    cursor happens to pass over the combo.
+    """
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        if self.view() is not None and self.view().isVisible():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
 
 
 class Page(QWidget):
