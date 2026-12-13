@@ -900,6 +900,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === "openGatTab") {
     const gameId = String(message.gameId || "").trim();
+    const retry = Boolean(message.retry);
     if (!gameId) {
       sendResponse({ ok: false, error: "missing gameId" });
       return;
@@ -907,42 +908,65 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const url =
       "https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/"
       + encodeURIComponent(gameId);
-    chrome.tabs.create({ url, active: true }, (tab) => {
-      const err = chrome.runtime.lastError;
-      if (err) {
-        sendResponse({ ok: false, error: err.message || String(err) });
-        return;
-      }
-      const tabId = tab && tab.id;
-      if (tabId != null) {
-        // Screenshot only for this TF-opened GAT — not for casual browsing.
-        requestGatCrop(gameId, tabId);
-        // Light scrape nudges (not a capture storm).
-        const poke = (attempt) => {
-          setTimeout(() => {
-            const payload = { type: "scrapeGatNow", gameId };
-            chrome.tabs.sendMessage(tabId, payload, () => {
+    const needle = `/gat/view/${gameId}`;
+    const startPokes = (tabId) => {
+      if (tabId == null) return;
+      requestGatCrop(gameId, tabId);
+      gatCropInflight.delete(String(gameId).trim().toLowerCase());
+      const poke = (attempt) => {
+        setTimeout(() => {
+          const payload = { type: "scrapeGatNow", gameId, retry };
+          chrome.tabs.sendMessage(tabId, payload, () => {
+            void chrome.runtime.lastError;
+          });
+          if (chrome.webNavigation && chrome.webNavigation.getAllFrames) {
+            chrome.webNavigation.getAllFrames({ tabId }, (frames) => {
               void chrome.runtime.lastError;
-            });
-            if (chrome.webNavigation && chrome.webNavigation.getAllFrames) {
-              chrome.webNavigation.getAllFrames({ tabId }, (frames) => {
-                void chrome.runtime.lastError;
-                for (const frame of frames || []) {
-                  if (frame && frame.frameId) {
-                    chrome.tabs.sendMessage(tabId, payload, { frameId: frame.frameId }, () => {
-                      void chrome.runtime.lastError;
-                    });
-                  }
+              for (const frame of frames || []) {
+                if (frame && frame.frameId) {
+                  chrome.tabs.sendMessage(tabId, payload, { frameId: frame.frameId }, () => {
+                    void chrome.runtime.lastError;
+                  });
                 }
-              });
-            }
-            if (attempt < 4) poke(attempt + 1);
-          }, 1200 + attempt * 1200);
-        };
-        poke(0);
-      }
-      sendResponse({ ok: true, tabId: tabId || null });
-    });
+              }
+            });
+          }
+          if (attempt < 4) poke(attempt + 1);
+        }, (retry ? 400 : 1200) + attempt * 1000);
+      };
+      poke(0);
+    };
+    const openFresh = () => {
+      chrome.tabs.create({ url, active: true }, (tab) => {
+        const err = chrome.runtime.lastError;
+        if (err) {
+          sendResponse({ ok: false, error: err.message || String(err) });
+          return;
+        }
+        startPokes(tab && tab.id);
+        sendResponse({ ok: true, tabId: (tab && tab.id) || null, reused: false });
+      });
+    };
+    if (retry) {
+      chrome.tabs.query({}, (tabs) => {
+        void chrome.runtime.lastError;
+        const existing = (tabs || []).find((t) => {
+          const href = String((t && t.url) || "");
+          return href.includes(needle) || href.includes(encodeURIComponent(gameId));
+        });
+        if (existing && existing.id != null) {
+          chrome.tabs.update(existing.id, { active: true }, () => {
+            void chrome.runtime.lastError;
+            startPokes(existing.id);
+            sendResponse({ ok: true, tabId: existing.id, reused: true });
+          });
+          return;
+        }
+        openFresh();
+      });
+      return true;
+    }
+    openFresh();
     return true;
   }
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import sys
 import webbrowser
@@ -170,10 +171,21 @@ class SignalsPage(Page):
         self.tree.itemDoubleClicked.connect(self._on_double_click)
         outer.addWidget(self.tree, 1)
 
+        filter_row = QHBoxLayout()
+        filter_row.setSpacing(16)
+        self.hide_duplicates = QCheckBox("Hide duplicates")
+        self.hide_duplicates.setChecked(prefs.get("hide_duplicate_signals", False))
+        self.hide_duplicates.setToolTip(
+            "Hide later signals that share the same table, name, and time. Uncheck to show them again."
+        )
+        self.hide_duplicates.toggled.connect(self._hide_duplicates_changed)
+        filter_row.addWidget(self.hide_duplicates, 0, Qt.AlignmentFlag.AlignLeft)
         self.hide_custom = QCheckBox("Hide custom list")
         self.hide_custom.setChecked(prefs.get("hide_custom_signals", False))
         self.hide_custom.toggled.connect(self._hide_custom_changed)
-        outer.addWidget(self.hide_custom, 0, Qt.AlignmentFlag.AlignLeft)
+        filter_row.addWidget(self.hide_custom, 0, Qt.AlignmentFlag.AlignLeft)
+        filter_row.addStretch(1)
+        outer.addLayout(filter_row)
 
         row = QHBoxLayout()
         row.addWidget(button("Clear", self.clear_all, "secondary", 90, 34))
@@ -292,6 +304,17 @@ class SignalsPage(Page):
         backend.save_hide_custom_signals_preference(checked)
         self.refresh_list(preserve_scroll=True)
 
+    def _hide_duplicates_changed(self, checked: bool) -> None:
+        backend.save_hide_duplicate_signals_preference(checked)
+        self.refresh_list(preserve_scroll=True)
+
+    @staticmethod
+    def _signal_duplicate_key(signal: dict) -> str:
+        table = str(signal.get("number") or "").strip()
+        name = backend.normalize_signal_name(signal.get("name"))
+        time_text = str(signal.get("time") or "").strip()
+        return f"{table}|{name}|{time_text}"
+
     def _selected_signal(self):
         items = self.tree.selectedItems()
         if not items:
@@ -319,12 +342,19 @@ class SignalsPage(Page):
         select_item = None
         previous_day = object()
         hidden_names = set(backend.load_hidden_signal_names()) if self.hide_custom.isChecked() else set()
+        hide_dupes = self.hide_duplicates.isChecked()
+        seen_dupes: set[str] = set()
         for signal in self.signals:
             sid = str(signal.get("id") or "")
             if not sid:
                 continue
             if backend.normalize_signal_name(signal.get("name")) in hidden_names:
                 continue
+            if hide_dupes:
+                key = self._signal_duplicate_key(signal)
+                if key in seen_dupes:
+                    continue
+                seen_dupes.add(key)
             day = _signal_day(signal)
             if day != previous_day:
                 heading = extension_bridge.format_signal_day_heading(day)
@@ -873,9 +903,15 @@ class TicketDialog(Page):
         lay.addWidget(self.game_id_entry)
         lay.addSpacing(8)
         lay.addWidget(bold("Game Timestamp"))
+        ts_row = QHBoxLayout()
+        ts_row.setSpacing(8)
         self.game_ts_entry = QLineEdit()
         self.game_ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
-        lay.addWidget(self.game_ts_entry)
+        ts_row.addWidget(self.game_ts_entry, 1)
+        self.retry_gat_btn = button("Retry", self._retry_gat_capture, "secondary", 72)
+        self.retry_gat_btn.setToolTip("Re-scrape Start Time and re-capture the GAT screenshot")
+        ts_row.addWidget(self.retry_gat_btn)
+        lay.addLayout(ts_row)
         lay.addSpacing(10)
 
         # ---- downtime ----
@@ -969,6 +1005,36 @@ class TicketDialog(Page):
     def _on_downtime_toggle(self, enabled: bool) -> None:
         backend.save_signal_downtime_from_screenshots_preference(enabled)
         self.dt_fields.setEnabled(not enabled)
+
+    def _retry_gat_capture(self) -> None:
+        """Re-open/focus GAT via TFA: scrape Start Time again and re-take the screenshot."""
+        game_id = self.game_id_entry.text().strip() or _signal_game_id(self._signal or {})
+        if not game_id:
+            util.warning(self, "Retry", "Enter a game ID first.")
+            return
+        if not extension_bridge.extension_connected():
+            util.warning(self, "Retry", "Ticket Factory Assist is not connected.")
+            return
+        # Drop the previous auto-attached crop so the new one can replace it.
+        previous = extension_bridge.lookup_gat_crop(game_id)
+        if previous is not None:
+            prev = str(previous)
+            self.images.paths[:] = [
+                p for p in self.images.paths
+                if os.path.abspath(p) != os.path.abspath(prev)
+            ]
+            self.images._refresh()
+        self._gat_crop_attached = ""
+        self.game_ts_entry.setText("")
+        self.game_ts_entry.setPlaceholderText("Waiting for GAT scrape…")
+        if not extension_bridge.retry_gat_scrape_and_capture(game_id):
+            util.warning(self, "Retry", "Could not reach Ticket Factory Assist.")
+            return
+        self._game_ts_watch_gen += 1
+        gen = self._game_ts_watch_gen
+        self._arm_game_ts_watch(gen)
+        self._arm_gat_crop_watch(gen)
+        logger.info("Retry GAT scrape/screenshot requested for gameId=%s", game_id)
 
     def _issue_changed(self, *_args) -> None:
         issue = self.issue_combo.currentText()

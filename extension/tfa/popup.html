@@ -142,6 +142,13 @@
     gap: 8px;
   }
 
+  .filter-toggles {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
   .hide-toggle {
     display: flex;
     align-items: center;
@@ -328,10 +335,16 @@
   </div>
 
   <div class="filter-row">
-    <label class="hide-toggle" for="hide-custom">
-      <input id="hide-custom" type="checkbox">
-      Hide custom list
-    </label>
+    <div class="filter-toggles">
+      <label class="hide-toggle" for="hide-duplicates">
+        <input id="hide-duplicates" type="checkbox">
+        Hide duplicates
+      </label>
+      <label class="hide-toggle" for="hide-custom">
+        <input id="hide-custom" type="checkbox">
+        Hide custom list
+      </label>
+    </div>
     <button class="ghost" id="edit-hidden" type="button">Edit list</button>
   </div>
   <div class="list-editor" id="hidden-editor" hidden></div>

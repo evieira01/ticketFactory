@@ -188,17 +188,30 @@ def broadcast_ws(payload: dict) -> int:
     return sent
 
 
-def open_gat_in_extension(game_id: str) -> bool:
+def open_gat_in_extension(game_id: str, *, retry: bool = False) -> bool:
     """Ask TFA to open GAT in the browser where the extension is running."""
     gid = str(game_id or "").strip()
     if not gid:
         return False
-    sent = broadcast_ws({"type": "open_gat", "gameId": gid})
+    payload = {"type": "open_gat", "gameId": gid}
+    if retry:
+        payload["retry"] = True
+    sent = broadcast_ws(payload)
     if sent:
-        logger.info("Asked TFA to open GAT for gameId=%s (%s client(s))", gid, sent)
+        logger.info(
+            "Asked TFA to open GAT for gameId=%s retry=%s (%s client(s))",
+            gid,
+            retry,
+            sent,
+        )
         return True
     logger.info("TFA not connected — cannot open GAT via extension for gameId=%s", gid)
     return False
+
+
+def retry_gat_scrape_and_capture(game_id: str) -> bool:
+    """Re-scrape Start Time and re-capture the GAT screenshot for this gameId."""
+    return open_gat_in_extension(game_id, retry=True)
 
 
 def inbox_dir() -> Path:

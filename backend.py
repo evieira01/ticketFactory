@@ -2144,6 +2144,7 @@ def load_signals_preferences():
         "signal_downtime_from_screenshots": bool(data.get("signal_downtime_from_screenshots", False)),
         "signal_gat_crop_save_desktop": bool(data.get("signal_gat_crop_save_desktop", False)),
         "hide_custom_signals": bool(data.get("hide_custom_signals", data.get("hide_game_stalled", False))),
+        "hide_duplicate_signals": bool(data.get("hide_duplicate_signals", False)),
     }
 
 
@@ -2156,6 +2157,10 @@ def save_signals_open_mode(mode: str):
 
 def save_hide_custom_signals_preference(enabled: bool):
     _write_payout_preferences_merged({"hide_custom_signals": bool(enabled)})
+
+
+def save_hide_duplicate_signals_preference(enabled: bool):
+    _write_payout_preferences_merged({"hide_duplicate_signals": bool(enabled)})
 
 
 def normalize_signal_name(name: str) -> str:

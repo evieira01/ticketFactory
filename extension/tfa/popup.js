@@ -9,12 +9,14 @@ const captureWarning = document.getElementById("capture-warning");
 const captureWarningText = document.getElementById("capture-warning-text");
 const dismissCaptureWarning = document.getElementById("dismiss-capture-warning");
 const hideCustom = document.getElementById("hide-custom");
+const hideDuplicates = document.getElementById("hide-duplicates");
 const editHiddenBtn = document.getElementById("edit-hidden");
 const hiddenEditor = document.getElementById("hidden-editor");
 const DEFAULT_HIDDEN_NAMES = ["GAME_STALLED", "SCHEDULE_MISMATCH", "GP_INACTIVE", "GAME_STALLED_REMINDER"];
 let selectedId = null;
 let currentSignals = [];
 let hideCustomSignals = false;
+let hideDuplicateSignals = false;
 let hiddenSignalNames = DEFAULT_HIDDEN_NAMES.slice();
 
 function signalMatchesFailure(signal, failure) {
@@ -106,6 +108,25 @@ function isHiddenSignal(signal) {
   return Boolean(name) && hiddenSignalNames.includes(name);
 }
 
+function signalDuplicateKey(signal) {
+  const table = String((signal && signal.number) || "").trim();
+  const name = normalizeSignalName(signal && signal.name);
+  const time = String((signal && signal.time) || "").trim();
+  return `${table}|${name}|${time}`;
+}
+
+function filterVisibleSignals(signals) {
+  let list = (signals || []).filter((signal) => !isHiddenSignal(signal));
+  if (!hideDuplicateSignals) return list;
+  const seen = new Set();
+  return list.filter((signal) => {
+    const key = signalDuplicateKey(signal);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function updateStatus(shown, hidden) {
   if (shown === 0 && hidden === 0) {
     statusLine.textContent = "No signals";
@@ -124,7 +145,7 @@ function loadSignals() {
   browser.storage.local.get(["signals"], (result) => {
     currentSignals = sortBySignalTime(result.signals || []);
     container.innerHTML = "";
-    const visibleSignals = currentSignals.filter((signal) => !isHiddenSignal(signal));
+    const visibleSignals = filterVisibleSignals(currentSignals);
     updateStatus(visibleSignals.length, currentSignals.length - visibleSignals.length);
     clearStaleUpdateWarning();
 
@@ -132,9 +153,13 @@ function loadSignals() {
       if (selectedId && !visibleSignals.some((s) => s.id === selectedId)) selectedId = null;
       const empty = document.createElement("div");
       empty.className = "empty";
-      empty.innerHTML = currentSignals.length
-        ? "Custom list is hidden.<br>Uncheck it to see those signals again."
-        : "No signals yet.<br>TAKE one in backoffice.";
+      if (!currentSignals.length) {
+        empty.innerHTML = "No signals yet.<br>TAKE one in backoffice.";
+      } else if (hideCustomSignals || hideDuplicateSignals) {
+        empty.innerHTML = "Some signals are hidden.<br>Uncheck Hide custom / Hide duplicates to see them.";
+      } else {
+        empty.innerHTML = "No signals yet.<br>TAKE one in backoffice.";
+      }
       container.appendChild(empty);
       return;
     }
@@ -280,6 +305,12 @@ hideCustom.addEventListener("change", () => {
   loadSignals();
 });
 
+hideDuplicates.addEventListener("change", () => {
+  hideDuplicateSignals = hideDuplicates.checked;
+  browser.storage.local.set({ hideDuplicateSignals });
+  loadSignals();
+});
+
 editHiddenBtn.addEventListener("click", () => {
   hiddenEditor.hidden = !hiddenEditor.hidden;
   if (!hiddenEditor.hidden) renderHiddenEditor();
@@ -354,13 +385,15 @@ themeBtn.addEventListener("click", () => {
 
 clearBtn.addEventListener("click", clearAllSignals);
 
-browser.storage.local.get(["dark", "hideCustomSignals", "hiddenSignalNames"], (result) => {
+browser.storage.local.get(["dark", "hideCustomSignals", "hideDuplicateSignals", "hiddenSignalNames"], (result) => {
   // Default dark like Ticket Factory (CTk dark mode)
   applyTheme(result.dark !== false);
   rememberFilter({
     hide: result.hideCustomSignals,
     names: result.hiddenSignalNames,
   });
+  hideDuplicateSignals = Boolean(result.hideDuplicateSignals);
+  hideDuplicates.checked = hideDuplicateSignals;
   loadSignals();
   fetch("http://127.0.0.1:8765/signal-filter", { cache: "no-store" })
     .then((res) => (res.ok ? res.json() : null))

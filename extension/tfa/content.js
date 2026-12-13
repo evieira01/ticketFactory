@@ -1455,8 +1455,7 @@ function stopGatCropWatch() {
 }
 
 /**
- * Crop full-tab capture. If both card rects are present, stitch them vertically
- * so the details card cannot be dropped by a bad union/scale.
+ * One continuous crop from top of general → bottom of result (natural page gap, no stitch bar).
  */
 function cropGatDataUrl(dataUrl, rect, parts) {
   return new Promise((resolve, reject) => {
@@ -1469,28 +1468,35 @@ function cropGatDataUrl(dataUrl, rect, parts) {
       try {
         const vw = Number((parts && parts.vw) || (rect && rect.vw) || 0) || img.width;
         const vh = Number((parts && parts.vh) || (rect && rect.vh) || 0) || img.height;
-        const gap = 8;
         const cards = [];
         if (parts && parts.general) cards.push(parts.general);
         if (parts && parts.details) cards.push(parts.details);
         if (!cards.length && rect) cards.push(rect);
         if (!cards.length) throw new Error("missing crop rects");
 
-        const slices = cards.map((card) => clipRectToImage(card, img.width, img.height, vw, vh));
-        const outW = Math.max(...slices.map((s) => s.w));
-        const outH = slices.reduce((sum, s) => sum + s.h, 0) + gap * Math.max(0, slices.length - 1);
+        const pad = 6;
+        const left = Math.min(...cards.map((c) => Number(c.left != null ? c.left : c.x)));
+        const top = Math.min(...cards.map((c) => Number(c.top != null ? c.top : c.y)));
+        const right = Math.max(...cards.map((c) => Number(
+          c.right != null ? c.right : (Number(c.x) + Number(c.width))
+        )));
+        const bottom = Math.max(...cards.map((c) => Number(
+          c.bottom != null ? c.bottom : (Number(c.y) + Number(c.height))
+        )));
+        const union = {
+          x: left - pad,
+          y: top - pad,
+          width: Math.max(1, right - left) + pad * 2,
+          height: Math.max(1, bottom - top) + pad * 2,
+          dpr: Number((parts && parts.dpr) || (rect && rect.dpr) || 1),
+        };
+        const slice = clipRectToImage(union, img.width, img.height, vw, vh);
         const canvas = document.createElement("canvas");
-        canvas.width = outW;
-        canvas.height = outH;
+        canvas.width = slice.w;
+        canvas.height = slice.h;
         const ctx = canvas.getContext("2d");
         if (!ctx) throw new Error("no canvas context");
-        ctx.fillStyle = "#1a1a1a";
-        ctx.fillRect(0, 0, outW, outH);
-        let dy = 0;
-        for (const s of slices) {
-          ctx.drawImage(img, s.x, s.y, s.w, s.h, 0, dy, s.w, s.h);
-          dy += s.h + gap;
-        }
+        ctx.drawImage(img, slice.x, slice.y, slice.w, slice.h, 0, 0, slice.w, slice.h);
         const out = canvas.toDataURL("image/png");
         resolve(String(out).replace(/^data:image\/png;base64,/, ""));
       } catch (e) {
@@ -1669,6 +1675,10 @@ try {
       }
       if (message.type !== "scrapeGatNow") return;
       const forcedId = String(message.gameId || "").trim();
+      if (message.retry) {
+        _gatLastKey = "";
+        _gatCropDone.delete(forcedId.toLowerCase());
+      }
       armGatPageWatch(forcedId);
       scrapeGatPage("GAT-scrape-now", forcedId);
       sendResponse({ ok: true });
