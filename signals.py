@@ -1095,6 +1095,9 @@ class TicketDialog(Page):
         )
         self._game_ts_watch_gen += 1
         self._gat_crop_attached = ""
+        # Clear images before arming crop watch — otherwise an immediate attach
+        # is wiped by clear() and the watch thinks it already succeeded.
+        self.images.clear()
         if game_id and not game_ts:
             self._arm_game_ts_watch(self._game_ts_watch_gen)
         if game_id:
@@ -1106,7 +1109,6 @@ class TicketDialog(Page):
         else:
             self.roulette_sel.hide()
         self._apply_issue_types()
-        self.images.clear()
         self.zones.reset()
         self.ball_resolution.setCurrentText("Canceled")
         self.undo_cb.setChecked(True)
@@ -1202,32 +1204,35 @@ class TicketDialog(Page):
         QTimer.singleShot(400, lambda: self._arm_game_ts_watch(generation, tries + 1))
 
     def _try_attach_gat_crop(self) -> bool:
-        """Auto-attach the DOM-cropped GAT tech card when TFA has posted it."""
+        """Auto-attach the DOM-cropped GAT cards when TFA has posted them."""
         game_id = self.game_id_entry.text().strip()
         if not game_id:
             return False
-        if self._gat_crop_attached.casefold() == game_id.casefold():
-            return True
         path = extension_bridge.lookup_gat_crop(game_id)
         if path is None:
             return False
-        self.images.add_paths([str(path)])
+        abs_path = os.path.abspath(str(path))
+        already = any(os.path.abspath(p) == abs_path for p in self.images.paths)
+        if already and self._gat_crop_attached.casefold() == game_id.casefold():
+            return True
+        if not already:
+            self.images.add_paths([abs_path])
+            prefs = backend.load_signals_preferences()
+            if prefs.get("signal_gat_crop_save_desktop"):
+                extension_bridge.copy_gat_crop_to_desktop(
+                    game_id, self.game_ts_entry.text().strip()
+                )
+            logger.info("Auto-attached GAT crop for gameId=%s path=%s", game_id, abs_path)
         self._gat_crop_attached = game_id
-        prefs = backend.load_signals_preferences()
-        if prefs.get("signal_gat_crop_save_desktop"):
-            extension_bridge.copy_gat_crop_to_desktop(
-                game_id, self.game_ts_entry.text().strip()
-            )
-        logger.info("Auto-attached GAT crop for gameId=%s path=%s", game_id, path)
         return True
 
     def _arm_gat_crop_watch(self, generation: int, tries: int = 0) -> None:
-        """Poll ~12s for the GAT tech-info crop after the ticket page opens."""
+        """Poll ~15s for the GAT crop after the ticket page opens / retry."""
         if generation != self._game_ts_watch_gen:
             return
         if self._try_attach_gat_crop():
             return
-        if tries >= 30:
+        if tries >= 40:
             return
         QTimer.singleShot(400, lambda: self._arm_gat_crop_watch(generation, tries + 1))
 
