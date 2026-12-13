@@ -1317,17 +1317,14 @@ let _gatLastKey = "";
 let _gatCropTimer = null;
 const _gatCropDone = new Set();
 
-/** Ticket crop targets: general info + details (status/result) — nothing above/below. */
-function findGatCropElements() {
-  const general = document.querySelector('[data-testid="game-general-info"]');
-  const details = document.querySelector('[data-testid="game-details-info"]');
-  const nodes = [general, details].filter(Boolean);
-  if (nodes.length) return nodes;
-  // Older GAT layouts
-  const fallback = document.querySelector('[data-testid="game-tech-info"]')
-    || document.querySelector('[data-testid="gat-general-info"]')
-    || document.querySelector(".bo-gat-general-info__wrapper");
-  return fallback ? [fallback] : [];
+function gatViewportSize() {
+  // captureVisibleTab matches the top window's layout viewport.
+  const top = window.top || window;
+  return {
+    vw: Number(top.innerWidth) || Number(window.innerWidth) || 0,
+    vh: Number(top.innerHeight) || Number(window.innerHeight) || 0,
+    dpr: Number(top.devicePixelRatio || window.devicePixelRatio) || 1,
+  };
 }
 
 /** Map an element rect into the top tab viewport (same-origin iframe offsets). */
@@ -1350,41 +1347,98 @@ function elementToTabRect(el) {
     top += fr.top;
     win = win.parent;
   }
+  const { vw, vh, dpr } = gatViewportSize();
   return {
+    x: left,
+    y: top,
+    width: r.width,
+    height: r.height,
     left,
     top,
     right: left + r.width,
     bottom: top + r.height,
     reachedTop,
+    vw,
+    vh,
+    dpr,
   };
 }
 
 /**
- * Union CSS-pixel rect of the crop targets in the *tab* viewport.
- * Zoom/DPI applied later via devicePixelRatio — never hard-coded sizes.
+ * Measure both GAT cards separately. Crop stitches them — no parent/union guessing.
  */
-function gatCropTabRect(elements) {
-  const boxes = (elements || []).map(elementToTabRect).filter(Boolean);
-  if (!boxes.length) return null;
-  let left = Math.min(...boxes.map((b) => b.left));
-  let top = Math.min(...boxes.map((b) => b.top));
-  let right = Math.max(...boxes.map((b) => b.right));
-  let bottom = Math.max(...boxes.map((b) => b.bottom));
-  const pad = 8;
-  left -= pad;
-  top -= pad;
-  right += pad;
-  bottom += pad;
-  return {
-    x: left,
-    y: top,
-    width: Math.max(1, right - left),
-    height: Math.max(1, bottom - top),
-    dpr: Number(window.devicePixelRatio) || 1,
-    reachedTop: boxes.every((b) => b.reachedTop),
-    vw: Number(window.top?.innerWidth || window.innerWidth) || 0,
-    vh: Number(window.top?.innerHeight || window.innerHeight) || 0,
-  };
+function measureGatCropParts() {
+  const generalEl = document.querySelector('[data-testid="game-general-info"]');
+  const detailsEl = document.querySelector('[data-testid="game-details-info"]');
+  if (generalEl && detailsEl) {
+    const general = elementToTabRect(generalEl);
+    const details = elementToTabRect(detailsEl);
+    if (!general || !details) return null;
+    const { vw, vh, dpr } = gatViewportSize();
+    return {
+      general,
+      details,
+      vw,
+      vh,
+      dpr,
+      both: true,
+    };
+  }
+  // Older GAT layouts — single block.
+  const fallback = document.querySelector('[data-testid="game-tech-info"]')
+    || document.querySelector('[data-testid="gat-general-info"]')
+    || document.querySelector(".bo-gat-general-info__wrapper");
+  if (!fallback) return null;
+  const one = elementToTabRect(fallback);
+  if (!one) return null;
+  return { general: one, details: null, vw: one.vw, vh: one.vh, dpr: one.dpr, both: false };
+}
+
+function findGatCropElements() {
+  const parts = measureGatCropParts();
+  if (!parts) return [];
+  if (parts.both) {
+    return [
+      document.querySelector('[data-testid="game-general-info"]'),
+      document.querySelector('[data-testid="game-details-info"]'),
+    ].filter(Boolean);
+  }
+  const fallback = document.querySelector('[data-testid="game-tech-info"]')
+    || document.querySelector('[data-testid="gat-general-info"]')
+    || document.querySelector(".bo-gat-general-info__wrapper");
+  return fallback ? [fallback] : [];
+}
+
+/** Scroll so both general + details cards sit inside this frame's viewport. */
+function ensureGatCropCardsVisible() {
+  const general = document.querySelector('[data-testid="game-general-info"]');
+  const details = document.querySelector('[data-testid="game-details-info"]');
+  if (!general || !details) return false;
+  try {
+    general.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  } catch (e) {
+    try { general.scrollIntoView(false); } catch (e2) { /* ignore */ }
+  }
+  try {
+    details.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  } catch (e) {
+    try { details.scrollIntoView(false); } catch (e2) { /* ignore */ }
+  }
+  return true;
+}
+
+function clipRectToImage(rect, imgW, imgH, vw, vh) {
+  const scaleX = vw > 0 ? imgW / vw : (Number(rect.dpr) || 1);
+  const scaleY = vh > 0 ? imgH / vh : (Number(rect.dpr) || 1);
+  let x = Math.floor(Number(rect.x) * scaleX);
+  let y = Math.floor(Number(rect.y) * scaleY);
+  let w = Math.ceil(Number(rect.width) * scaleX);
+  let h = Math.ceil(Number(rect.height) * scaleY);
+  x = Math.max(0, Math.min(x, imgW - 1));
+  y = Math.max(0, Math.min(y, imgH - 1));
+  w = Math.max(1, Math.min(w, imgW - x));
+  h = Math.max(1, Math.min(h, imgH - y));
+  return { x, y, w, h };
 }
 
 function stopGatCropWatch() {
@@ -1394,34 +1448,43 @@ function stopGatCropWatch() {
   }
 }
 
-/** Crop a full-tab capture to the measured CSS rect using a page canvas. */
-function cropGatDataUrl(dataUrl, rect) {
+/**
+ * Crop full-tab capture. If both card rects are present, stitch them vertically
+ * so the details card cannot be dropped by a bad union/scale.
+ */
+function cropGatDataUrl(dataUrl, rect, parts) {
   return new Promise((resolve, reject) => {
-    if (!dataUrl || !rect) {
-      reject(new Error("missing dataUrl/rect"));
+    if (!dataUrl) {
+      reject(new Error("missing dataUrl"));
       return;
     }
     const img = new Image();
     img.onload = () => {
       try {
-        const cssW = Number(rect.vw) > 0 ? Number(rect.vw) : img.width;
-        const cssH = Number(rect.vh) > 0 ? Number(rect.vh) : img.height;
-        const scaleX = img.width / cssW;
-        const scaleY = img.height / cssH;
-        let x = Math.floor(Number(rect.x) * scaleX);
-        let y = Math.floor(Number(rect.y) * scaleY);
-        let w = Math.ceil(Number(rect.width) * scaleX);
-        let h = Math.ceil(Number(rect.height) * scaleY);
-        x = Math.max(0, Math.min(x, img.width - 1));
-        y = Math.max(0, Math.min(y, img.height - 1));
-        w = Math.max(1, Math.min(w, img.width - x));
-        h = Math.max(1, Math.min(h, img.height - y));
+        const vw = Number((parts && parts.vw) || (rect && rect.vw) || 0) || img.width;
+        const vh = Number((parts && parts.vh) || (rect && rect.vh) || 0) || img.height;
+        const gap = 8;
+        const cards = [];
+        if (parts && parts.general) cards.push(parts.general);
+        if (parts && parts.details) cards.push(parts.details);
+        if (!cards.length && rect) cards.push(rect);
+        if (!cards.length) throw new Error("missing crop rects");
+
+        const slices = cards.map((card) => clipRectToImage(card, img.width, img.height, vw, vh));
+        const outW = Math.max(...slices.map((s) => s.w));
+        const outH = slices.reduce((sum, s) => sum + s.h, 0) + gap * Math.max(0, slices.length - 1);
         const canvas = document.createElement("canvas");
-        canvas.width = w;
-        canvas.height = h;
+        canvas.width = outW;
+        canvas.height = outH;
         const ctx = canvas.getContext("2d");
         if (!ctx) throw new Error("no canvas context");
-        ctx.drawImage(img, x, y, w, h, 0, 0, w, h);
+        ctx.fillStyle = "#1a1a1a";
+        ctx.fillRect(0, 0, outW, outH);
+        let dy = 0;
+        for (const s of slices) {
+          ctx.drawImage(img, s.x, s.y, s.w, s.h, 0, dy, s.w, s.h);
+          dy += s.h + gap;
+        }
         const out = canvas.toDataURL("image/png");
         resolve(String(out).replace(/^data:image\/png;base64,/, ""));
       } catch (e) {
@@ -1537,25 +1600,51 @@ try {
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (!message || !message.type) return;
       if (message.type === "measureGatCrop") {
-        const els = findGatCropElements();
-        if (!els.length) {
-          sendResponse({ ok: false, found: 0 });
+        const finish = () => {
+          const parts = measureGatCropParts();
+          if (!parts || !parts.general) {
+            sendResponse({ ok: false, found: 0, both: false });
+            return;
+          }
+          // Prefer waiting for both modern cards; fallback layout is ok with one.
+          if (!parts.both && document.querySelector('[data-testid="game-general-info"]')) {
+            sendResponse({ ok: false, found: 1, both: false });
+            return;
+          }
+          // Union rect kept for logging / legacy; stitch uses parts.
+          const boxes = [parts.general, parts.details].filter(Boolean);
+          const left = Math.min(...boxes.map((b) => b.left));
+          const top = Math.min(...boxes.map((b) => b.top));
+          const right = Math.max(...boxes.map((b) => b.right));
+          const bottom = Math.max(...boxes.map((b) => b.bottom));
+          const rect = {
+            x: left,
+            y: top,
+            width: Math.max(1, right - left),
+            height: Math.max(1, bottom - top),
+            vw: parts.vw,
+            vh: parts.vh,
+            dpr: parts.dpr,
+          };
+          sendResponse({
+            ok: true,
+            rect,
+            parts,
+            found: boxes.length,
+            both: Boolean(parts.both),
+          });
+        };
+        // Scroll only when TF-requested capture asks — both cards must be on-screen.
+        if (message.allowScroll) {
+          ensureGatCropCardsVisible();
+          requestAnimationFrame(() => requestAnimationFrame(finish));
           return true;
         }
-        // Scroll only when TF-requested capture asks for it — never on casual browse.
-        if (message.allowScroll) {
-          try {
-            els[0].scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
-          } catch (e) {
-            try { els[0].scrollIntoView(false); } catch (e2) { /* ignore */ }
-          }
-        }
-        const rect = gatCropTabRect(findGatCropElements());
-        sendResponse(rect ? { ok: true, rect, found: els.length } : { ok: false, found: 0 });
+        finish();
         return true;
       }
       if (message.type === "cropGatDataUrl") {
-        cropGatDataUrl(message.dataUrl, message.rect)
+        cropGatDataUrl(message.dataUrl, message.rect, message.parts)
           .then((pngBase64) => sendResponse({ ok: true, pngBase64 }))
           .catch((err) => sendResponse({ ok: false, error: String(err && err.message || err) }));
         return true;

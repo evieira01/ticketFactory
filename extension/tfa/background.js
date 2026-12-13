@@ -396,21 +396,25 @@ async function listTabFrames(tabId) {
   });
 }
 
-/** Ask every frame for the general+details union rect; first hit wins. */
+/** Ask every frame for both GAT cards; prefer a frame that found both. */
 async function measureCropFromTab(tabId, allowScroll) {
   const payload = { type: "measureGatCrop", allowScroll: Boolean(allowScroll) };
   const frames = await listTabFrames(tabId);
+  let fallback = null;
   for (const frame of frames) {
     const res = await sendTabMessage(tabId, payload, frame.frameId);
-    if (res && res.ok && res.rect && res.rect.width > 2 && res.rect.height > 2) {
-      return { rect: res.rect, frameId: frame.frameId };
-    }
+    if (!res || !res.ok || !res.rect) continue;
+    const hit = { rect: res.rect, parts: res.parts || null, frameId: frame.frameId, both: !!res.both };
+    if (hit.both && hit.parts && hit.parts.general && hit.parts.details) return hit;
+    if (!fallback) fallback = hit;
   }
   const top = await sendTabMessage(tabId, payload);
-  if (top && top.ok && top.rect && top.rect.width > 2 && top.rect.height > 2) {
-    return { rect: top.rect, frameId: 0 };
+  if (top && top.ok && top.rect) {
+    const hit = { rect: top.rect, parts: top.parts || null, frameId: 0, both: !!top.both };
+    if (hit.both && hit.parts && hit.parts.general && hit.parts.details) return hit;
+    if (!fallback) fallback = hit;
   }
-  return null;
+  return fallback;
 }
 
 async function captureVisibleTabPaced(windowId) {
@@ -448,7 +452,7 @@ async function captureAndPostGatCrop(tab, gameId, gameStart, measured) {
     }
     const cropped = await sendTabMessage(
       tab.id,
-      { type: "cropGatDataUrl", dataUrl, rect },
+      { type: "cropGatDataUrl", dataUrl, rect, parts: measured && measured.parts },
       frameId
     );
     let pngBase64 = cropped && cropped.pngBase64;
@@ -497,7 +501,8 @@ async function ensureGatCrop(tabId, gameId, gameStart) {
         console.warn("[TFA] GAT crop tab gone:", gid);
         return;
       }
-      const measured = await measureCropFromTab(tabId, attempt === 0);
+      // Scroll+measure so both cards are in the visible tab, then re-measure before capture.
+      let measured = await measureCropFromTab(tabId, true);
       if (!measured) {
         if (attempt === 0 || attempt === 5) {
           console.log("[TFA] GAT crop waiting for cards…", gid, "attempt=", attempt);
@@ -505,6 +510,8 @@ async function ensureGatCrop(tabId, gameId, gameStart) {
         await sleep(1000);
         continue;
       }
+      await sleep(200);
+      measured = (await measureCropFromTab(tabId, false)) || measured;
       const result = await captureAndPostGatCrop(tab, gid, start, measured);
       if (result && result.ok) return;
       console.warn("[TFA] GAT crop attempt failed:", gid, result && result.error);
