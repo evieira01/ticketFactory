@@ -188,6 +188,19 @@ def broadcast_ws(payload: dict) -> int:
     return sent
 
 
+def open_gat_in_extension(game_id: str) -> bool:
+    """Ask TFA to open GAT in the browser where the extension is running."""
+    gid = str(game_id or "").strip()
+    if not gid:
+        return False
+    sent = broadcast_ws({"type": "open_gat", "gameId": gid})
+    if sent:
+        logger.info("Asked TFA to open GAT for gameId=%s (%s client(s))", gid, sent)
+        return True
+    logger.info("TFA not connected — cannot open GAT via extension for gameId=%s", gid)
+    return False
+
+
 def inbox_dir() -> Path:
     target = Path.home() / "Documents" / "factory" / "inbox"
     target.mkdir(parents=True, exist_ok=True)

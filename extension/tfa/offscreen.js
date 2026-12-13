@@ -120,6 +120,11 @@ async function connect() {
         void chrome.runtime.lastError;
       });
     }
+    if (msg.type === "open_gat" && msg.gameId) {
+      chrome.runtime.sendMessage({ type: "openGatTab", gameId: String(msg.gameId) }, () => {
+        void chrome.runtime.lastError;
+      });
+    }
   };
 
   ws.onclose = () => {

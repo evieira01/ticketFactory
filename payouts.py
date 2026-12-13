@@ -639,7 +639,8 @@ class PayoutsPage(Page):
         gat_id = _signal_game_id(signal)
         sid = str(signal.get("id") or "")
         if gat_id and not sid.startswith("sos-") and not (game_start and _is_valid_timestamp(game_start)):
-            webbrowser.open(GAT_URL.format(id=gat_id))
+            from signals import _open_gat
+            _open_gat(gat_id)
 
     # ---------------- validation / buttons ---------------- #
     def fields_valid(self) -> bool:

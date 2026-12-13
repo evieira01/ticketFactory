@@ -1258,8 +1258,11 @@ function resolveGatGameId() {
 
 function readGatGameStartValue() {
   const text = readGatTestIdValue("game-start-value");
-  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC$/i.test(text)) return "";
-  return text;
+  const match = String(text || "").match(
+    /(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s*UTC/i
+  );
+  if (!match) return "";
+  return `${match[1]} ${match[2]} UTC`;
 }
 
 /** If exactly one saved signal is missing gameId, attach this GAT id to it. */
@@ -1344,22 +1347,37 @@ try {
   const gatObserver = new MutationObserver(() => scrapeGatPage("GAT-page-dom"));
   const startGatObserver = () => {
     if (!document.documentElement) return;
-    gatObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    gatObserver.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
   };
   if (document.documentElement) startGatObserver();
   else document.addEventListener("DOMContentLoaded", startGatObserver, { once: true });
   window.addEventListener("hashchange", () => {
     armGatPageWatch();
   });
-  // Also re-arm when the tab becomes visible (opened from Ticket Factory click).
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && resolveGatGameId()) {
+    if (document.visibilityState === "visible" && (
+      resolveGatGameId() || /\/gat\/view\//i.test(String(location.href || ""))
+      || readGatTestIdValue("game-start-value")
+      || readGatTestIdValue("game-id-value")
+    )) {
       armGatPageWatch();
     }
   });
-  if (resolveGatGameId() || /\/gat\/view\//i.test(String(location.href || ""))) {
-    armGatPageWatch();
+  try {
+    chrome.runtime.onMessage.addListener((message) => {
+      if (!message || message.type !== "scrapeGatNow") return;
+      armGatPageWatch();
+      scrapeGatPage("GAT-scrape-now");
+    });
+  } catch (e) {
+    /* ignore */
   }
+  // Always arm on backoffice pages — SPA may paint GAT after load.
+  armGatPageWatch();
 } catch (e) {
   warn("GAT page watch failed to start:", e);
 }

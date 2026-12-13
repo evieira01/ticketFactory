@@ -53,6 +53,16 @@ ARCHIVE_SIZE = (520, 400)
 
 W_TABLE, W_SIGNAL, W_TIME, W_ACTION = 70, 190, 80, 28
 GAT_URL = "https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/{id}"
+
+
+def _open_gat(game_id: str) -> None:
+    """Prefer opening GAT via TFA (same Chrome as the extension) so scrape works."""
+    gid = str(game_id or "").strip()
+    if not gid:
+        return
+    if extension_bridge.open_gat_in_extension(gid):
+        return
+    webbrowser.open(GAT_URL.format(id=gid))
 _DAY_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
@@ -501,12 +511,12 @@ class SignalsPage(Page):
                         sig.get("id"), game_id or "(missing)")
             self.open_ticket.emit(sig)
             if game_id:
-                webbrowser.open(GAT_URL.format(id=game_id))
+                _open_gat(game_id)
             return
         if not game_id:
             util.warning(self, "Signal", "This signal has no game ID, so its GAT cannot be opened.")
             return
-        webbrowser.open(GAT_URL.format(id=game_id))
+        _open_gat(game_id)
         # Give TFA a moment to scrape GAT game-start onto the signal before archive.
         sid = str(sig.get("id") or "")
 

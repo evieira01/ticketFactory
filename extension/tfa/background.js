@@ -383,14 +383,14 @@ async function writeSignalFile(signal, force = false) {
   if (isSignalExpired(signal)) return;
   const sid = String(signal.id);
   const state = await storageGet(["syncedSignalIds", "pendingRemovals", "signals"]);
-  const signalFields = ["name", "number", "time", "capturedAt", "gameId", "ticketId", "assigneeId", "gameStart"];
-  if (force && !(state.signals || []).some((item) => item && String(item.id) === sid &&
-    signalFields.every((field) => String(item[field] || "") === String(signal[field] || "")))) return;
+  const exists = (state.signals || []).some((item) => item && String(item.id) === sid);
+  // force = enrichment (gameStart/gameId) must still target a live stored signal
+  if (force && !exists) return;
   const synced = new Set((state.syncedSignalIds || []).map(String));
   const pending = new Set(
     (Array.isArray(state.pendingRemovals) ? state.pendingRemovals : []).map(String)
   );
-  // Skip if already synced, in-flight, or TF asked us to clear this id
+  // Skip if already synced (unless force), in-flight, or TF asked us to clear this id
   if ((!force && synced.has(sid)) || writeInflight.has(sid) || pending.has(sid)) return;
   writeInflight.add(sid);
   try {
@@ -684,6 +684,39 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === "openGatTab") {
+    const gameId = String(message.gameId || "").trim();
+    if (!gameId) {
+      sendResponse({ ok: false, error: "missing gameId" });
+      return;
+    }
+    const url =
+      "https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/"
+      + encodeURIComponent(gameId);
+    chrome.tabs.create({ url, active: true }, (tab) => {
+      const err = chrome.runtime.lastError;
+      if (err) {
+        sendResponse({ ok: false, error: err.message || String(err) });
+        return;
+      }
+      const tabId = tab && tab.id;
+      if (tabId != null) {
+        // Nudge content scripts after the SPA has a chance to render.
+        const poke = (attempt) => {
+          setTimeout(() => {
+            chrome.tabs.sendMessage(tabId, { type: "scrapeGatNow", gameId }, () => {
+              void chrome.runtime.lastError;
+            });
+            if (attempt < 8) poke(attempt + 1);
+          }, 1000 + attempt * 1000);
+        };
+        poke(0);
+      }
+      sendResponse({ ok: true, tabId: tabId || null });
+    });
+    return true;
+  }
+
   // GAT page scrape (any frame): attach gameId / gameStart onto stored signals.
   if (message.type === "applyGatScrape") {
     const gameId = String(message.gameId || "").trim();
@@ -713,9 +746,10 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             next.gameId = gameId;
             dirty = true;
           }
-          if (String(next.gameId || "").trim() === gameId
+          if (String(next.gameId || "").trim().toLowerCase() === gameId.toLowerCase()
               && gameStart
               && String(next.gameStart || "") !== gameStart) {
+            next.gameId = String(next.gameId || gameId);
             next.gameStart = gameStart;
             dirty = true;
           }
