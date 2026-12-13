@@ -265,6 +265,15 @@ class SignalsPage(Page):
                 self.signals[:] = [s for s in self.signals if str(s.get("id")) != sid]
                 self.signals.append(signal)
                 changed = True
+            # Apply GAT Start Time scraped by gameId (signal already had gameId).
+            for signal in self.signals:
+                gid = str(signal.get("gameId") or "").strip()
+                if not gid or signal.get("gameStart"):
+                    continue
+                start = extension_bridge.lookup_game_start(gid)
+                if start:
+                    signal["gameStart"] = start
+                    changed = True
             if changed:
                 self.signals[:] = extension_bridge.sort_signals(self.signals)
                 self.refresh_list()
@@ -1067,7 +1076,7 @@ class TicketDialog(Page):
             run_job(lambda: backend._lookup_table(table_num), complete, failed)
 
     def _arm_game_ts_watch(self, generation: int, tries: int = 0) -> None:
-        """Poll inbox ~10s for GAT game-start after the ticket page opens."""
+        """Poll ~10s for GAT Start Time (by signal gameId), then allow manual entry."""
         if generation != self._game_ts_watch_gen:
             return
         if self.game_ts_entry.text().strip():
@@ -1076,23 +1085,23 @@ class TicketDialog(Page):
         game_id = self.game_id_entry.text().strip()
         found = ""
         try:
-            result = extension_bridge.poll_inbox({sid} if sid else set())
-            for signal in result.get("added") or []:
-                if sid and str(signal.get("id") or "") != sid:
-                    continue
-                if game_id and str(signal.get("gameId") or "").strip() not in ("", game_id):
-                    continue
-                ts = extension_bridge.format_payout_timestamp(signal) if signal.get("gameStart") else ""
-                if ts:
-                    found = ts
-                    if self._signal is not None:
-                        self._signal["gameStart"] = signal.get("gameStart")
-                        if signal.get("gameId"):
-                            self._signal["gameId"] = signal.get("gameId")
-                            if not self.game_id_entry.text().strip():
-                                self.game_id_entry.setText(str(signal.get("gameId")))
-                                self.game_id_entry.setReadOnly(True)
-                    break
+            # Primary path: TFA POSTs /game-start keyed by the signal's gameId.
+            if game_id:
+                start = extension_bridge.lookup_game_start(game_id)
+                if start:
+                    found = start
+            if not found:
+                result = extension_bridge.poll_inbox({sid} if sid else set())
+                for signal in result.get("added") or []:
+                    if sid and str(signal.get("id") or "") != sid:
+                        continue
+                    sig_gid = str(signal.get("gameId") or "").strip()
+                    if game_id and sig_gid and sig_gid.casefold() != game_id.casefold():
+                        continue
+                    ts = extension_bridge.format_payout_timestamp(signal) if signal.get("gameStart") else ""
+                    if ts:
+                        found = ts
+                        break
             if not found and sid:
                 for signal in extension_bridge.load_active_signals():
                     if str(signal.get("id") or "") != sid:
@@ -1100,14 +1109,20 @@ class TicketDialog(Page):
                     ts = extension_bridge.format_payout_timestamp(signal) if signal.get("gameStart") else ""
                     if ts:
                         found = ts
-                        if self._signal is not None:
-                            self._signal["gameStart"] = signal.get("gameStart")
+                        break
+                    sig_gid = str(signal.get("gameId") or game_id or "").strip()
+                    if sig_gid:
+                        start = extension_bridge.lookup_game_start(sig_gid)
+                        if start:
+                            found = start
                     break
         except Exception:  # noqa: BLE001
             logger.debug("Game timestamp watch poll failed", exc_info=True)
         if found:
             self.game_ts_entry.setText(found)
             self.game_ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
+            if self._signal is not None:
+                self._signal["gameStart"] = found
             return
         if tries >= 25:  # ~10s at 400ms (GAT page load + scrape)
             self.game_ts_entry.setPlaceholderText(

@@ -354,6 +354,80 @@ def write_remove_payload(signal_id: str) -> Optional[Path]:
     return path
 
 
+def game_starts_path() -> Path:
+    """GAT Start Time values keyed by gameId (from TFA scrape)."""
+    return inbox_dir() / "game_starts.json"
+
+
+def _normalize_game_start(value: Any) -> str:
+    raw = re.sub(r"\s+", " ", str(value or "").strip())
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC", raw, re.I):
+        return raw
+    dt = parse_signal_time(raw)
+    if dt is None:
+        return ""
+    if dt.tzinfo is not None:
+        dt = dt.replace(tzinfo=None)
+    return dt.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def write_game_start_payload(data: dict) -> Optional[str]:
+    """Store GAT Start Time by gameId and patch any matching active signals."""
+    game_id = str((data or {}).get("gameId") or "").strip()
+    start = _normalize_game_start((data or {}).get("gameStart"))
+    if not game_id or not start:
+        return None
+    path = game_starts_path()
+    existing = _read_json(path) or {}
+    starts = existing.get("starts") if isinstance(existing.get("starts"), dict) else {}
+    if not isinstance(starts, dict):
+        starts = {}
+    starts = {str(k): str(v) for k, v in starts.items() if k and v}
+    starts[game_id] = start
+    # Also keep a lowercase key so lookups are case-insensitive.
+    starts[game_id.lower()] = start
+    _write_json_file(path, {"starts": starts})
+    # Patch active list so Ticket / Signals can pick it up without a re-POST.
+    try:
+        active = load_active_signals()
+        changed = False
+        for row in active:
+            gid = str(row.get("gameId") or "").strip()
+            if gid.lower() != game_id.lower():
+                continue
+            if str(row.get("gameStart") or "").strip() == start:
+                continue
+            row["gameStart"] = start
+            changed = True
+        if changed:
+            save_active_signals(active)
+    except Exception:  # noqa: BLE001
+        logger.debug("Could not patch active signals with gameStart", exc_info=True)
+    logger.info("GAT game start stored: gameId=%s start=%s", game_id, start)
+    return start
+
+
+def lookup_game_start(game_id: str) -> Optional[str]:
+    """Return scraped GAT Start Time for a gameId, if present."""
+    gid = str(game_id or "").strip()
+    if not gid:
+        return None
+    data = _read_json(game_starts_path()) or {}
+    starts = data.get("starts") if isinstance(data.get("starts"), dict) else {}
+    if not isinstance(starts, dict):
+        return None
+    raw = starts.get(gid) or starts.get(gid.lower())
+    if not raw:
+        # Case-insensitive scan for mixed-case keys from older writes.
+        needle = gid.lower()
+        for key, value in starts.items():
+            if str(key).lower() == needle:
+                raw = value
+                break
+    start = _normalize_game_start(raw)
+    return start or None
+
+
 class _BridgeHandler(BaseHTTPRequestHandler):
     # Quiet by default — health/removals are legacy; WS is preferred
     def log_message(self, fmt: str, *args) -> None:
@@ -558,6 +632,15 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 self._send(400, {"ok": False, "error": "missing id"})
                 return
             self._send(200, {"ok": True, "path": str(written)})
+            return
+
+        if path == "/game-start":
+            _mark_extension_seen()
+            start = write_game_start_payload(data or {})
+            if not start:
+                self._send(400, {"ok": False, "error": "missing gameId/gameStart"})
+                return
+            self._send(200, {"ok": True, "gameStart": start})
             return
 
         if path == "/remove":

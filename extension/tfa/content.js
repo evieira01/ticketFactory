@@ -1231,6 +1231,18 @@ function gatGameIdFromLocation() {
   return match ? match[1] : "";
 }
 
+function normalizeGatText(value) {
+  return String(value || "").replace(/\s+/g, " ").trim();
+}
+
+function parseGatStartTimestamp(text) {
+  const match = normalizeGatText(text).match(
+    /(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s*UTC/i
+  );
+  if (!match) return "";
+  return `${match[1]} ${match[2]} UTC`;
+}
+
 function readGatTestIdValue(testId) {
   const roots = [
     document,
@@ -1238,12 +1250,35 @@ function readGatTestIdValue(testId) {
     document.querySelector('[data-testid="game-tech-info"]'),
   ].filter(Boolean);
   for (const root of roots) {
-    const el = root.querySelector(`[data-testid="${testId}"]`);
-    if (!el) continue;
-    const text = String(el.textContent || "").replace(/\s+/g, " ").trim();
-    if (text) return text;
+    const nodes = root.querySelectorAll(`[data-testid="${testId}"]`);
+    for (const el of nodes) {
+      const text = normalizeGatText(el.textContent);
+      if (text) return text;
+    }
   }
   return "";
+}
+
+/** Fallback when testid is missing/renamed: cell titled Start Time / Game Start. */
+function readGatStartByLabel() {
+  const cells = document.querySelectorAll(
+    ".bo-gat-general-info-cell, [data-testid='gat-general-info'] .bo-flex-row"
+  );
+  for (const cell of cells) {
+    const title = normalizeGatText(
+      cell.querySelector(".bo-gat-general-info-cell__title, ui-kit-typography")?.textContent
+    );
+    if (!/^(start\s*time|game\s*start)$/i.test(title)) continue;
+    const value = normalizeGatText(
+      cell.querySelector(".bo-gat-general-info-cell__value, p")?.textContent
+    );
+    const parsed = parseGatStartTimestamp(value);
+    if (parsed) return parsed;
+  }
+  // Last resort: any visible "YYYY-MM-DD HH:MM:SS UTC" near tech info.
+  const scope = document.querySelector('[data-testid="game-tech-info"]') || document.body;
+  if (!scope) return "";
+  return parseGatStartTimestamp(scope.innerText || scope.textContent || "");
 }
 
 function readGatGameIdValue() {
@@ -1257,12 +1292,7 @@ function resolveGatGameId() {
 }
 
 function readGatGameStartValue() {
-  const text = readGatTestIdValue("game-start-value");
-  const match = String(text || "").match(
-    /(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s*UTC/i
-  );
-  if (!match) return "";
-  return `${match[1]} ${match[2]} UTC`;
+  return parseGatStartTimestamp(readGatTestIdValue("game-start-value")) || readGatStartByLabel();
 }
 
 /** If exactly one saved signal is missing gameId, attach this GAT id to it. */
@@ -1285,14 +1315,19 @@ function fillMissingGameIdFromGat(gameId, source) {
 let _gatWatchTimer = null;
 let _gatLastKey = "";
 
-function scrapeGatPage(reason) {
+function scrapeGatPage(reason, forcedGameId) {
   if (dead || !extensionAlive()) return;
-  const gameId = resolveGatGameId();
+  const forced = String(forcedGameId || "").trim().toLowerCase();
+  const gameId = resolveGatGameId() || (/^[a-f0-9]{16,64}$/i.test(forced) ? forced : "");
   if (!gameId) return;
   const src = reason || "GAT-page";
   const gameStart = readGatGameStartValue();
   const key = `${gameId}|${gameStart || ""}`;
-  if (key === _gatLastKey) return;
+  // Never lock on "id|" (empty start) — Angular paints Start Time after Game ID.
+  if (gameStart && key === _gatLastKey) return;
+  if (!gameStart && _gatLastKey.startsWith(`${gameId}|`) && _gatLastKey !== `${gameId}|`) {
+    return; // already captured a start for this id
+  }
   // In-memory map is per-frame (GAT often lives in an iframe). Always push
   // through the background worker so the real signal list is updated.
   fillMissingGameIdFromGat(gameId, src + "-game-id");
@@ -1304,43 +1339,40 @@ function scrapeGatPage(reason) {
         void chrome.runtime.lastError;
         if (result && result.ok) {
           log("GAT scrape applied:", src, gameId, gameStart || "(no start yet)",
-            "updated=", result.updated);
+            "updated=", result.updated, "postedStart=", !!result.postedStart);
           if (gameStart) _gatLastKey = key;
-          else _gatLastKey = `${gameId}|`;
         }
       }
     );
   } catch (e) {
     warn("GAT scrape message failed:", e);
   }
-  if (!gameStart && (readGatGameIdValue() || gatGameIdFromLocation())) {
-    _gatLastKey = `${gameId}|`;
-  }
 }
 
-function armGatPageWatch() {
+function armGatPageWatch(forcedGameId) {
   if (dead) return;
   _gatLastKey = "";
   if (_gatWatchTimer != null) {
     clearInterval(_gatWatchTimer);
     _gatWatchTimer = null;
   }
+  const forced = String(forcedGameId || "").trim();
   // Wait for Angular GAT to render, then scrape every 500ms.
   const startPolling = () => {
     if (dead) return;
-    scrapeGatPage("GAT-page-ready");
+    scrapeGatPage("GAT-page-ready", forced);
     let ticks = 0;
     _gatWatchTimer = setInterval(() => {
       ticks += 1;
-      scrapeGatPage("GAT-page-poll");
+      scrapeGatPage("GAT-page-poll", forced);
       // Stop once game-start is stored for this GAT id (key is "id|2026-… UTC").
-      if (ticks >= 20 || /^[a-f0-9]+\|.+/i.test(_gatLastKey)) {
+      if (ticks >= 24 || /^[a-f0-9]+\|.+/i.test(_gatLastKey)) {
         clearInterval(_gatWatchTimer);
         _gatWatchTimer = null;
       }
     }, 500);
   };
-  setTimeout(startPolling, 1000);
+  setTimeout(startPolling, 800);
 }
 
 try {
@@ -1370,8 +1402,9 @@ try {
   try {
     chrome.runtime.onMessage.addListener((message) => {
       if (!message || message.type !== "scrapeGatNow") return;
-      armGatPageWatch();
-      scrapeGatPage("GAT-scrape-now");
+      const forcedId = String(message.gameId || "").trim();
+      armGatPageWatch(forcedId);
+      scrapeGatPage("GAT-scrape-now", forcedId);
     });
   } catch (e) {
     /* ignore */

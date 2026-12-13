@@ -377,6 +377,15 @@ async function nudgeOffscreenWs() {
 }
 
 const writeInflight = new Set();
+const pendingForceWrites = new Map();
+
+async function postGameStart(gameId, gameStart) {
+  const gid = String(gameId || "").trim();
+  const start = String(gameStart || "").trim();
+  if (!gid || !start) return false;
+  await postBridge("/game-start", { gameId: gid, gameStart: start });
+  return true;
+}
 
 async function writeSignalFile(signal, force = false) {
   if (!signal || !signal.id) return;
@@ -390,8 +399,13 @@ async function writeSignalFile(signal, force = false) {
   const pending = new Set(
     (Array.isArray(state.pendingRemovals) ? state.pendingRemovals : []).map(String)
   );
-  // Skip if already synced (unless force), in-flight, or TF asked us to clear this id
-  if ((!force && synced.has(sid)) || writeInflight.has(sid) || pending.has(sid)) return;
+  // Skip if already synced (unless force), or TF asked us to clear this id
+  if ((!force && synced.has(sid)) || pending.has(sid)) return;
+  // Don't drop gameStart enrichment while the first POST is still in flight
+  if (writeInflight.has(sid)) {
+    if (force) pendingForceWrites.set(sid, signal);
+    return;
+  }
   writeInflight.add(sid);
   try {
     await postBridge("/signal", {
@@ -408,6 +422,13 @@ async function writeSignalFile(signal, force = false) {
     await addSyncedId(sid);
   } finally {
     writeInflight.delete(sid);
+    const queued = pendingForceWrites.get(sid);
+    if (queued) {
+      pendingForceWrites.delete(sid);
+      writeSignalFile(queued, true).catch((err) => {
+        console.warn("[TFA] queued force write failed:", sid, err);
+      });
+    }
   }
 }
 
@@ -701,14 +722,27 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       }
       const tabId = tab && tab.id;
       if (tabId != null) {
-        // Nudge content scripts after the SPA has a chance to render.
+        // Nudge every frame — Start Time often lives in an Angular iframe.
         const poke = (attempt) => {
           setTimeout(() => {
-            chrome.tabs.sendMessage(tabId, { type: "scrapeGatNow", gameId }, () => {
-              void chrome.runtime.lastError;
-            });
-            if (attempt < 8) poke(attempt + 1);
-          }, 1000 + attempt * 1000);
+            const payload = { type: "scrapeGatNow", gameId };
+            const send = (frameId) => {
+              const opts = frameId == null ? undefined : { frameId };
+              chrome.tabs.sendMessage(tabId, payload, opts, () => {
+                void chrome.runtime.lastError;
+              });
+            };
+            send(undefined);
+            if (chrome.webNavigation && chrome.webNavigation.getAllFrames) {
+              chrome.webNavigation.getAllFrames({ tabId }, (frames) => {
+                void chrome.runtime.lastError;
+                for (const frame of frames || []) {
+                  if (frame && frame.frameId != null) send(frame.frameId);
+                }
+              });
+            }
+            if (attempt < 10) poke(attempt + 1);
+          }, 800 + attempt * 900);
         };
         poke(0);
       }
@@ -727,6 +761,7 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
     (async () => {
       const touched = [];
+      let postedStart = false;
       await mutateSignals(async () => {
         const state = await storageGet(["signals", "gameStarts"]);
         const list = Array.isArray(state.signals) ? state.signals.slice() : [];
@@ -762,6 +797,14 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (changed) await writeSignalList(list);
         await storageSet({ gameStarts: starts });
       });
+      // Always push Start Time to TF by gameId — even if the signal row is gone.
+      if (gameStart) {
+        try {
+          postedStart = await postGameStart(gameId, gameStart);
+        } catch (e) {
+          console.warn("[TFA] /game-start failed:", gameId, e);
+        }
+      }
       for (const signal of touched) {
         try {
           await writeSignalFile(signal, true);
@@ -769,7 +812,13 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           await removeSyncedId(String(signal.id)).catch(() => {});
         }
       }
-      return { ok: true, updated: touched.length, gameId, gameStart: gameStart || "" };
+      return {
+        ok: true,
+        updated: touched.length,
+        gameId,
+        gameStart: gameStart || "",
+        postedStart,
+      };
     })()
       .then((result) => sendResponse(result))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
