@@ -1231,9 +1231,23 @@ function gatGameIdFromLocation() {
   return match ? match[1] : "";
 }
 
+function readGatTestIdValue(testId) {
+  const roots = [
+    document,
+    document.querySelector('[data-testid="gat-general-info"]'),
+    document.querySelector('[data-testid="game-tech-info"]'),
+  ].filter(Boolean);
+  for (const root of roots) {
+    const el = root.querySelector(`[data-testid="${testId}"]`);
+    if (!el) continue;
+    const text = String(el.textContent || "").replace(/\s+/g, " ").trim();
+    if (text) return text;
+  }
+  return "";
+}
+
 function readGatGameIdValue() {
-  const el = document.querySelector('[data-testid="game-id-value"]');
-  const text = String((el && el.textContent) || "").replace(/\s+/g, " ").trim();
+  const text = readGatTestIdValue("game-id-value");
   if (!/^[a-f0-9]{16,64}$/i.test(text)) return "";
   return text.toLowerCase();
 }
@@ -1243,8 +1257,7 @@ function resolveGatGameId() {
 }
 
 function readGatGameStartValue() {
-  const el = document.querySelector('[data-testid="game-start-value"]');
-  const text = String((el && el.textContent) || "").replace(/\s+/g, " ").trim();
+  const text = readGatTestIdValue("game-start-value");
   if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC$/i.test(text)) return "";
   return text;
 }
@@ -1270,19 +1283,34 @@ let _gatWatchTimer = null;
 let _gatLastKey = "";
 
 function scrapeGatPage(reason) {
-  if (dead) return;
+  if (dead || !extensionAlive()) return;
   const gameId = resolveGatGameId();
   if (!gameId) return;
   const src = reason || "GAT-page";
-  fillMissingGameIdFromGat(gameId, src + "-game-id");
   const gameStart = readGatGameStartValue();
   const key = `${gameId}|${gameStart || ""}`;
   if (key === _gatLastKey) return;
-  if (gameStart) {
-    fillSavedGameStart(gameId, gameStart, src + "-game-start");
-    _gatLastKey = key;
-  } else if (readGatGameIdValue() || gatGameIdFromLocation()) {
-    // Keep polling until game-start appears; remember we at least saw the id.
+  // In-memory map is per-frame (GAT often lives in an iframe). Always push
+  // through the background worker so the real signal list is updated.
+  fillMissingGameIdFromGat(gameId, src + "-game-id");
+  if (gameStart) fillSavedGameStart(gameId, gameStart, src + "-game-start");
+  try {
+    chrome.runtime.sendMessage(
+      { type: "applyGatScrape", gameId, gameStart, source: src },
+      (result) => {
+        void chrome.runtime.lastError;
+        if (result && result.ok) {
+          log("GAT scrape applied:", src, gameId, gameStart || "(no start yet)",
+            "updated=", result.updated);
+          if (gameStart) _gatLastKey = key;
+          else _gatLastKey = `${gameId}|`;
+        }
+      }
+    );
+  } catch (e) {
+    warn("GAT scrape message failed:", e);
+  }
+  if (!gameStart && (readGatGameIdValue() || gatGameIdFromLocation())) {
     _gatLastKey = `${gameId}|`;
   }
 }

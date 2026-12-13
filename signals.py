@@ -514,7 +514,7 @@ class SignalsPage(Page):
             current = next((s for s in self.signals if str(s.get("id")) == sid), None)
             if current is None:
                 return
-            if current.get("gameStart") or tries >= 24:
+            if current.get("gameStart") or tries >= 20:  # ~10s
                 self.archive_one(current)
                 return
             QTimer.singleShot(500, lambda: _archive_when_ready(tries + 1))
@@ -1057,7 +1057,7 @@ class TicketDialog(Page):
             run_job(lambda: backend._lookup_table(table_num), complete, failed)
 
     def _arm_game_ts_watch(self, generation: int, tries: int = 0) -> None:
-        """Poll inbox ~5s for GAT game-start after the ticket page opens."""
+        """Poll inbox ~10s for GAT game-start after the ticket page opens."""
         if generation != self._game_ts_watch_gen:
             return
         if self.game_ts_entry.text().strip():
@@ -1099,7 +1099,7 @@ class TicketDialog(Page):
             self.game_ts_entry.setText(found)
             self.game_ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
             return
-        if tries >= 12:  # ~5s at 400ms
+        if tries >= 25:  # ~10s at 400ms (GAT page load + scrape)
             self.game_ts_entry.setPlaceholderText(
                 "Enter game timestamp (YYYY-MM-DD HH:MM:SS UTC)"
             )

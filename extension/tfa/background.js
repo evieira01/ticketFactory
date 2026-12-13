@@ -684,6 +684,64 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  // GAT page scrape (any frame): attach gameId / gameStart onto stored signals.
+  if (message.type === "applyGatScrape") {
+    const gameId = String(message.gameId || "").trim();
+    const gameStart = String(message.gameStart || "").trim();
+    if (!gameId) {
+      sendResponse({ ok: false, error: "missing gameId" });
+      return;
+    }
+    (async () => {
+      const touched = [];
+      await mutateSignals(async () => {
+        const state = await storageGet(["signals", "gameStarts"]);
+        const list = Array.isArray(state.signals) ? state.signals.slice() : [];
+        const starts = state.gameStarts && typeof state.gameStarts === "object"
+          ? { ...state.gameStarts } : {};
+        if (gameStart) starts[gameId] = gameStart;
+        const missing = list.filter((s) => s && s.id && !String(s.gameId || "").trim());
+        let changed = false;
+        for (let i = 0; i < list.length; i++) {
+          const row = list[i];
+          if (!row || !row.id) continue;
+          let next = { ...row };
+          let dirty = false;
+          if (!String(row.gameId || "").trim()
+              && missing.length === 1
+              && String(missing[0].id) === String(row.id)) {
+            next.gameId = gameId;
+            dirty = true;
+          }
+          if (String(next.gameId || "").trim() === gameId
+              && gameStart
+              && String(next.gameStart || "") !== gameStart) {
+            next.gameStart = gameStart;
+            dirty = true;
+          }
+          if (dirty) {
+            list[i] = next;
+            touched.push(next);
+            changed = true;
+          }
+        }
+        if (changed) await writeSignalList(list);
+        await storageSet({ gameStarts: starts });
+      });
+      for (const signal of touched) {
+        try {
+          await writeSignalFile(signal, true);
+        } catch (e) {
+          await removeSyncedId(String(signal.id)).catch(() => {});
+        }
+      }
+      return { ok: true, updated: touched.length, gameId, gameStart: gameStart || "" };
+    })()
+      .then((result) => sendResponse(result))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
+
   if (message.type === "removeStoredSignal" || message.type === "clearStoredSignals") {
     if (message.type === "removeStoredSignal" && !message.id) {
       sendResponse({ ok: false, error: "Signal is missing its ID" });

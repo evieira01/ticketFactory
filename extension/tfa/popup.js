@@ -315,8 +315,8 @@ function openSelectedGat() {
     `https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/${encodeURIComponent(gameId)}`,
     "_blank"
   );
-  // Wait briefly so the GAT tab can scrape game-start-value onto the signal
-  // before archive/remove. Fall back to archive after ~12s either way.
+  // Wait so the GAT tab can scrape game-start-value onto the signal
+  // before archive/remove. Fall back to archive after ~10s either way.
   const signalId = String(sig.id);
   let tries = 0;
   const wait = setInterval(() => {
@@ -326,7 +326,7 @@ function openSelectedGat() {
       const list = Array.isArray(result.signals) ? result.signals : [];
       const row = list.find((item) => item && String(item.id) === signalId);
       const got = (row && row.gameStart) || starts[gameId];
-      if (got || tries >= 24) {
+      if (got || tries >= 20) {
         clearInterval(wait);
         removeSignal(signalId);
       }
