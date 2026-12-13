@@ -340,70 +340,34 @@ function postBridge(path, payload) {
 const gatCropPosted = new Set();
 const gatCropInflight = new Set();
 const gameStartPostedAt = new Map(); // gid -> { start, at }
-
-function clamp(n, lo, hi) {
-  return Math.min(hi, Math.max(lo, n));
-}
+/** Only TF-requested GAT opens (openGatTab) may trigger screenshots. */
+const pendingGatCrops = new Map(); // gid -> { tabId, at }
+let lastCaptureVisibleAt = 0;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Crop captureVisibleTab using DOM CSS rect × devicePixelRatio (zoom-safe). */
-async function cropVisibleTabPng(windowId, rect) {
-  const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: "png" });
-  const blob = await (await fetch(dataUrl)).blob();
-  const bitmap = await createImageBitmap(blob);
-  const dpr = Number(rect && rect.dpr) || 1;
-  const imgW = bitmap.width;
-  const imgH = bitmap.height;
-  // Prefer measured viewport×dpr when available; else fall back to bitmap size.
-  const cssW = Number(rect && rect.vw) || 0;
-  const cssH = Number(rect && rect.vh) || 0;
-  const scaleX = cssW > 0 ? imgW / cssW : dpr;
-  const scaleY = cssH > 0 ? imgH / cssH : dpr;
-  let x = Math.floor(Number(rect.x) * scaleX);
-  let y = Math.floor(Number(rect.y) * scaleY);
-  let w = Math.ceil(Number(rect.width) * scaleX);
-  let h = Math.ceil(Number(rect.height) * scaleY);
-  x = clamp(x, 0, Math.max(0, imgW - 1));
-  y = clamp(y, 0, Math.max(0, imgH - 1));
-  w = clamp(w, 1, imgW - x);
-  h = clamp(h, 1, imgH - y);
-  const canvas = new OffscreenCanvas(w, h);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("no canvas context");
-  ctx.drawImage(bitmap, x, y, w, h, 0, 0, w, h);
-  bitmap.close();
-  const out = await canvas.convertToBlob({ type: "image/png" });
-  const buffer = await out.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  // Small chunks — large spreads blow the call stack on big captures.
-  let binary = "";
-  const chunk = 0x2000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
+function requestGatCrop(gameId, tabId) {
+  const gid = String(gameId || "").trim().toLowerCase();
+  if (!gid || tabId == null) return;
+  pendingGatCrops.set(gid, { tabId, at: Date.now() });
+  // Allow a fresh capture for this TF-requested open.
+  gatCropPosted.delete(gid);
+  gatCropInflight.delete(gid);
 }
 
-function pokeTabFrames(tabId, payload) {
-  if (tabId == null || !payload) return;
-  const send = (frameId) => {
-    const opts = frameId == null ? undefined : { frameId };
-    chrome.tabs.sendMessage(tabId, payload, opts, () => {
-      void chrome.runtime.lastError;
-    });
-  };
-  send(undefined);
-  if (chrome.webNavigation && chrome.webNavigation.getAllFrames) {
-    chrome.webNavigation.getAllFrames({ tabId }, (frames) => {
-      void chrome.runtime.lastError;
-      for (const frame of frames || []) {
-        if (frame && frame.frameId != null) send(frame.frameId);
-      }
-    });
+function consumeGatCropRequest(gameId) {
+  const gid = String(gameId || "").trim().toLowerCase();
+  if (!gid) return null;
+  const row = pendingGatCrops.get(gid);
+  if (!row) return null;
+  // Expire after 2 minutes so casual browsing never keeps triggering.
+  if (Date.now() - row.at > 120000) {
+    pendingGatCrops.delete(gid);
+    return null;
   }
+  return row;
 }
 
 function sendTabMessage(tabId, payload, frameId) {
@@ -433,40 +397,72 @@ async function listTabFrames(tabId) {
 }
 
 /** Ask every frame for the general+details union rect; first hit wins. */
-async function measureCropFromTab(tabId) {
+async function measureCropFromTab(tabId, allowScroll) {
+  const payload = { type: "measureGatCrop", allowScroll: Boolean(allowScroll) };
   const frames = await listTabFrames(tabId);
   for (const frame of frames) {
-    const res = await sendTabMessage(tabId, { type: "measureGatCrop" }, frame.frameId);
+    const res = await sendTabMessage(tabId, payload, frame.frameId);
     if (res && res.ok && res.rect && res.rect.width > 2 && res.rect.height > 2) {
-      return res.rect;
+      return { rect: res.rect, frameId: frame.frameId };
     }
   }
-  const top = await sendTabMessage(tabId, { type: "measureGatCrop" });
+  const top = await sendTabMessage(tabId, payload);
   if (top && top.ok && top.rect && top.rect.width > 2 && top.rect.height > 2) {
-    return top.rect;
+    return { rect: top.rect, frameId: 0 };
   }
   return null;
 }
 
-async function captureAndPostGatCrop(tab, gameId, gameStart, rect) {
+async function captureVisibleTabPaced(windowId) {
+  const wait = 1200 - (Date.now() - lastCaptureVisibleAt);
+  if (wait > 0) await sleep(wait);
+  lastCaptureVisibleAt = Date.now();
+  return chrome.tabs.captureVisibleTab(windowId, { format: "png" });
+}
+
+/**
+ * Capture once, crop in the page canvas, POST /gat-crop.
+ * Avoids tabs.update/windows.update spam (that blocked tab switching).
+ */
+async function captureAndPostGatCrop(tab, gameId, gameStart, measured) {
   const gid = String(gameId || "").trim().toLowerCase();
+  const rect = measured && measured.rect;
+  const frameId = measured && measured.frameId;
   if (!gid || !tab || tab.id == null || !rect) {
     return { ok: false, error: "missing tab/rect" };
   }
   if (gatCropPosted.has(gid)) return { ok: true, posted: false, skipped: true };
   try {
-    await chrome.tabs.update(tab.id, { active: true });
-    if (tab.windowId != null) {
-      try { await chrome.windows.update(tab.windowId, { focused: true }); } catch (e) { /* ignore */ }
+    // Prefer capturing without stealing focus. Only activate the tab if needed.
+    if (!tab.active) {
+      try {
+        await chrome.tabs.update(tab.id, { active: true });
+        await sleep(200);
+      } catch (e) {
+        /* "dragging a tab" etc. — still try capture */
+      }
     }
-    await sleep(180);
-    const pngBase64 = await cropVisibleTabPng(tab.windowId, rect);
+    const dataUrl = await captureVisibleTabPaced(tab.windowId);
+    if (!dataUrl || !String(dataUrl).startsWith("data:image/")) {
+      return { ok: false, error: "captureVisibleTab returned empty" };
+    }
+    const cropped = await sendTabMessage(
+      tab.id,
+      { type: "cropGatDataUrl", dataUrl, rect },
+      frameId
+    );
+    let pngBase64 = cropped && cropped.pngBase64;
+    if (!pngBase64) {
+      console.warn("[TFA] page crop failed, posting full tab:", cropped && cropped.error);
+      pngBase64 = String(dataUrl).replace(/^data:image\/png;base64,/, "");
+    }
     await postBridge("/gat-crop", {
       gameId: gid,
       gameStart: String(gameStart || "").trim(),
       pngBase64,
     });
     gatCropPosted.add(gid);
+    pendingGatCrops.delete(gid);
     console.log("[TFA] GAT crop posted:", gid, "bytes≈", Math.floor((pngBase64.length * 3) / 4));
     return { ok: true, posted: true };
   } catch (err) {
@@ -477,19 +473,23 @@ async function captureAndPostGatCrop(tab, gameId, gameStart, rect) {
 }
 
 /**
- * Background-owned crop: measure cards in any frame, then captureVisibleTab once.
- * Content-script-only capture was never reaching /gat-crop.
+ * TF-requested only: measure cards → captureVisibleTab → content crops → /gat-crop.
  */
 async function ensureGatCrop(tabId, gameId, gameStart) {
   const gid = String(gameId || "").trim().toLowerCase();
   const start = String(gameStart || "").trim();
   if (!gid || tabId == null) return;
+  if (!consumeGatCropRequest(gid)) {
+    return; // casual GAT browsing — never hijack scroll/focus
+  }
   if (gatCropPosted.has(gid) || gatCropInflight.has(gid)) return;
   gatCropInflight.add(gid);
-  console.log("[TFA] GAT crop ensure start:", gid);
+  console.log("[TFA] GAT crop ensure start (TF-requested):", gid);
   try {
-    for (let attempt = 0; attempt < 24; attempt++) {
+    for (let attempt = 0; attempt < 6; attempt++) {
       if (gatCropPosted.has(gid)) return;
+      // Keep pending alive across retries.
+      pendingGatCrops.set(gid, { tabId, at: Date.now() });
       let tab;
       try {
         tab = await chrome.tabs.get(tabId);
@@ -497,21 +497,21 @@ async function ensureGatCrop(tabId, gameId, gameStart) {
         console.warn("[TFA] GAT crop tab gone:", gid);
         return;
       }
-      pokeTabFrames(tabId, { type: "prepareGatCrop" });
-      await sleep(250);
-      const rect = await measureCropFromTab(tabId);
-      if (!rect) {
-        if (attempt === 0 || attempt % 4 === 3) {
+      const measured = await measureCropFromTab(tabId, attempt === 0);
+      if (!measured) {
+        if (attempt === 0 || attempt === 5) {
           console.log("[TFA] GAT crop waiting for cards…", gid, "attempt=", attempt);
         }
-        await sleep(450);
+        await sleep(1000);
         continue;
       }
-      const result = await captureAndPostGatCrop(tab, gid, start, rect);
+      const result = await captureAndPostGatCrop(tab, gid, start, measured);
       if (result && result.ok) return;
-      await sleep(500);
+      console.warn("[TFA] GAT crop attempt failed:", gid, result && result.error);
+      await sleep(1500);
     }
     console.warn("[TFA] GAT crop ensure gave up:", gid);
+    pendingGatCrops.delete(gid);
   } finally {
     gatCropInflight.delete(gid);
   }
@@ -565,7 +565,7 @@ async function postGameStart(gameId, gameStart) {
   if (!gid || !start) return false;
   const key = gid.toLowerCase();
   const prev = gameStartPostedAt.get(key);
-  if (prev && prev.start === start && (Date.now() - prev.at) < 8000) {
+  if (prev && prev.start === start && (Date.now() - prev.at) < 60000) {
     return true; // frames spam applyGatScrape — one POST is enough
   }
   await postBridge("/game-start", { gameId: gid, gameStart: start });
@@ -908,43 +908,34 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       const tabId = tab && tab.id;
       if (tabId != null) {
-        // Nudge every frame — Start Time often lives in an Angular iframe.
+        // Screenshot only for this TF-opened GAT — not for casual browsing.
+        requestGatCrop(gameId, tabId);
+        // Light scrape nudges (not a capture storm).
         const poke = (attempt) => {
           setTimeout(() => {
             const payload = { type: "scrapeGatNow", gameId };
-            const send = (frameId) => {
-              const opts = frameId == null ? undefined : { frameId };
-              chrome.tabs.sendMessage(tabId, payload, opts, () => {
-                void chrome.runtime.lastError;
-              });
-            };
-            send(undefined);
+            chrome.tabs.sendMessage(tabId, payload, () => {
+              void chrome.runtime.lastError;
+            });
             if (chrome.webNavigation && chrome.webNavigation.getAllFrames) {
               chrome.webNavigation.getAllFrames({ tabId }, (frames) => {
                 void chrome.runtime.lastError;
                 for (const frame of frames || []) {
-                  if (frame && frame.frameId != null) send(frame.frameId);
+                  if (frame && frame.frameId) {
+                    chrome.tabs.sendMessage(tabId, payload, { frameId: frame.frameId }, () => {
+                      void chrome.runtime.lastError;
+                    });
+                  }
                 }
               });
             }
-            if (attempt < 10) poke(attempt + 1);
-          }, 800 + attempt * 900);
+            if (attempt < 4) poke(attempt + 1);
+          }, 1200 + attempt * 1200);
         };
         poke(0);
       }
       sendResponse({ ok: true, tabId: tabId || null });
     });
-    return true;
-  }
-
-  if (message.type === "captureGatCrop") {
-    const tab = sender && sender.tab;
-    const gameId = String(message.gameId || "").trim();
-    const gameStart = String(message.gameStart || "").trim();
-    const rect = message.rect;
-    captureAndPostGatCrop(tab, gameId, gameStart, rect)
-      .then((result) => sendResponse(result))
-      .catch((err) => sendResponse({ ok: false, error: String(err && err.message || err) }));
     return true;
   }
 
@@ -1001,9 +992,9 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         } catch (e) {
           console.warn("[TFA] /game-start failed:", gameId, e);
         }
-        // Background drives the crop (measure any frame → captureVisibleTab → /gat-crop).
+        // Screenshot only if Ticket Factory asked to open this GAT.
         const tabId = sender && sender.tab && sender.tab.id;
-        if (tabId != null) {
+        if (tabId != null && pendingGatCrops.has(String(gameId).trim().toLowerCase())) {
           ensureGatCrop(tabId, gameId, gameStart).catch((err) => {
             console.warn("[TFA] ensureGatCrop failed:", err);
           });

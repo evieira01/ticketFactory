@@ -501,6 +501,17 @@ class SettingsPage(Page):
         self.hide_divide_refunds.toggled.connect(self._set_hide_divide_refunds)
         lay.addWidget(self.hide_divide_refunds)
 
+        lay.addSpacing(12)
+        lay.addWidget(bold("Signals"))
+        prefs = backend.load_signals_preferences()
+        self.gat_crop_desktop = QCheckBox("Save GAT screenshot to Desktop")
+        self.gat_crop_desktop.setChecked(bool(prefs.get("signal_gat_crop_save_desktop", False)))
+        self.gat_crop_desktop.setToolTip(
+            "When Ticket mode opens GAT and TFA captures the game cards, also copy that image to Desktop."
+        )
+        self.gat_crop_desktop.toggled.connect(self._set_gat_crop_desktop)
+        lay.addWidget(self.gat_crop_desktop)
+
         lay.addSpacing(16)
         lay.addWidget(bold("Theme"))
         from app_info import (
@@ -564,6 +575,9 @@ class SettingsPage(Page):
     def _set_hide_divide_refunds(self, enabled: bool) -> None:
         backend.save_hide_divide_refunds(enabled)
         self.hide_divide_refunds_changed.emit(enabled)
+
+    def _set_gat_crop_desktop(self, enabled: bool) -> None:
+        backend.save_signal_gat_crop_save_desktop_preference(enabled)
 
     def _classic_radio_checked(self) -> bool:
         from app_info import UI_SHELL_CLASSIC, UI_SHELL_LABELS

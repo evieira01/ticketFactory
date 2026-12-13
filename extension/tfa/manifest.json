@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Ticket Factory Assist",
-  "version": "0.1.9",
+  "version": "0.1.11",
   "description": "Ticket Factory Assist (TFA) — capture TAKE signals into the Ticket Factory inbox.",
   "permissions": ["storage", "tabs", "alarms", "offscreen", "webNavigation"],
   "icons": {
@@ -10,6 +10,7 @@
     "128": "icon.png"
   },
   "host_permissions": [
+    "<all_urls>",
     "https://livecasino.evolutiongaming.com/*",
     "https://livecasino-internal.evolutiongaming.com/*",
     "https://livecasino.evo-games.com/*",

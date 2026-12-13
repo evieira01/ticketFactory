@@ -1394,80 +1394,52 @@ function stopGatCropWatch() {
   }
 }
 
-/** Keep trying until both cards exist and capture posts (scrape alone is not enough). */
+/** Crop a full-tab capture to the measured CSS rect using a page canvas. */
+function cropGatDataUrl(dataUrl, rect) {
+  return new Promise((resolve, reject) => {
+    if (!dataUrl || !rect) {
+      reject(new Error("missing dataUrl/rect"));
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const cssW = Number(rect.vw) > 0 ? Number(rect.vw) : img.width;
+        const cssH = Number(rect.vh) > 0 ? Number(rect.vh) : img.height;
+        const scaleX = img.width / cssW;
+        const scaleY = img.height / cssH;
+        let x = Math.floor(Number(rect.x) * scaleX);
+        let y = Math.floor(Number(rect.y) * scaleY);
+        let w = Math.ceil(Number(rect.width) * scaleX);
+        let h = Math.ceil(Number(rect.height) * scaleY);
+        x = Math.max(0, Math.min(x, img.width - 1));
+        y = Math.max(0, Math.min(y, img.height - 1));
+        w = Math.max(1, Math.min(w, img.width - x));
+        h = Math.max(1, Math.min(h, img.height - y));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("no canvas context");
+        ctx.drawImage(img, x, y, w, h, 0, 0, w, h);
+        const out = canvas.toDataURL("image/png");
+        resolve(String(out).replace(/^data:image\/png;base64,/, ""));
+      } catch (e) {
+        reject(e);
+      }
+    };
+    img.onerror = () => reject(new Error("failed to load capture image"));
+    img.src = dataUrl;
+  });
+}
+
+/** Backup only — background ensureGatCrop owns the real capture. */
 function armGatCropWatch(gameId, gameStart) {
   const gid = String(gameId || "").trim().toLowerCase();
-  const start = String(gameStart || "").trim();
   if (!gid || dead || !extensionAlive()) return;
   if (_gatCropDone.has(gid)) return;
-  stopGatCropWatch();
-  let ticks = 0;
-  let inflight = false;
-  const attempt = () => {
-    if (dead || _gatCropDone.has(gid)) {
-      stopGatCropWatch();
-      return;
-    }
-    ticks += 1;
-    if (ticks > 30) { // ~15s
-      stopGatCropWatch();
-      warn("GAT crop gave up — cards not found or capture failed:", gid);
-      return;
-    }
-    if (inflight) return;
-    const elements = findGatCropElements();
-    if (!elements.length) {
-      if (ticks === 1 || ticks % 4 === 0) {
-        log("GAT crop waiting for cards…", gid, "tick=", ticks);
-      }
-      return;
-    }
-    const scrollEl = elements[0];
-    try {
-      scrollEl.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
-    } catch (e) {
-      try { scrollEl.scrollIntoView(true); } catch (e2) { /* ignore */ }
-    }
-    inflight = true;
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (dead || _gatCropDone.has(gid)) {
-        inflight = false;
-        return;
-      }
-      const rect = gatCropTabRect(findGatCropElements());
-      if (!rect) {
-        inflight = false;
-        return;
-      }
-      try {
-        chrome.runtime.sendMessage({
-          type: "captureGatCrop",
-          gameId: gid,
-          gameStart: start,
-          rect,
-        }, (result) => {
-          inflight = false;
-          const err = chrome.runtime.lastError;
-          if (err) {
-            warn("GAT crop message error:", err.message || err);
-            return;
-          }
-          if (!result || !result.ok) {
-            warn("GAT crop capture failed:", result && result.error);
-            return;
-          }
-          _gatCropDone.add(gid);
-          stopGatCropWatch();
-          log("GAT crop posted:", gid, "skipped=", !!result.skipped);
-        });
-      } catch (e) {
-        inflight = false;
-        warn("GAT crop message failed:", e);
-      }
-    }));
-  };
-  attempt();
-  _gatCropTimer = setInterval(attempt, 500);
+  // Mark interest; do not scroll-loop here (that was hijacking the page).
+  log("GAT crop backup armed (background owns capture):", gid, gameStart || "");
 }
 
 function scrapeGatPage(reason, forcedGameId) {
@@ -1497,7 +1469,7 @@ function scrapeGatPage(reason, forcedGameId) {
             "updated=", result.updated, "postedStart=", !!result.postedStart);
           if (gameStart) {
             _gatLastKey = key;
-            armGatCropWatch(gameId, gameStart);
+            // Background ensureGatCrop (from applyGatScrape) takes the screenshot.
           }
         }
       }
@@ -1534,7 +1506,15 @@ function armGatPageWatch(forcedGameId) {
 }
 
 try {
-  const gatObserver = new MutationObserver(() => scrapeGatPage("GAT-page-dom"));
+  let _gatDomScrapeTimer = null;
+  const gatObserver = new MutationObserver(() => {
+    if (_gatDomScrapeTimer != null) return;
+    _gatDomScrapeTimer = setTimeout(() => {
+      _gatDomScrapeTimer = null;
+      if (!/\/gat\/view\//i.test(String(location.href || "")) && !readGatGameStartValue()) return;
+      scrapeGatPage("GAT-page-dom");
+    }, 700);
+  });
   const startGatObserver = () => {
     if (!document.documentElement) return;
     gatObserver.observe(document.documentElement, {
@@ -1546,46 +1526,42 @@ try {
   if (document.documentElement) startGatObserver();
   else document.addEventListener("DOMContentLoaded", startGatObserver, { once: true });
   window.addEventListener("hashchange", () => {
-    armGatPageWatch();
+    if (/\/gat\/view\//i.test(String(location.href || ""))) armGatPageWatch();
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && (
-      resolveGatGameId() || /\/gat\/view\//i.test(String(location.href || ""))
-      || readGatTestIdValue("game-start-value")
-      || readGatTestIdValue("game-id-value")
-    )) {
+    if (document.visibilityState === "visible" && /\/gat\/view\//i.test(String(location.href || ""))) {
       armGatPageWatch();
     }
   });
   try {
     chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (!message || !message.type) return;
-      if (message.type === "prepareGatCrop") {
-        const els = findGatCropElements();
-        if (els[0]) {
-          try {
-            els[0].scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
-          } catch (e) {
-            try { els[0].scrollIntoView(true); } catch (e2) { /* ignore */ }
-          }
-        }
-        sendResponse({ ok: true, found: els.length });
-        return true;
-      }
       if (message.type === "measureGatCrop") {
         const els = findGatCropElements();
-        if (els[0]) {
+        if (!els.length) {
+          sendResponse({ ok: false, found: 0 });
+          return true;
+        }
+        // Scroll only when TF-requested capture asks for it — never on casual browse.
+        if (message.allowScroll) {
           try {
-            els[0].scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
+            els[0].scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
           } catch (e) {
-            try { els[0].scrollIntoView(true); } catch (e2) { /* ignore */ }
+            try { els[0].scrollIntoView(false); } catch (e2) { /* ignore */ }
           }
         }
         const rect = gatCropTabRect(findGatCropElements());
-        sendResponse(rect ? { ok: true, rect, found: findGatCropElements().length } : { ok: false, found: 0 });
+        sendResponse(rect ? { ok: true, rect, found: els.length } : { ok: false, found: 0 });
+        return true;
+      }
+      if (message.type === "cropGatDataUrl") {
+        cropGatDataUrl(message.dataUrl, message.rect)
+          .then((pngBase64) => sendResponse({ ok: true, pngBase64 }))
+          .catch((err) => sendResponse({ ok: false, error: String(err && err.message || err) }));
         return true;
       }
       if (message.type === "armGatCrop") {
+        // Background ensureGatCrop owns capture now; keep as a light backup only.
         armGatCropWatch(message.gameId, message.gameStart);
         sendResponse({ ok: true });
         return true;
@@ -1600,8 +1576,10 @@ try {
   } catch (e) {
     /* ignore */
   }
-  // Always arm on backoffice pages — SPA may paint GAT after load.
-  armGatPageWatch();
+  // Only watch GAT view pages — never hijack the rest of backoffice.
+  if (/\/gat\/view\//i.test(String(location.href || ""))) {
+    armGatPageWatch();
+  }
 } catch (e) {
   warn("GAT page watch failed to start:", e);
 }

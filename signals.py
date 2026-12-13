@@ -949,10 +949,6 @@ class TicketDialog(Page):
         lay.addWidget(bold("Images"))
         self.images = ImagePicker(110, 80)
         lay.addWidget(self.images)
-        self.gat_crop_desktop_cb = QCheckBox("Also save GAT crop to Desktop")
-        self.gat_crop_desktop_cb.setChecked(bool(prefs.get("signal_gat_crop_save_desktop", False)))
-        self.gat_crop_desktop_cb.toggled.connect(self._on_gat_crop_desktop_toggle)
-        lay.addWidget(self.gat_crop_desktop_cb)
         lay.addSpacing(4)
         self.create_btn = button("Create Ticket", self.create_ticket, "big", 160, 36)
         lay.addWidget(self.create_btn, 0, Qt.AlignmentFlag.AlignLeft)
@@ -973,16 +969,6 @@ class TicketDialog(Page):
     def _on_downtime_toggle(self, enabled: bool) -> None:
         backend.save_signal_downtime_from_screenshots_preference(enabled)
         self.dt_fields.setEnabled(not enabled)
-
-    def _on_gat_crop_desktop_toggle(self, enabled: bool) -> None:
-        backend.save_signal_gat_crop_save_desktop_preference(enabled)
-        # If a crop is already attached and the user turns this on, copy it now.
-        if enabled:
-            game_id = self.game_id_entry.text().strip()
-            if game_id:
-                extension_bridge.copy_gat_crop_to_desktop(
-                    game_id, self.game_ts_entry.text().strip()
-                )
 
     def _issue_changed(self, *_args) -> None:
         issue = self.issue_combo.currentText()
@@ -1067,9 +1053,6 @@ class TicketDialog(Page):
         self.downtime_cb.setChecked(bool(prefs.get("signal_downtime_from_screenshots", False)))
         self.downtime_cb.blockSignals(False)
         self.dt_fields.setEnabled(not self.downtime_cb.isChecked())
-        self.gat_crop_desktop_cb.blockSignals(True)
-        self.gat_crop_desktop_cb.setChecked(bool(prefs.get("signal_gat_crop_save_desktop", False)))
-        self.gat_crop_desktop_cb.blockSignals(False)
         self._lookup_generation = getattr(self, "_lookup_generation", 0) + 1
         generation = self._lookup_generation
         self.create_btn.setEnabled(not self._busy)
@@ -1164,7 +1147,8 @@ class TicketDialog(Page):
             return False
         self.images.add_paths([str(path)])
         self._gat_crop_attached = game_id
-        if self.gat_crop_desktop_cb.isChecked():
+        prefs = backend.load_signals_preferences()
+        if prefs.get("signal_gat_crop_save_desktop"):
             extension_bridge.copy_gat_crop_to_desktop(
                 game_id, self.game_ts_entry.text().strip()
             )
