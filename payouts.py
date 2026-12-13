@@ -33,6 +33,7 @@ from PyQt6.QtWidgets import (
 )
 
 import backend  # noqa: E402
+import extension_bridge  # noqa: E402
 import refunds  # noqa: E402
 
 import util  # noqa: E402
@@ -609,10 +610,10 @@ class PayoutsPage(Page):
 
     # ---------------- extension signal ---------------- #
     def apply_extension_signal(self, signal: dict) -> None:
-        """Fill table + game ID from a TFA signal. Does NOT set game timestamp —
-        signal ``time`` is TAKE/created time, not game start (fill that from GAT/Excel).
+        """Fill table + game ID from a TFA signal.
 
-        Also opens the GAT page for that game so the timestamp can be copied.
+        Game timestamp comes from GAT ``game-start-value`` when the extension
+        has scraped it (``gameStart``). Otherwise open GAT so it can be copied.
         """
         if not signal:
             return
@@ -624,15 +625,20 @@ class PayoutsPage(Page):
             self.table_entry.setText(table)
         if game_id:
             self.game_id_entry.setText(game_id)
+        game_start = extension_bridge.format_payout_timestamp(signal) if signal.get("gameStart") else ""
+        if game_start and _is_valid_timestamp(game_start):
+            self.ts_entry.setText(game_start)
+            note = f"game start {game_start}"
+        else:
+            note = "enter game timestamp from GAT/Excel"
         short_id = f"{game_id[:8]}…" if game_id else "—"
         self.status_label.setText(
-            f"Status: Applied signal #{table or '—'} / {short_id} "
-            f"(enter game timestamp from GAT/Excel).")
+            f"Status: Applied signal #{table or '—'} / {short_id} ({note}).")
         self.update_action_buttons()
 
         gat_id = _signal_game_id(signal)
         sid = str(signal.get("id") or "")
-        if gat_id and not sid.startswith("sos-"):
+        if gat_id and not sid.startswith("sos-") and not (game_start and _is_valid_timestamp(game_start)):
             webbrowser.open(GAT_URL.format(id=gat_id))
 
     # ---------------- validation / buttons ---------------- #

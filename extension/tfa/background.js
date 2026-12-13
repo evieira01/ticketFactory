@@ -179,8 +179,8 @@ function upsertSignal(signal, updateOnly = false) {
         return { id, added: true };
       }
       const merged = { ...previous };
-      for (const field of ["number", "time", "gameId", "ticketId", "assigneeId", "name"]) {
-        if (signal[field] && (!previous[field] || (sameIdentity && field === "gameId"))) {
+      for (const field of ["number", "time", "gameId", "ticketId", "assigneeId", "name", "gameStart"]) {
+        if (signal[field] && (!previous[field] || (sameIdentity && (field === "gameId" || field === "gameStart")))) {
           merged[field] = signal[field];
         }
       }
@@ -383,7 +383,7 @@ async function writeSignalFile(signal, force = false) {
   if (isSignalExpired(signal)) return;
   const sid = String(signal.id);
   const state = await storageGet(["syncedSignalIds", "pendingRemovals", "signals"]);
-  const signalFields = ["name", "number", "time", "capturedAt", "gameId", "ticketId", "assigneeId"];
+  const signalFields = ["name", "number", "time", "capturedAt", "gameId", "ticketId", "assigneeId", "gameStart"];
   if (force && !(state.signals || []).some((item) => item && String(item.id) === sid &&
     signalFields.every((field) => String(item[field] || "") === String(signal[field] || "")))) return;
   const synced = new Set((state.syncedSignalIds || []).map(String));
@@ -403,6 +403,7 @@ async function writeSignalFile(signal, force = false) {
       gameId: signal.gameId || "",
       ticketId: signal.ticketId || "",
       assigneeId: signal.assigneeId || "",
+      gameStart: signal.gameStart || "",
     });
     await addSyncedId(sid);
   } finally {
@@ -549,7 +550,7 @@ function syncInboxFromStorageChange(oldList, newList) {
   for (const [id, signal] of nextById) {
     const previous = prevById.get(id);
     if (previous && (id.startsWith("sos-") || id.startsWith("extra-") || id.startsWith("sig-")) &&
-        ["name", "number", "time", "capturedAt", "gameId", "ticketId", "assigneeId"].some(
+        ["name", "number", "time", "capturedAt", "gameId", "ticketId", "assigneeId", "gameStart"].some(
           (field) => String(signal[field] || "") !== String(previous[field] || ""))) {
       // Retry after a concurrent initial write completes; pending removals still win.
       const syncUpdate = () => {

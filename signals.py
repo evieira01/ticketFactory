@@ -250,6 +250,8 @@ class SignalsPage(Page):
                 previous = next((s for s in self.signals if str(s.get("id")) == sid), None)
                 if previous and previous.get("gameId") and not signal.get("gameId"):
                     signal["gameId"] = previous["gameId"]
+                if previous and previous.get("gameStart") and not signal.get("gameStart"):
+                    signal["gameStart"] = previous["gameStart"]
                 self.signals[:] = [s for s in self.signals if str(s.get("id")) != sid]
                 self.signals.append(signal)
                 changed = True
@@ -494,15 +496,30 @@ class SignalsPage(Page):
             SosTicketDialog(sig, self).exec()
             return
         game_id = _signal_game_id(sig)
+        if (self.mode.value() or "GAT") == "Ticket":
+            logger.info("Signals Ticket mode → Signal Ticket (id=%s gameId=%s)",
+                        sig.get("id"), game_id or "(missing)")
+            self.open_ticket.emit(sig)
+            if game_id:
+                webbrowser.open(GAT_URL.format(id=game_id))
+            return
         if not game_id:
-            util.warning(self, "Signal", "This signal has no game ID, so its GAT or ticket cannot be opened.")
+            util.warning(self, "Signal", "This signal has no game ID, so its GAT cannot be opened.")
             return
         webbrowser.open(GAT_URL.format(id=game_id))
-        if (self.mode.value() or "GAT") == "Ticket":
-            logger.info("Signals Ticket mode → Signal Ticket + GAT (id=%s)", sig.get("id"))
-            self.open_ticket.emit(sig)
-            return
-        self.archive_one(sig)
+        # Give TFA a moment to scrape GAT game-start onto the signal before archive.
+        sid = str(sig.get("id") or "")
+
+        def _archive_when_ready(tries: int = 0) -> None:
+            current = next((s for s in self.signals if str(s.get("id")) == sid), None)
+            if current is None:
+                return
+            if current.get("gameStart") or tries >= 24:
+                self.archive_one(current)
+                return
+            QTimer.singleShot(500, lambda: _archive_when_ready(tries + 1))
+
+        _archive_when_ready()
 
     def open_archive_dialog(self) -> None:
         ArchiveDialog(self).exec()
@@ -830,6 +847,11 @@ class TicketDialog(Page):
         lay.addWidget(bold("Table name"))
         self.name_entry = self._ro_entry()
         lay.addWidget(self.name_entry)
+        lay.addSpacing(8)
+        lay.addWidget(bold("Game ID"))
+        self.game_id_entry = QLineEdit()
+        self.game_id_entry.setPlaceholderText("Enter game ID if missing from the signal")
+        lay.addWidget(self.game_id_entry)
         lay.addSpacing(10)
 
         # ---- downtime ----
@@ -964,6 +986,12 @@ class TicketDialog(Page):
         self.table_entry.setText(table_num or "—")
         self.name_entry.setText(table_name)
         self.game_type_entry.setText(game_type)
+        game_id = _signal_game_id(sig) if isinstance(sig, dict) else ""
+        self.game_id_entry.setText(game_id)
+        self.game_id_entry.setReadOnly(bool(game_id))
+        self.game_id_entry.setPlaceholderText(
+            "" if game_id else "Enter game ID if missing from the signal"
+        )
         if "roulette" in game_type.casefold():
             self.roulette_sel.show()
             self.roulette_sel.set_value("Lightning Roulette" if "lightning" in game_type.casefold()
@@ -1018,10 +1046,16 @@ class TicketDialog(Page):
             return
         sig = self._signal or {}
         table = str(sig.get("number") or "").strip()
-        game_id = _signal_game_id(sig)
-        if not table or not game_id:
-            util.error(self, "Ticket", "Signal is missing table number or game id.")
+        game_id = self.game_id_entry.text().strip() or _signal_game_id(sig)
+        if not table:
+            util.error(self, "Ticket", "Signal is missing table number.")
             return
+        if not game_id:
+            util.error(self, "Ticket", "Enter a game ID.")
+            self.game_id_entry.setFocus()
+            return
+        if self._signal is not None:
+            self._signal["gameId"] = game_id
 
         images = list(self.images.paths)
         if self.downtime_cb.isChecked():

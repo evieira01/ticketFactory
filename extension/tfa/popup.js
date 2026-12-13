@@ -315,8 +315,23 @@ function openSelectedGat() {
     `https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/${encodeURIComponent(gameId)}`,
     "_blank"
   );
-  // Match Ticket Factory: opening GAT archives the signal (remove syncs to TF archive).
-  removeSignal(sig.id);
+  // Wait briefly so the GAT tab can scrape game-start-value onto the signal
+  // before archive/remove. Fall back to archive after ~12s either way.
+  const signalId = String(sig.id);
+  let tries = 0;
+  const wait = setInterval(() => {
+    tries += 1;
+    browser.storage.local.get(["signals", "gameStarts"], (result) => {
+      const starts = result.gameStarts && typeof result.gameStarts === "object" ? result.gameStarts : {};
+      const list = Array.isArray(result.signals) ? result.signals : [];
+      const row = list.find((item) => item && String(item.id) === signalId);
+      const got = (row && row.gameStart) || starts[gameId];
+      if (got || tries >= 24) {
+        clearInterval(wait);
+        removeSignal(signalId);
+      }
+    });
+  }, 500);
 }
 
 function applyTheme(isDark) {

@@ -38,6 +38,27 @@ logger = logging.getLogger(__name__)
 _SIGNAL_RE = re.compile(r"^signal_(.+)\.json$", re.IGNORECASE)
 _REMOVE_RE = re.compile(r"^remove_(.+)\.json$", re.IGNORECASE)
 
+
+def _signal_record(data: dict, *, require_id: bool = True) -> Optional[dict]:
+    """Normalize a signal dict for inbox / active list / archive rows."""
+    if not isinstance(data, dict):
+        return None
+    sid = str(data.get("id") or "").strip()
+    if require_id and not sid:
+        return None
+    out = {
+        "id": sid,
+        "name": str(data.get("name") or "Unknown"),
+        "number": str(data["number"]) if data.get("number") not in (None, "") else None,
+        "time": str(data.get("time") or ""),
+        "capturedAt": str(data.get("capturedAt") or ""),
+        "gameId": str(data.get("gameId") or ""),
+        "ticketId": str(data.get("ticketId") or ""),
+        "assigneeId": str(data.get("assigneeId") or ""),
+        "gameStart": str(data.get("gameStart") or ""),
+    }
+    return out
+
 BRIDGE_HOST = "127.0.0.1"
 BRIDGE_PORT = 8765
 ARCHIVE_KEEP_DAYS = 3
@@ -236,20 +257,10 @@ def save_active_signals(signals: List[dict]) -> None:
     """Write the current Signals screen list so it restores on next launch."""
     clean: list[dict] = []
     for s in signals or []:
-        if not s or not s.get("id"):
+        row = _signal_record(s)
+        if row is None:
             continue
-        clean.append(
-            {
-                "id": str(s["id"]),
-                "name": str(s.get("name") or "Unknown"),
-                "number": s.get("number"),
-                "time": str(s.get("time") or ""),
-                "capturedAt": str(s.get("capturedAt") or ""),
-                "gameId": str(s.get("gameId") or ""),
-                "ticketId": s.get("ticketId"),
-                "assigneeId": s.get("assigneeId"),
-            }
-        )
+        clean.append(row)
     _write_json_file(active_signals_path(), {"signals": clean})
 
 
@@ -265,20 +276,19 @@ def load_active_signals() -> List[dict]:
         return []
     out: list[dict] = []
     for s in raw:
-        if not isinstance(s, dict) or not s.get("id") or is_sos_dismissed(str(s["id"])):
+        row = _signal_record(s)
+        if row is None or is_sos_dismissed(str(row["id"])):
             continue
-        out.append(
-            {
-                "id": str(s["id"]),
-                "name": str(s.get("name") or "Unknown"),
-                "number": str(s["number"]) if s.get("number") not in (None, "") else None,
-                "time": str(s.get("time") or ""),
-                "capturedAt": str(s.get("capturedAt") or ""),
-                **({"gameId": str(s["gameId"])} if s.get("gameId") else {}),
-                **({"ticketId": s["ticketId"]} if s.get("ticketId") else {}),
-                **({"assigneeId": s["assigneeId"]} if s.get("assigneeId") else {}),
-            }
-        )
+        # Keep optional empty fields out of the in-memory list for older callers.
+        if not row.get("gameId"):
+            row.pop("gameId", None)
+        if not row.get("ticketId"):
+            row.pop("ticketId", None)
+        if not row.get("assigneeId"):
+            row.pop("assigneeId", None)
+        if not row.get("gameStart"):
+            row.pop("gameStart", None)
+        out.append(row)
     return sort_signals(out)
 
 
@@ -307,20 +317,12 @@ def _write_json_file(path: Path, payload: dict) -> None:
 
 
 def write_signal_payload(data: dict) -> Optional[Path]:
-    sid = str((data or {}).get("id") or "").strip()
-    if not sid:
+    payload = _signal_record(data or {})
+    if payload is None:
         return None
-    payload = {
-        "id": sid,
-        "name": str(data.get("name") or "Unknown"),
-        "number": data.get("number"),
-        "time": str(data.get("time") or ""),
-        "capturedAt": str(data.get("capturedAt") or datetime.now().isoformat()),
-        "gameId": str(data.get("gameId") or ""),
-        "ticketId": str(data.get("ticketId") or ""),
-        "assigneeId": str(data.get("assigneeId") or ""),
-    }
-    path = inbox_dir() / f"signal_{sid}.json"
+    if not payload.get("capturedAt"):
+        payload["capturedAt"] = datetime.now().isoformat()
+    path = inbox_dir() / f"signal_{payload['id']}.json"
     _write_json_file(path, payload)
     logger.info("Inbox signal written: %s", path)
     return path
@@ -844,15 +846,16 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
                 except OSError:
                     _safe_unlink(path)
                 continue
-            signal = {
+            signal = _signal_record({**data, "id": sid}) or {
                 "id": sid,
-                "name": str(data.get("name") or "Unknown"),
-                "number": str(data["number"]) if data.get("number") not in (None, "") else None,
-                "time": str(data.get("time") or ""),
-                "capturedAt": str(data.get("capturedAt") or ""),
-                "gameId": str(data.get("gameId") or ""),
-                "ticketId": str(data.get("ticketId") or ""),
-                "assigneeId": str(data.get("assigneeId") or ""),
+                "name": "Unknown",
+                "number": None,
+                "time": "",
+                "capturedAt": "",
+                "gameId": "",
+                "ticketId": "",
+                "assigneeId": "",
+                "gameStart": "",
             }
             if signal_is_expired(signal):
                 logger.info(
@@ -897,10 +900,18 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
 
 
 def format_payout_timestamp(signal: dict) -> Optional[str]:
-    """Best-effort YYYY-MM-DD HH:MM:SS UTC for payouts fields."""
-    dt = parse_signal_time(signal.get("time"))
+    """Best-effort YYYY-MM-DD HH:MM:SS UTC for payouts fields.
+
+    Prefer GAT game start when the extension has scraped it.
+    """
+    raw_start = str((signal or {}).get("gameStart") or "").strip()
+    if raw_start and re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC", raw_start, re.I):
+        return re.sub(r"\s+", " ", raw_start)
+    dt = parse_signal_time((signal or {}).get("gameStart"))
     if dt is None:
-        dt = parse_signal_time(signal.get("capturedAt"))
+        dt = parse_signal_time((signal or {}).get("time"))
+    if dt is None:
+        dt = parse_signal_time((signal or {}).get("capturedAt"))
     if dt is None:
         return None
     if dt.tzinfo is not None:
@@ -1102,17 +1113,18 @@ def archive_signal(signal: dict) -> Optional[dict]:
 
     purge_archive()
     entries = [e for e in _read_archive_entries() if str(e.get("id")) != sid]
-    entry = {
+    entry = _signal_record({**signal, "id": sid}) or {
         "id": sid,
-        "name": str(signal.get("name") or "Unknown"),
-        "number": signal.get("number"),
-        "time": str(signal.get("time") or ""),
-        "capturedAt": str(signal.get("capturedAt") or ""),
-        "gameId": str(signal.get("gameId") or ""),
-        "ticketId": signal.get("ticketId"),
-        "assigneeId": signal.get("assigneeId"),
-        "archivedAt": datetime.now().isoformat(timespec="seconds"),
+        "name": "Unknown",
+        "number": None,
+        "time": "",
+        "capturedAt": "",
+        "gameId": "",
+        "ticketId": "",
+        "assigneeId": "",
+        "gameStart": "",
     }
+    entry["archivedAt"] = datetime.now().isoformat(timespec="seconds")
     entries.append(entry)
     _write_archive_entries(entries)
     logger.info(
@@ -1142,19 +1154,21 @@ def restore_from_archive(signal_id: str) -> Optional[dict]:
     if found is None:
         return None
     _write_archive_entries(kept)
-    restored = {
+    restored = _signal_record({**found, "id": sid}) or {
         "id": sid,
-        "name": str(found.get("name") or "Unknown"),
-        "number": str(found["number"]) if found.get("number") not in (None, "") else None,
-        "time": str(found.get("time") or ""),
-        "capturedAt": str(found.get("capturedAt") or ""),
+        "name": "Unknown",
+        "number": None,
+        "time": "",
+        "capturedAt": "",
     }
-    if found.get("gameId"):
-        restored["gameId"] = str(found["gameId"])
-    if found.get("ticketId"):
-        restored["ticketId"] = found["ticketId"]
-    if found.get("assigneeId"):
-        restored["assigneeId"] = found["assigneeId"]
+    if not restored.get("gameId"):
+        restored.pop("gameId", None)
+    if not restored.get("ticketId"):
+        restored.pop("ticketId", None)
+    if not restored.get("assigneeId"):
+        restored.pop("assigneeId", None)
+    if not restored.get("gameStart"):
+        restored.pop("gameStart", None)
     logger.info("Signal restored from archive: id=%s", sid)
     return restored
 

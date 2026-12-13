@@ -568,6 +568,37 @@ function fillSavedGameId(ticketId, gameId, source) {
   return true;
 }
 
+/** Remember GAT game-start by game id (survives archive races). */
+function rememberGameStart(gameId, gameStart) {
+  const game = String(gameId || "").trim();
+  const start = String(gameStart || "").trim();
+  if (!game || !start) return;
+  safeStorageGet(["gameStarts"], (result) => {
+    const prev = result.gameStarts && typeof result.gameStarts === "object" ? result.gameStarts : {};
+    if (String(prev[game] || "") === start) return;
+    safeStorageSet({ gameStarts: { ...prev, [game]: start } });
+  });
+}
+
+/** Write GAT game-start onto a saved signal that matches this game id. */
+function fillSavedGameStart(gameId, gameStart, source) {
+  const game = String(gameId || "").trim();
+  const start = String(gameStart || "").trim();
+  if (!game || !start) return false;
+  rememberGameStart(game, start);
+  let wrote = false;
+  for (const [id, existing] of savedSignalRecords.entries()) {
+    if (!existing || String(existing.gameId || "") !== game) continue;
+    if (String(existing.gameStart || "") === start) continue;
+    const next = { ...existing, gameStart: start };
+    savedSignalRecords.set(String(id), next);
+    log("Filled gameStart via", source + ":", next.id, start);
+    saveSignal(next, source);
+    wrote = true;
+  }
+  return wrote;
+}
+
 function cardRootForTake(armed) {
   if (!armed) return null;
   if (armed.signalDiv && armed.signalDiv.isConnected) return armed.signalDiv;
@@ -1190,6 +1221,103 @@ if (window === window.top) {
     if (document.visibilityState === "visible") flushPendingToBridge();
   });
   setTimeout(flushPendingToBridge, 800);
+}
+
+/* ---- GAT game id + game start (data-testid=game-id-value / game-start-value) ---- */
+
+function gatGameIdFromLocation() {
+  const href = String(location.href || "");
+  const match = href.match(/\/gat\/view\/([a-f0-9]{16,64})/i);
+  return match ? match[1] : "";
+}
+
+function readGatGameIdValue() {
+  const el = document.querySelector('[data-testid="game-id-value"]');
+  const text = String((el && el.textContent) || "").replace(/\s+/g, " ").trim();
+  if (!/^[a-f0-9]{16,64}$/i.test(text)) return "";
+  return text.toLowerCase();
+}
+
+function resolveGatGameId() {
+  return readGatGameIdValue() || gatGameIdFromLocation();
+}
+
+function readGatGameStartValue() {
+  const el = document.querySelector('[data-testid="game-start-value"]');
+  const text = String((el && el.textContent) || "").replace(/\s+/g, " ").trim();
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC$/i.test(text)) return "";
+  return text;
+}
+
+/** If exactly one saved signal is missing gameId, attach this GAT id to it. */
+function fillMissingGameIdFromGat(gameId, source) {
+  const game = String(gameId || "").trim();
+  if (!game) return false;
+  if ([...savedSignalRecords.values()].some((s) => s && String(s.gameId || "") === game)) {
+    return false;
+  }
+  const missing = [...savedSignalRecords.values()].filter((s) => s && s.id && !String(s.gameId || "").trim());
+  if (missing.length !== 1) return false;
+  const existing = missing[0];
+  const next = { ...existing, gameId: game };
+  savedSignalRecords.set(String(existing.id), next);
+  log("Filled missing gameId via", source + ":", next.id, game);
+  saveSignal(next, source);
+  return true;
+}
+
+let _gatWatchTimer = null;
+let _gatLastKey = "";
+
+function scrapeGatPage(reason) {
+  if (dead) return;
+  const gameId = resolveGatGameId();
+  if (!gameId) return;
+  const src = reason || "GAT-page";
+  fillMissingGameIdFromGat(gameId, src + "-game-id");
+  const gameStart = readGatGameStartValue();
+  const key = `${gameId}|${gameStart || ""}`;
+  if (key === _gatLastKey) return;
+  if (gameStart) {
+    fillSavedGameStart(gameId, gameStart, src + "-game-start");
+    _gatLastKey = key;
+  } else if (readGatGameIdValue() || gatGameIdFromLocation()) {
+    // Keep polling until game-start appears; remember we at least saw the id.
+    _gatLastKey = `${gameId}|`;
+  }
+}
+
+function armGatPageWatch() {
+  if (dead) return;
+  scrapeGatPage("GAT-page");
+  if (_gatWatchTimer != null) clearInterval(_gatWatchTimer);
+  let ticks = 0;
+  _gatWatchTimer = setInterval(() => {
+    ticks += 1;
+    scrapeGatPage("GAT-page-poll");
+    // Stop once game-start is stored for this GAT id (key is "id|2026-… UTC").
+    if (ticks >= 30 || /^[a-f0-9]+\|.+/i.test(_gatLastKey)) {
+      clearInterval(_gatWatchTimer);
+      _gatWatchTimer = null;
+    }
+  }, 1000);
+}
+
+try {
+  const gatObserver = new MutationObserver(() => scrapeGatPage("GAT-page-dom"));
+  const startGatObserver = () => {
+    if (!document.documentElement) return;
+    gatObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  };
+  if (document.documentElement) startGatObserver();
+  else document.addEventListener("DOMContentLoaded", startGatObserver, { once: true });
+  window.addEventListener("hashchange", () => {
+    _gatLastKey = "";
+    armGatPageWatch();
+  });
+  armGatPageWatch();
+} catch (e) {
+  warn("GAT page watch failed to start:", e);
 }
 
 log("TAKE listeners + MutationObserver ready");
