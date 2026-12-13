@@ -1364,13 +1364,32 @@ function elementToTabRect(el) {
   };
 }
 
+/** Top GAT block: game id / start time / table, etc. */
+function findGatGeneralCard() {
+  return document.querySelector('[data-testid="game-general-info"]')
+    || document.querySelector('[data-testid="gat-general-info"]')
+    || document.querySelector('[data-testid="game-tech-info"]')
+    || document.querySelector(".bo-gat-general-info__wrapper");
+}
+
 /**
- * Measure both GAT cards separately. Crop stitches them — no parent/union guessing.
+ * Status + result block (RESOLVED / multipliers / dice, etc.).
+ * Angular uses mat-card.bo-game-result-mat-card; some UIs use game-details-info.
+ */
+function findGatResultCard() {
+  return document.querySelector("mat-card.bo-game-result-mat-card")
+    || document.querySelector(".bo-game-result-mat-card")
+    || document.querySelector('[data-testid="game-details-info"]')
+    || document.querySelector("mat-card.bo-game-result-mat-card .bo-flex-column.bo-gap-12px");
+}
+
+/**
+ * Measure general + result cards separately. Crop stitches them vertically.
  */
 function measureGatCropParts() {
-  const generalEl = document.querySelector('[data-testid="game-general-info"]');
-  const detailsEl = document.querySelector('[data-testid="game-details-info"]');
-  if (generalEl && detailsEl) {
+  const generalEl = findGatGeneralCard();
+  const detailsEl = findGatResultCard();
+  if (generalEl && detailsEl && generalEl !== detailsEl) {
     const general = elementToTabRect(generalEl);
     const details = elementToTabRect(detailsEl);
     if (!general || !details) return null;
@@ -1384,45 +1403,32 @@ function measureGatCropParts() {
       both: true,
     };
   }
-  // Older GAT layouts — single block.
-  const fallback = document.querySelector('[data-testid="game-tech-info"]')
-    || document.querySelector('[data-testid="gat-general-info"]')
-    || document.querySelector(".bo-gat-general-info__wrapper");
-  if (!fallback) return null;
-  const one = elementToTabRect(fallback);
-  if (!one) return null;
-  return { general: one, details: null, vw: one.vw, vh: one.vh, dpr: one.dpr, both: false };
+  // Wait for the result card when general is already painted.
+  if (generalEl && !detailsEl) return null;
+  if (!generalEl && detailsEl) {
+    const one = elementToTabRect(detailsEl);
+    if (!one) return null;
+    return { general: one, details: null, vw: one.vw, vh: one.vh, dpr: one.dpr, both: false };
+  }
+  return null;
 }
 
 function findGatCropElements() {
-  const parts = measureGatCropParts();
-  if (!parts) return [];
-  if (parts.both) {
-    return [
-      document.querySelector('[data-testid="game-general-info"]'),
-      document.querySelector('[data-testid="game-details-info"]'),
-    ].filter(Boolean);
-  }
-  const fallback = document.querySelector('[data-testid="game-tech-info"]')
-    || document.querySelector('[data-testid="gat-general-info"]')
-    || document.querySelector(".bo-gat-general-info__wrapper");
-  return fallback ? [fallback] : [];
+  return [findGatGeneralCard(), findGatResultCard()].filter(Boolean);
 }
 
-/** Scroll so both general + details cards sit inside this frame's viewport. */
+/** Scroll so both general + result cards sit inside this frame's viewport. */
 function ensureGatCropCardsVisible() {
-  const general = document.querySelector('[data-testid="game-general-info"]');
-  const details = document.querySelector('[data-testid="game-details-info"]');
-  if (!general || !details) return false;
-  try {
-    general.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
-  } catch (e) {
-    try { general.scrollIntoView(false); } catch (e2) { /* ignore */ }
-  }
-  try {
-    details.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
-  } catch (e) {
-    try { details.scrollIntoView(false); } catch (e2) { /* ignore */ }
+  const general = findGatGeneralCard();
+  const details = findGatResultCard();
+  if (!general && !details) return false;
+  for (const el of [general, details]) {
+    if (!el) continue;
+    try {
+      el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    } catch (e) {
+      try { el.scrollIntoView(false); } catch (e2) { /* ignore */ }
+    }
   }
   return true;
 }
@@ -1603,12 +1609,18 @@ try {
         const finish = () => {
           const parts = measureGatCropParts();
           if (!parts || !parts.general) {
-            sendResponse({ ok: false, found: 0, both: false });
+            sendResponse({
+              ok: false,
+              found: findGatCropElements().length,
+              both: false,
+              hasGeneral: Boolean(findGatGeneralCard()),
+              hasResult: Boolean(findGatResultCard()),
+            });
             return;
           }
-          // Prefer waiting for both modern cards; fallback layout is ok with one.
-          if (!parts.both && document.querySelector('[data-testid="game-general-info"]')) {
-            sendResponse({ ok: false, found: 1, both: false });
+          // Need both general + result card when the result card exists on this GAT.
+          if (!parts.both) {
+            sendResponse({ ok: false, found: 1, both: false, hasResult: Boolean(findGatResultCard()) });
             return;
           }
           // Union rect kept for logging / legacy; stitch uses parts.
