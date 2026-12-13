@@ -1314,6 +1314,123 @@ function fillMissingGameIdFromGat(gameId, source) {
 
 let _gatWatchTimer = null;
 let _gatLastKey = "";
+const _gatCropQueued = new Set();
+
+/** Ticket crop targets: general info + details (status/result) — nothing above/below. */
+function findGatCropElements() {
+  const general = document.querySelector('[data-testid="game-general-info"]');
+  const details = document.querySelector('[data-testid="game-details-info"]');
+  const nodes = [general, details].filter(Boolean);
+  if (nodes.length) return nodes;
+  // Older GAT layouts
+  const fallback = document.querySelector('[data-testid="game-tech-info"]')
+    || document.querySelector('[data-testid="gat-general-info"]')
+    || document.querySelector(".bo-gat-general-info__wrapper");
+  return fallback ? [fallback] : [];
+}
+
+/** Map an element rect into the top tab viewport (same-origin iframe offsets). */
+function elementToTabRect(el) {
+  if (!el || !el.getBoundingClientRect) return null;
+  const r = el.getBoundingClientRect();
+  if (!(r.width > 2 && r.height > 2)) return null;
+  let left = r.left;
+  let top = r.top;
+  let win = window;
+  let reachedTop = true;
+  while (win !== win.top) {
+    const frame = win.frameElement;
+    if (!frame) {
+      reachedTop = false;
+      break;
+    }
+    const fr = frame.getBoundingClientRect();
+    left += fr.left;
+    top += fr.top;
+    win = win.parent;
+  }
+  return {
+    left,
+    top,
+    right: left + r.width,
+    bottom: top + r.height,
+    reachedTop,
+  };
+}
+
+/**
+ * Union CSS-pixel rect of the crop targets in the *tab* viewport.
+ * Zoom/DPI applied later via devicePixelRatio — never hard-coded sizes.
+ */
+function gatCropTabRect(elements) {
+  const boxes = (elements || []).map(elementToTabRect).filter(Boolean);
+  if (!boxes.length) return null;
+  let left = Math.min(...boxes.map((b) => b.left));
+  let top = Math.min(...boxes.map((b) => b.top));
+  let right = Math.max(...boxes.map((b) => b.right));
+  let bottom = Math.max(...boxes.map((b) => b.bottom));
+  const pad = 8;
+  left -= pad;
+  top -= pad;
+  right += pad;
+  bottom += pad;
+  return {
+    x: left,
+    y: top,
+    width: Math.max(1, right - left),
+    height: Math.max(1, bottom - top),
+    dpr: Number(window.devicePixelRatio) || 1,
+    reachedTop: boxes.every((b) => b.reachedTop),
+    vw: Number(window.top?.innerWidth || window.innerWidth) || 0,
+    vh: Number(window.top?.innerHeight || window.innerHeight) || 0,
+  };
+}
+
+function queueGatCrop(gameId, gameStart) {
+  const gid = String(gameId || "").trim().toLowerCase();
+  if (!gid || _gatCropQueued.has(gid) || dead || !extensionAlive()) return;
+  const elements = findGatCropElements();
+  if (!elements.length) return;
+  _gatCropQueued.add(gid);
+  // Pin the top card near the top of the view so both cards stay on-screen together.
+  const scrollEl = elements[0];
+  try {
+    scrollEl.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
+  } catch (e) {
+    try { scrollEl.scrollIntoView(true); } catch (e2) { /* ignore */ }
+  }
+  const send = () => {
+    if (dead) return;
+    // Re-query after scroll — layout may have moved.
+    const rect = gatCropTabRect(findGatCropElements());
+    if (!rect) {
+      _gatCropQueued.delete(gid);
+      return;
+    }
+    try {
+      chrome.runtime.sendMessage({
+        type: "captureGatCrop",
+        gameId: gid,
+        gameStart: String(gameStart || "").trim(),
+        rect,
+      }, (result) => {
+        void chrome.runtime.lastError;
+        if (!result || !result.ok) {
+          // Allow one retry on the next scrape tick if capture failed.
+          _gatCropQueued.delete(gid);
+          warn("GAT crop capture failed:", result && result.error);
+        } else {
+          log("GAT crop queued:", gid, "posted=", !!result.posted);
+        }
+      });
+    } catch (e) {
+      _gatCropQueued.delete(gid);
+      warn("GAT crop message failed:", e);
+    }
+  };
+  // Two frames so layout/scroll settle before captureVisibleTab.
+  requestAnimationFrame(() => requestAnimationFrame(send));
+}
 
 function scrapeGatPage(reason, forcedGameId) {
   if (dead || !extensionAlive()) return;
@@ -1340,7 +1457,10 @@ function scrapeGatPage(reason, forcedGameId) {
         if (result && result.ok) {
           log("GAT scrape applied:", src, gameId, gameStart || "(no start yet)",
             "updated=", result.updated, "postedStart=", !!result.postedStart);
-          if (gameStart) _gatLastKey = key;
+          if (gameStart) {
+            _gatLastKey = key;
+            queueGatCrop(gameId, gameStart);
+          }
         }
       }
     );

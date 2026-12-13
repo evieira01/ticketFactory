@@ -337,6 +337,69 @@ function postBridge(path, payload) {
   });
 }
 
+const gatCropPosted = new Set();
+
+function clamp(n, lo, hi) {
+  return Math.min(hi, Math.max(lo, n));
+}
+
+/** Crop captureVisibleTab using DOM CSS rect × devicePixelRatio (zoom-safe). */
+async function cropVisibleTabPng(windowId, rect) {
+  const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: "png" });
+  const blob = await (await fetch(dataUrl)).blob();
+  const bitmap = await createImageBitmap(blob);
+  const dpr = Number(rect && rect.dpr) || 1;
+  const imgW = bitmap.width;
+  const imgH = bitmap.height;
+  // Prefer measured viewport×dpr when available; else fall back to bitmap size.
+  const cssW = Number(rect && rect.vw) || 0;
+  const cssH = Number(rect && rect.vh) || 0;
+  const scaleX = cssW > 0 ? imgW / cssW : dpr;
+  const scaleY = cssH > 0 ? imgH / cssH : dpr;
+  let x = Math.floor(Number(rect.x) * scaleX);
+  let y = Math.floor(Number(rect.y) * scaleY);
+  let w = Math.ceil(Number(rect.width) * scaleX);
+  let h = Math.ceil(Number(rect.height) * scaleY);
+  x = clamp(x, 0, Math.max(0, imgW - 1));
+  y = clamp(y, 0, Math.max(0, imgH - 1));
+  w = clamp(w, 1, imgW - x);
+  h = clamp(h, 1, imgH - y);
+  const canvas = new OffscreenCanvas(w, h);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("no canvas context");
+  ctx.drawImage(bitmap, x, y, w, h, 0, 0, w, h);
+  bitmap.close();
+  const out = await canvas.convertToBlob({ type: "image/png" });
+  const buffer = await out.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function captureAndPostGatCrop(tab, gameId, gameStart, rect) {
+  const gid = String(gameId || "").trim().toLowerCase();
+  if (!gid || !tab || tab.id == null || !rect) {
+    return { ok: false, error: "missing tab/rect" };
+  }
+  if (gatCropPosted.has(gid)) return { ok: true, posted: false, skipped: true };
+  if (!tab.active) {
+    await chrome.tabs.update(tab.id, { active: true });
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  const pngBase64 = await cropVisibleTabPng(tab.windowId, rect);
+  await postBridge("/gat-crop", {
+    gameId: gid,
+    gameStart: String(gameStart || "").trim(),
+    pngBase64,
+  });
+  gatCropPosted.add(gid);
+  return { ok: true, posted: true };
+}
+
 async function ensureOffscreen() {
   try {
     if (chrome.offscreen && chrome.offscreen.hasDocument) {
@@ -640,7 +703,7 @@ browser.storage.local.get(["signals"], (result) => {
   updateBadge();
 });
 
-browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || !message.type) return;
 
   // Offscreen-only / status chatter — ignore in the service worker
@@ -748,6 +811,17 @@ browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       }
       sendResponse({ ok: true, tabId: tabId || null });
     });
+    return true;
+  }
+
+  if (message.type === "captureGatCrop") {
+    const tab = sender && sender.tab;
+    const gameId = String(message.gameId || "").trim();
+    const gameStart = String(message.gameStart || "").trim();
+    const rect = message.rect;
+    captureAndPostGatCrop(tab, gameId, gameStart, rect)
+      .then((result) => sendResponse(result))
+      .catch((err) => sendResponse({ ok: false, error: String(err && err.message || err) }));
     return true;
   }
 

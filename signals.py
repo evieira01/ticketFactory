@@ -880,6 +880,7 @@ class TicketDialog(Page):
 
         # ---- downtime ----
         self._game_ts_watch_gen = 0
+        self._gat_crop_attached = ""
         self.downtime_cb = QCheckBox("Downtime from screenshots")
         self.downtime_cb.setChecked(bool(prefs.get("signal_downtime_from_screenshots", False)))
         self.downtime_cb.toggled.connect(self._on_downtime_toggle)
@@ -948,6 +949,10 @@ class TicketDialog(Page):
         lay.addWidget(bold("Images"))
         self.images = ImagePicker(110, 80)
         lay.addWidget(self.images)
+        self.gat_crop_desktop_cb = QCheckBox("Also save GAT crop to Desktop")
+        self.gat_crop_desktop_cb.setChecked(bool(prefs.get("signal_gat_crop_save_desktop", False)))
+        self.gat_crop_desktop_cb.toggled.connect(self._on_gat_crop_desktop_toggle)
+        lay.addWidget(self.gat_crop_desktop_cb)
         lay.addSpacing(4)
         self.create_btn = button("Create Ticket", self.create_ticket, "big", 160, 36)
         lay.addWidget(self.create_btn, 0, Qt.AlignmentFlag.AlignLeft)
@@ -968,6 +973,16 @@ class TicketDialog(Page):
     def _on_downtime_toggle(self, enabled: bool) -> None:
         backend.save_signal_downtime_from_screenshots_preference(enabled)
         self.dt_fields.setEnabled(not enabled)
+
+    def _on_gat_crop_desktop_toggle(self, enabled: bool) -> None:
+        backend.save_signal_gat_crop_save_desktop_preference(enabled)
+        # If a crop is already attached and the user turns this on, copy it now.
+        if enabled:
+            game_id = self.game_id_entry.text().strip()
+            if game_id:
+                extension_bridge.copy_gat_crop_to_desktop(
+                    game_id, self.game_ts_entry.text().strip()
+                )
 
     def _issue_changed(self, *_args) -> None:
         issue = self.issue_combo.currentText()
@@ -1027,8 +1042,11 @@ class TicketDialog(Page):
             "Waiting for GAT scrape…" if (game_id and not game_ts) else "YYYY-MM-DD HH:MM:SS UTC"
         )
         self._game_ts_watch_gen += 1
+        self._gat_crop_attached = ""
         if game_id and not game_ts:
             self._arm_game_ts_watch(self._game_ts_watch_gen)
+        if game_id:
+            self._arm_gat_crop_watch(self._game_ts_watch_gen)
         if "roulette" in game_type.casefold():
             self.roulette_sel.show()
             self.roulette_sel.set_value("Lightning Roulette" if "lightning" in game_type.casefold()
@@ -1049,6 +1067,9 @@ class TicketDialog(Page):
         self.downtime_cb.setChecked(bool(prefs.get("signal_downtime_from_screenshots", False)))
         self.downtime_cb.blockSignals(False)
         self.dt_fields.setEnabled(not self.downtime_cb.isChecked())
+        self.gat_crop_desktop_cb.blockSignals(True)
+        self.gat_crop_desktop_cb.setChecked(bool(prefs.get("signal_gat_crop_save_desktop", False)))
+        self.gat_crop_desktop_cb.blockSignals(False)
         self._lookup_generation = getattr(self, "_lookup_generation", 0) + 1
         generation = self._lookup_generation
         self.create_btn.setEnabled(not self._busy)
@@ -1130,6 +1151,35 @@ class TicketDialog(Page):
             )
             return
         QTimer.singleShot(400, lambda: self._arm_game_ts_watch(generation, tries + 1))
+
+    def _try_attach_gat_crop(self) -> bool:
+        """Auto-attach the DOM-cropped GAT tech card when TFA has posted it."""
+        game_id = self.game_id_entry.text().strip()
+        if not game_id:
+            return False
+        if self._gat_crop_attached.casefold() == game_id.casefold():
+            return True
+        path = extension_bridge.lookup_gat_crop(game_id)
+        if path is None:
+            return False
+        self.images.add_paths([str(path)])
+        self._gat_crop_attached = game_id
+        if self.gat_crop_desktop_cb.isChecked():
+            extension_bridge.copy_gat_crop_to_desktop(
+                game_id, self.game_ts_entry.text().strip()
+            )
+        logger.info("Auto-attached GAT crop for gameId=%s path=%s", game_id, path)
+        return True
+
+    def _arm_gat_crop_watch(self, generation: int, tries: int = 0) -> None:
+        """Poll ~12s for the GAT tech-info crop after the ticket page opens."""
+        if generation != self._game_ts_watch_gen:
+            return
+        if self._try_attach_gat_crop():
+            return
+        if tries >= 30:
+            return
+        QTimer.singleShot(400, lambda: self._arm_gat_crop_watch(generation, tries + 1))
 
     # ---------------- create ---------------- #
     def create_ticket(self) -> None:

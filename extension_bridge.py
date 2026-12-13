@@ -428,6 +428,100 @@ def lookup_game_start(game_id: str) -> Optional[str]:
     return start or None
 
 
+def gat_crops_dir() -> Path:
+    target = inbox_dir() / "gat_crops"
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def desktop_dir() -> Path:
+    home = Path.home()
+    for candidate in (home / "Desktop", home / "OneDrive" / "Desktop"):
+        if candidate.is_dir():
+            return candidate
+    return home / "Desktop"
+
+
+def _gat_crop_basename(game_id: str, game_start: str = "") -> str:
+    gid = re.sub(r"[^a-f0-9]", "", str(game_id or "").lower())[:16] or "unknown"
+    start = _normalize_game_start(game_start)
+    if start:
+        # Matches util.TIME_IN_NAME_RE so downtime-from-screenshots can parse it.
+        stamp = start.replace(" UTC", "").strip().replace(":", "-").replace(" ", "_")
+        return f"GAT_{stamp}_{gid}.png"
+    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    return f"GAT_{stamp}_{gid}.png"
+
+
+def write_gat_crop_payload(data: dict) -> Optional[Path]:
+    """Decode a PNG crop from TFA and store under inbox/gat_crops/."""
+    game_id = str((data or {}).get("gameId") or "").strip()
+    raw_b64 = str((data or {}).get("pngBase64") or "").strip()
+    if not game_id or not raw_b64:
+        return None
+    if "," in raw_b64 and raw_b64.lower().startswith("data:"):
+        raw_b64 = raw_b64.split(",", 1)[1]
+    try:
+        png = base64.b64decode(raw_b64, validate=False)
+    except Exception:  # noqa: BLE001
+        logger.warning("GAT crop decode failed for gameId=%s", game_id)
+        return None
+    if len(png) < 32 or png[:8] != b"\x89PNG\r\n\x1a\n":
+        logger.warning("GAT crop is not a PNG for gameId=%s", game_id)
+        return None
+    game_start = _normalize_game_start((data or {}).get("gameStart"))
+    name = _gat_crop_basename(game_id, game_start)
+    path = gat_crops_dir() / name
+    # Stable alias so the ticket form can find the latest crop by gameId.
+    alias = gat_crops_dir() / f"{game_id.lower()}.png"
+    meta = {
+        "gameId": game_id,
+        "gameStart": game_start,
+        "path": str(path),
+        "alias": str(alias),
+        "savedAt": datetime.now().isoformat(timespec="seconds"),
+    }
+    with _inbox_io_lock:
+        path.write_bytes(png)
+        alias.write_bytes(png)
+    _write_json_file(gat_crops_dir() / f"{game_id.lower()}.json", meta)
+    logger.info("GAT crop saved: gameId=%s path=%s bytes=%s", game_id, path, len(png))
+    return path
+
+
+def lookup_gat_crop(game_id: str) -> Optional[Path]:
+    """Return the latest GAT crop path for a gameId, if present."""
+    gid = str(game_id or "").strip().lower()
+    if not gid:
+        return None
+    alias = gat_crops_dir() / f"{gid}.png"
+    if alias.is_file() and alias.stat().st_size > 32:
+        return alias
+    meta = _read_json(gat_crops_dir() / f"{gid}.json") or {}
+    path = Path(str(meta.get("path") or ""))
+    if path.is_file() and path.stat().st_size > 32:
+        return path
+    return None
+
+
+def copy_gat_crop_to_desktop(game_id: str, game_start: str = "") -> Optional[Path]:
+    """Copy the stored GAT crop onto the Desktop (optional ticket preference)."""
+    src = lookup_gat_crop(game_id)
+    if src is None:
+        return None
+    dest_dir = desktop_dir()
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    name = _gat_crop_basename(game_id, game_start or "")
+    dest = dest_dir / name
+    try:
+        shutil.copy2(src, dest)
+    except OSError as e:
+        logger.warning("Could not copy GAT crop to Desktop: %s", e)
+        return None
+    logger.info("GAT crop copied to Desktop: %s", dest)
+    return dest
+
+
 class _BridgeHandler(BaseHTTPRequestHandler):
     # Quiet by default — health/removals are legacy; WS is preferred
     def log_message(self, fmt: str, *args) -> None:
@@ -641,6 +735,15 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                 self._send(400, {"ok": False, "error": "missing gameId/gameStart"})
                 return
             self._send(200, {"ok": True, "gameStart": start})
+            return
+
+        if path == "/gat-crop":
+            _mark_extension_seen()
+            written = write_gat_crop_payload(data or {})
+            if not written:
+                self._send(400, {"ok": False, "error": "missing/invalid gameId or png"})
+                return
+            self._send(200, {"ok": True, "path": str(written)})
             return
 
         if path == "/remove":
