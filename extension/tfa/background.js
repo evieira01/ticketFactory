@@ -372,12 +372,32 @@ async function cropVisibleTabPng(windowId, rect) {
   const out = await canvas.convertToBlob({ type: "image/png" });
   const buffer = await out.arrayBuffer();
   const bytes = new Uint8Array(buffer);
+  // Small chunks — large spreads blow the call stack on big captures.
   let binary = "";
-  const chunk = 0x8000;
+  const chunk = 0x2000;
   for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+function pokeTabFrames(tabId, payload) {
+  if (tabId == null || !payload) return;
+  const send = (frameId) => {
+    const opts = frameId == null ? undefined : { frameId };
+    chrome.tabs.sendMessage(tabId, payload, opts, () => {
+      void chrome.runtime.lastError;
+    });
+  };
+  send(undefined);
+  if (chrome.webNavigation && chrome.webNavigation.getAllFrames) {
+    chrome.webNavigation.getAllFrames({ tabId }, (frames) => {
+      void chrome.runtime.lastError;
+      for (const frame of frames || []) {
+        if (frame && frame.frameId != null) send(frame.frameId);
+      }
+    });
+  }
 }
 
 async function captureAndPostGatCrop(tab, gameId, gameStart, rect) {
@@ -386,18 +406,29 @@ async function captureAndPostGatCrop(tab, gameId, gameStart, rect) {
     return { ok: false, error: "missing tab/rect" };
   }
   if (gatCropPosted.has(gid)) return { ok: true, posted: false, skipped: true };
-  if (!tab.active) {
-    await chrome.tabs.update(tab.id, { active: true });
-    await new Promise((r) => setTimeout(r, 120));
+  try {
+    if (!tab.active) {
+      await chrome.tabs.update(tab.id, { active: true });
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    // Focus the window so captureVisibleTab is allowed / accurate.
+    if (tab.windowId != null) {
+      try { await chrome.windows.update(tab.windowId, { focused: true }); } catch (e) { /* ignore */ }
+    }
+    const pngBase64 = await cropVisibleTabPng(tab.windowId, rect);
+    await postBridge("/gat-crop", {
+      gameId: gid,
+      gameStart: String(gameStart || "").trim(),
+      pngBase64,
+    });
+    gatCropPosted.add(gid);
+    console.log("[TFA] GAT crop posted:", gid, "bytes≈", Math.floor((pngBase64.length * 3) / 4));
+    return { ok: true, posted: true };
+  } catch (err) {
+    const msg = String((err && err.message) || err || "capture failed");
+    console.warn("[TFA] GAT crop failed:", gid, msg);
+    return { ok: false, error: msg };
   }
-  const pngBase64 = await cropVisibleTabPng(tab.windowId, rect);
-  await postBridge("/gat-crop", {
-    gameId: gid,
-    gameStart: String(gameStart || "").trim(),
-    pngBase64,
-  });
-  gatCropPosted.add(gid);
-  return { ok: true, posted: true };
 }
 
 async function ensureOffscreen() {
@@ -877,6 +908,15 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
           postedStart = await postGameStart(gameId, gameStart);
         } catch (e) {
           console.warn("[TFA] /game-start failed:", gameId, e);
+        }
+        // Ask every frame to crop — cards may live in a different frame than Start Time.
+        const tabId = sender && sender.tab && sender.tab.id;
+        if (tabId != null) {
+          pokeTabFrames(tabId, {
+            type: "armGatCrop",
+            gameId,
+            gameStart,
+          });
         }
       }
       for (const signal of touched) {

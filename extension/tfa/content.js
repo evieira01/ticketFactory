@@ -1314,7 +1314,8 @@ function fillMissingGameIdFromGat(gameId, source) {
 
 let _gatWatchTimer = null;
 let _gatLastKey = "";
-const _gatCropQueued = new Set();
+let _gatCropTimer = null;
+const _gatCropDone = new Set();
 
 /** Ticket crop targets: general info + details (status/result) — nothing above/below. */
 function findGatCropElements() {
@@ -1386,50 +1387,87 @@ function gatCropTabRect(elements) {
   };
 }
 
-function queueGatCrop(gameId, gameStart) {
-  const gid = String(gameId || "").trim().toLowerCase();
-  if (!gid || _gatCropQueued.has(gid) || dead || !extensionAlive()) return;
-  const elements = findGatCropElements();
-  if (!elements.length) return;
-  _gatCropQueued.add(gid);
-  // Pin the top card near the top of the view so both cards stay on-screen together.
-  const scrollEl = elements[0];
-  try {
-    scrollEl.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
-  } catch (e) {
-    try { scrollEl.scrollIntoView(true); } catch (e2) { /* ignore */ }
+function stopGatCropWatch() {
+  if (_gatCropTimer != null) {
+    clearInterval(_gatCropTimer);
+    _gatCropTimer = null;
   }
-  const send = () => {
-    if (dead) return;
-    // Re-query after scroll — layout may have moved.
-    const rect = gatCropTabRect(findGatCropElements());
-    if (!rect) {
-      _gatCropQueued.delete(gid);
+}
+
+/** Keep trying until both cards exist and capture posts (scrape alone is not enough). */
+function armGatCropWatch(gameId, gameStart) {
+  const gid = String(gameId || "").trim().toLowerCase();
+  const start = String(gameStart || "").trim();
+  if (!gid || dead || !extensionAlive()) return;
+  if (_gatCropDone.has(gid)) return;
+  stopGatCropWatch();
+  let ticks = 0;
+  let inflight = false;
+  const attempt = () => {
+    if (dead || _gatCropDone.has(gid)) {
+      stopGatCropWatch();
       return;
     }
-    try {
-      chrome.runtime.sendMessage({
-        type: "captureGatCrop",
-        gameId: gid,
-        gameStart: String(gameStart || "").trim(),
-        rect,
-      }, (result) => {
-        void chrome.runtime.lastError;
-        if (!result || !result.ok) {
-          // Allow one retry on the next scrape tick if capture failed.
-          _gatCropQueued.delete(gid);
-          warn("GAT crop capture failed:", result && result.error);
-        } else {
-          log("GAT crop queued:", gid, "posted=", !!result.posted);
-        }
-      });
-    } catch (e) {
-      _gatCropQueued.delete(gid);
-      warn("GAT crop message failed:", e);
+    ticks += 1;
+    if (ticks > 30) { // ~15s
+      stopGatCropWatch();
+      warn("GAT crop gave up — cards not found or capture failed:", gid);
+      return;
     }
+    if (inflight) return;
+    const elements = findGatCropElements();
+    if (!elements.length) {
+      if (ticks === 1 || ticks % 4 === 0) {
+        log("GAT crop waiting for cards…", gid, "tick=", ticks);
+      }
+      return;
+    }
+    const scrollEl = elements[0];
+    try {
+      scrollEl.scrollIntoView({ block: "start", inline: "nearest", behavior: "instant" });
+    } catch (e) {
+      try { scrollEl.scrollIntoView(true); } catch (e2) { /* ignore */ }
+    }
+    inflight = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (dead || _gatCropDone.has(gid)) {
+        inflight = false;
+        return;
+      }
+      const rect = gatCropTabRect(findGatCropElements());
+      if (!rect) {
+        inflight = false;
+        return;
+      }
+      try {
+        chrome.runtime.sendMessage({
+          type: "captureGatCrop",
+          gameId: gid,
+          gameStart: start,
+          rect,
+        }, (result) => {
+          inflight = false;
+          const err = chrome.runtime.lastError;
+          if (err) {
+            warn("GAT crop message error:", err.message || err);
+            return;
+          }
+          if (!result || !result.ok) {
+            warn("GAT crop capture failed:", result && result.error);
+            return;
+          }
+          _gatCropDone.add(gid);
+          stopGatCropWatch();
+          log("GAT crop posted:", gid, "skipped=", !!result.skipped);
+        });
+      } catch (e) {
+        inflight = false;
+        warn("GAT crop message failed:", e);
+      }
+    }));
   };
-  // Two frames so layout/scroll settle before captureVisibleTab.
-  requestAnimationFrame(() => requestAnimationFrame(send));
+  attempt();
+  _gatCropTimer = setInterval(attempt, 500);
 }
 
 function scrapeGatPage(reason, forcedGameId) {
@@ -1459,7 +1497,7 @@ function scrapeGatPage(reason, forcedGameId) {
             "updated=", result.updated, "postedStart=", !!result.postedStart);
           if (gameStart) {
             _gatLastKey = key;
-            queueGatCrop(gameId, gameStart);
+            armGatCropWatch(gameId, gameStart);
           }
         }
       }
@@ -1521,7 +1559,12 @@ try {
   });
   try {
     chrome.runtime.onMessage.addListener((message) => {
-      if (!message || message.type !== "scrapeGatNow") return;
+      if (!message || !message.type) return;
+      if (message.type === "armGatCrop") {
+        armGatCropWatch(message.gameId, message.gameStart);
+        return;
+      }
+      if (message.type !== "scrapeGatNow") return;
       const forcedId = String(message.gameId || "").trim();
       armGatPageWatch(forcedId);
       scrapeGatPage("GAT-scrape-now", forcedId);
