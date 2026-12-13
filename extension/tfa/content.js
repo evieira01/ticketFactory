@@ -1289,18 +1289,27 @@ function scrapeGatPage(reason) {
 
 function armGatPageWatch() {
   if (dead) return;
-  scrapeGatPage("GAT-page");
-  if (_gatWatchTimer != null) clearInterval(_gatWatchTimer);
-  let ticks = 0;
-  _gatWatchTimer = setInterval(() => {
-    ticks += 1;
-    scrapeGatPage("GAT-page-poll");
-    // Stop once game-start is stored for this GAT id (key is "id|2026-… UTC").
-    if (ticks >= 30 || /^[a-f0-9]+\|.+/i.test(_gatLastKey)) {
-      clearInterval(_gatWatchTimer);
-      _gatWatchTimer = null;
-    }
-  }, 1000);
+  _gatLastKey = "";
+  if (_gatWatchTimer != null) {
+    clearInterval(_gatWatchTimer);
+    _gatWatchTimer = null;
+  }
+  // Wait for Angular GAT to render, then scrape every 500ms.
+  const startPolling = () => {
+    if (dead) return;
+    scrapeGatPage("GAT-page-ready");
+    let ticks = 0;
+    _gatWatchTimer = setInterval(() => {
+      ticks += 1;
+      scrapeGatPage("GAT-page-poll");
+      // Stop once game-start is stored for this GAT id (key is "id|2026-… UTC").
+      if (ticks >= 20 || /^[a-f0-9]+\|.+/i.test(_gatLastKey)) {
+        clearInterval(_gatWatchTimer);
+        _gatWatchTimer = null;
+      }
+    }, 500);
+  };
+  setTimeout(startPolling, 1000);
 }
 
 try {
@@ -1312,10 +1321,17 @@ try {
   if (document.documentElement) startGatObserver();
   else document.addEventListener("DOMContentLoaded", startGatObserver, { once: true });
   window.addEventListener("hashchange", () => {
-    _gatLastKey = "";
     armGatPageWatch();
   });
-  armGatPageWatch();
+  // Also re-arm when the tab becomes visible (opened from Ticket Factory click).
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && resolveGatGameId()) {
+      armGatPageWatch();
+    }
+  });
+  if (resolveGatGameId() || /\/gat\/view\//i.test(String(location.href || ""))) {
+    armGatPageWatch();
+  }
 } catch (e) {
   warn("GAT page watch failed to start:", e);
 }

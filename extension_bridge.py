@@ -900,18 +900,11 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
 
 
 def format_payout_timestamp(signal: dict) -> Optional[str]:
-    """Best-effort YYYY-MM-DD HH:MM:SS UTC for payouts fields.
-
-    Prefer GAT game start when the extension has scraped it.
-    """
+    """GAT game start only (YYYY-MM-DD HH:MM:SS UTC). Never signal created time."""
     raw_start = str((signal or {}).get("gameStart") or "").strip()
     if raw_start and re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC", raw_start, re.I):
         return re.sub(r"\s+", " ", raw_start)
     dt = parse_signal_time((signal or {}).get("gameStart"))
-    if dt is None:
-        dt = parse_signal_time((signal or {}).get("time"))
-    if dt is None:
-        dt = parse_signal_time((signal or {}).get("capturedAt"))
     if dt is None:
         return None
     if dt.tzinfo is not None:

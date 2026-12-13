@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import sys
 import webbrowser
 from pathlib import Path
@@ -851,9 +852,15 @@ class TicketDialog(Page):
         self.game_id_entry = QLineEdit()
         self.game_id_entry.setPlaceholderText("Enter game ID if missing from the signal")
         lay.addWidget(self.game_id_entry)
+        lay.addSpacing(8)
+        lay.addWidget(bold("Game Timestamp"))
+        self.game_ts_entry = QLineEdit()
+        self.game_ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
+        lay.addWidget(self.game_ts_entry)
         lay.addSpacing(10)
 
         # ---- downtime ----
+        self._game_ts_watch_gen = 0
         self.downtime_cb = QCheckBox("Downtime from screenshots")
         self.downtime_cb.setChecked(bool(prefs.get("signal_downtime_from_screenshots", False)))
         self.downtime_cb.toggled.connect(self._on_downtime_toggle)
@@ -991,6 +998,18 @@ class TicketDialog(Page):
         self.game_id_entry.setPlaceholderText(
             "" if game_id else "Enter game ID if missing from the signal"
         )
+        game_ts = ""
+        if isinstance(sig, dict):
+            game_ts = extension_bridge.format_payout_timestamp(
+                {"gameStart": sig.get("gameStart")}
+            ) if sig.get("gameStart") else ""
+        self.game_ts_entry.setText(game_ts)
+        self.game_ts_entry.setPlaceholderText(
+            "Waiting for GAT scrape…" if (game_id and not game_ts) else "YYYY-MM-DD HH:MM:SS UTC"
+        )
+        self._game_ts_watch_gen += 1
+        if game_id and not game_ts:
+            self._arm_game_ts_watch(self._game_ts_watch_gen)
         if "roulette" in game_type.casefold():
             self.roulette_sel.show()
             self.roulette_sel.set_value("Lightning Roulette" if "lightning" in game_type.casefold()
@@ -1036,6 +1055,56 @@ class TicketDialog(Page):
                 self._apply_issue_types()
                 util.error(self, "Table lookup", f"Could not look up table {table_num}: {exc}")
             run_job(lambda: backend._lookup_table(table_num), complete, failed)
+
+    def _arm_game_ts_watch(self, generation: int, tries: int = 0) -> None:
+        """Poll inbox ~5s for GAT game-start after the ticket page opens."""
+        if generation != self._game_ts_watch_gen:
+            return
+        if self.game_ts_entry.text().strip():
+            return
+        sid = str((self._signal or {}).get("id") or "")
+        game_id = self.game_id_entry.text().strip()
+        found = ""
+        try:
+            result = extension_bridge.poll_inbox({sid} if sid else set())
+            for signal in result.get("added") or []:
+                if sid and str(signal.get("id") or "") != sid:
+                    continue
+                if game_id and str(signal.get("gameId") or "").strip() not in ("", game_id):
+                    continue
+                ts = extension_bridge.format_payout_timestamp(signal) if signal.get("gameStart") else ""
+                if ts:
+                    found = ts
+                    if self._signal is not None:
+                        self._signal["gameStart"] = signal.get("gameStart")
+                        if signal.get("gameId"):
+                            self._signal["gameId"] = signal.get("gameId")
+                            if not self.game_id_entry.text().strip():
+                                self.game_id_entry.setText(str(signal.get("gameId")))
+                                self.game_id_entry.setReadOnly(True)
+                    break
+            if not found and sid:
+                for signal in extension_bridge.load_active_signals():
+                    if str(signal.get("id") or "") != sid:
+                        continue
+                    ts = extension_bridge.format_payout_timestamp(signal) if signal.get("gameStart") else ""
+                    if ts:
+                        found = ts
+                        if self._signal is not None:
+                            self._signal["gameStart"] = signal.get("gameStart")
+                    break
+        except Exception:  # noqa: BLE001
+            logger.debug("Game timestamp watch poll failed", exc_info=True)
+        if found:
+            self.game_ts_entry.setText(found)
+            self.game_ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
+            return
+        if tries >= 12:  # ~5s at 400ms
+            self.game_ts_entry.setPlaceholderText(
+                "Enter game timestamp (YYYY-MM-DD HH:MM:SS UTC)"
+            )
+            return
+        QTimer.singleShot(400, lambda: self._arm_game_ts_watch(generation, tries + 1))
 
     # ---------------- create ---------------- #
     def create_ticket(self) -> None:
@@ -1102,7 +1171,19 @@ class TicketDialog(Page):
             description = "Game resumed as the ball was still in the tube."
             typed_description = ""
 
-        timestamp = extension_bridge.format_payout_timestamp(sig) or str(sig.get("time") or "")
+        timestamp = self.game_ts_entry.text().strip()
+        if not timestamp:
+            timestamp = extension_bridge.format_payout_timestamp(sig) or ""
+        if not timestamp:
+            util.error(self, "Ticket", "Enter the game timestamp from GAT (YYYY-MM-DD HH:MM:SS UTC).")
+            self.game_ts_entry.setFocus()
+            return
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC", timestamp, re.I):
+            util.error(self, "Ticket", "Game timestamp must look like YYYY-MM-DD HH:MM:SS UTC.")
+            self.game_ts_entry.setFocus()
+            return
+        if self._signal is not None:
+            self._signal["gameStart"] = timestamp
         logger.info("Signal ticket create: table=%s game_type=%s game_id=%s issue=%s downtime=%s",
                     table, game_type, game_id, issue_label, include_dt)
 

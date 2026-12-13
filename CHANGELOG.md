@@ -33,7 +33,7 @@ The Chrome extension popup is the list of TAKEs from backoffice, before and afte
 - **Clear all** asks you to confirm, then removes every signal from the extension, including hidden ones. They are not sent.
 - Signals older than 3 days are removed from the extension too, so an old TAKE cannot come back into Ticket Factory.
 - Double-click a row to open it in GAT. That also archives it in Ticket Factory, including SOS signals.
-- When a GAT page is open, the extension reads **game id** (`game-id-value`) and **game start** (`game-start-value`). If a signal is missing its game id and it is the only one waiting, that id is filled in. Game start is stored for payouts and tickets.
+- When you open GAT, the extension waits for the page to load, then reads **game id** and **game start**. The ticket form shows **Game Timestamp** and fills it from that scrape; if nothing arrives in about 5 seconds you can type it yourself.
 - If the game id is not on the card at the moment you press TAKE, the extension keeps looking and fills it in when it appears.
 - The popup can be switched between Light and Dark.
 
