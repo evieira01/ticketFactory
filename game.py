@@ -320,6 +320,8 @@ class GamePage(Page):
 
     # ---------------- GAT scrape / crop ---------------- #
     def _on_images_changed(self) -> None:
+        if not self.images.paths:
+            return
         detected = _game_id_from_images(self.images.paths)
         if detected:
             current = self.game_id_entry.text().strip()
@@ -537,16 +539,17 @@ class GamePage(Page):
             "game_ts": game_ts,
         }
 
-        # Form is free for the next ticket right away
+        # Form is free for the next ticket right away.
+        # Clear game id before images — otherwise images.clear() re-attaches GAT_{id}.
         self._game_ts_watch_gen += 1
         self._gat_crop_attached = ""
         self._gat_opened_for = ""
-        self.issue.setCurrentIndex(0)
-        self.zones.reset()
-        self.images.clear()
         self.game_id_entry.setText("")
         self.game_ts_entry.setText("")
         self.game_ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
+        self.issue.setCurrentIndex(0)
+        self.zones.reset()
+        self.images.clear()
         self.start_edit.setText("")
         self.end_edit.setText("")
 
