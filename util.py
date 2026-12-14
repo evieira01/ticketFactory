@@ -1292,6 +1292,43 @@ DISPOSAL_BOX_ISSUES = (
 )
 
 
+class CardsColorToggle(QFrame):
+    """Blue / Red cards toggle — selected side uses that color (not the app accent)."""
+
+    changed = pyqtSignal(str)
+
+    def __init__(self, current: str = "Blue", parent=None):
+        super().__init__(parent)
+        self.setObjectName("cardsColorToggle")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(3, 3, 3, 3)
+        row.setSpacing(2)
+        self._buttons: dict[str, QPushButton] = {}
+        for name, obj in (("Blue", "cardsBlue"), ("Red", "cardsRed")):
+            b = QPushButton(name)
+            b.setObjectName(obj)
+            b.setCheckable(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            group.addButton(b)
+            row.addWidget(b)
+            self._buttons[name] = b
+            b.clicked.connect(lambda _c=False, val=name: self.changed.emit(val))
+        self.set_value(current if current in self._buttons else "Blue")
+
+    def value(self) -> str:
+        for v, b in self._buttons.items():
+            if b.isChecked():
+                return v
+        return "Blue"
+
+    def set_value(self, value: str) -> None:
+        if value in self._buttons:
+            self._buttons[value].setChecked(True)
+
+
 class ScalableBlackjackExtras(QWidget):
     """Blue/Red toggle + trap-door / disposal options for Scalable Blackjack."""
 
@@ -1305,7 +1342,7 @@ class ScalableBlackjackExtras(QWidget):
         lay.setSpacing(4)
 
         lay.addWidget(QLabel("Cards"))
-        self.color_sel = SegmentedButton(["Blue", "Red"], "Blue")
+        self.color_sel = CardsColorToggle("Blue")
         lay.addWidget(self.color_sel, 0, Qt.AlignmentFlag.AlignLeft)
 
         self._trap_block = QWidget()

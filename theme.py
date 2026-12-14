@@ -179,6 +179,19 @@ QPushButton#segBtn:checked, QPushButton#segBtnLarge:checked {{
     background-color: {ACCENT}; color: {ACCENT_TEXT};
 }}
 
+/* Scalable BJ Cards Blue / Red — color matches the side, not the app accent */
+QFrame#cardsColorToggle {{
+    background-color: #4a4a4a; border: none; border-radius: 6px;
+}}
+QPushButton#cardsBlue, QPushButton#cardsRed {{
+    background-color: transparent; border: none; border-radius: 5px;
+    padding: 4px 14px; font-size: 13px; font-weight: 600; color: {TEXT};
+}}
+QPushButton#cardsBlue:hover {{ background-color: rgba(47, 111, 237, 0.25); }}
+QPushButton#cardsRed:hover {{ background-color: rgba(198, 40, 40, 0.25); }}
+QPushButton#cardsBlue:checked {{ background-color: #2f6fed; color: #ffffff; }}
+QPushButton#cardsRed:checked {{ background-color: #c62828; color: #ffffff; }}
+
 /* ---------- inputs ---------- */
 QLineEdit, QPlainTextEdit, QTextEdit {{
     background-color: {ENTRY_BG}; border: 2px solid {ENTRY_BORDER}; border-radius: 6px;
