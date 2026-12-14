@@ -105,10 +105,11 @@ def _build_blackjack_card_code(rank: str, suit: str, deck: str) -> str:
 
 
 def _build_baccarat_card_code(rank: str, suit: str, deck: str):
-    if rank in ("J", "Q", "K"):
-        return None
+    """Baccarat/TC/DT cardId: rank code + suit/deck letter (e.g. 1A, 0k, JA, Qb)."""
     letter = _BACCARAT_LETTER_TABLE.get(deck, {}).get(suit)
-    return f"{_blackjack_rank_code(rank)}{letter}" if letter else None
+    if not letter:
+        return None
+    return f"{_blackjack_rank_code(rank)}{letter}"
 
 
 def _is_baccarat_style(game_type: str) -> bool:
@@ -439,10 +440,7 @@ class KibanaPage(Page):
             else:
                 bacc_card_id = _build_baccarat_card_code(rank, suit, deck)
                 if bacc_card_id is None:
-                    if rank in ("J", "Q", "K"):
-                        util.error(self, "Kibana", "Please select a valid Baccarat/TC/DT rank (A, 2–10).")
-                    else:
-                        util.error(self, "Kibana", "Could not build Baccarat/TC/DT card ID from selection.")
+                    util.error(self, "Kibana", "Could not build Baccarat/TC/DT card ID from selection.")
                     return
 
         search_by = self.search_by.value()
