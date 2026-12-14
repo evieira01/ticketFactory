@@ -26,7 +26,6 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMenu,
-    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -307,15 +306,15 @@ def center_on(widget: QWidget, parent: Optional[QWidget] = None) -> None:
 
 # ------------------ message boxes ------------------ #
 def info(parent, title: str, text: str) -> None:
-    QMessageBox.information(parent or _main_window, title, text)
+    ask(parent, title, text, [("OK", True, "secondary")])
 
 
 def warning(parent, title: str, text: str) -> None:
-    QMessageBox.warning(parent or _main_window, title, text)
+    ask(parent, title, text, [("OK", True, "secondary")])
 
 
 def error(parent, title: str, text: str) -> None:
-    QMessageBox.critical(parent or _main_window, title, text)
+    ask(parent, title, text, [("OK", True, "secondary")])
 
 
 def _choice_width(caption: str) -> int:
