@@ -71,6 +71,9 @@ _http_thread: Optional[threading.Thread] = None
 _extension_removal_queue: List[str] = []
 _removal_lock = threading.Lock()
 _inbox_io_lock = threading.Lock()
+# Payloads accepted over HTTP/WS that must reach Signals even if the inbox
+# file is deleted/locked before the next poll (AV / OneDrive / race).
+_pending_signal_payloads: List[dict] = []
 _ws_clients: Set[Any] = set()
 _ws_lock = threading.Lock()
 # Offscreen probes /health then opens /ws; keep a short grace so reconnect flaps
@@ -350,6 +353,13 @@ def write_signal_payload(data: dict) -> Optional[Path]:
         payload["capturedAt"] = datetime.now().isoformat()
     path = inbox_dir() / f"signal_{payload['id']}.json"
     _write_json_file(path, payload)
+    with _inbox_io_lock:
+        # Replace any earlier pending row for the same id (enrichment re-POST).
+        sid = str(payload["id"])
+        _pending_signal_payloads[:] = [
+            row for row in _pending_signal_payloads if str(row.get("id") or "") != sid
+        ]
+        _pending_signal_payloads.append(dict(payload))
     logger.info("Inbox signal written: %s", path)
     return path
 
@@ -363,6 +373,10 @@ def write_remove_payload(signal_id: str) -> Optional[Path]:
         path,
         {"id": sid, "action": "remove", "removedAt": datetime.now().isoformat()},
     )
+    with _inbox_io_lock:
+        _pending_signal_payloads[:] = [
+            row for row in _pending_signal_payloads if str(row.get("id") or "") != sid
+        ]
     logger.info("Inbox remove written: %s", path)
     return path
 
@@ -391,15 +405,37 @@ def write_game_start_payload(data: dict) -> Optional[str]:
     if not game_id or not start:
         return None
     path = game_starts_path()
-    existing = _read_json(path) or {}
-    starts = existing.get("starts") if isinstance(existing.get("starts"), dict) else {}
-    if not isinstance(starts, dict):
-        starts = {}
-    starts = {str(k): str(v) for k, v in starts.items() if k and v}
-    starts[game_id] = start
-    # Also keep a lowercase key so lookups are case-insensitive.
-    starts[game_id.lower()] = start
-    _write_json_file(path, {"starts": starts})
+    # Read+write under the inbox lock so polls/lookups don't hit Permission denied
+    # while another thread is replacing game_starts.json (seen in production logs).
+    with _inbox_io_lock:
+        existing = _read_json(path) or {}
+        starts = existing.get("starts") if isinstance(existing.get("starts"), dict) else {}
+        if not isinstance(starts, dict):
+            starts = {}
+        starts = {str(k): str(v) for k, v in starts.items() if k and v}
+        starts[game_id] = start
+        starts[game_id.lower()] = start
+        body = json.dumps({"starts": starts}, indent=2) + "\n"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        last_err: Optional[Exception] = None
+        for attempt in range(6):
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+            try:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(body)
+                os.replace(str(tmp), str(path))
+                last_err = None
+                break
+            except OSError as e:
+                last_err = e
+                try:
+                    if tmp.exists():
+                        tmp.unlink()
+                except OSError:
+                    pass
+                time.sleep(0.05 * (attempt + 1))
+        if last_err is not None:
+            raise last_err
     # Patch active list so Ticket / Signals can pick it up without a re-POST.
     try:
         active = load_active_signals()
@@ -425,7 +461,8 @@ def lookup_game_start(game_id: str) -> Optional[str]:
     gid = str(game_id or "").strip()
     if not gid:
         return None
-    data = _read_json(game_starts_path()) or {}
+    with _inbox_io_lock:
+        data = _read_json(game_starts_path()) or {}
     starts = data.get("starts") if isinstance(data.get("starts"), dict) else {}
     if not isinstance(starts, dict):
         return None
@@ -1040,9 +1077,23 @@ def dismiss_sos(signal_id: str) -> None:
         _write_json_file(_dismissed_sos_path(), {"ids": ids + [sid]})
 
 
+def _move_signal_to_processed(path: Path) -> None:
+    dest = processed_dir() / path.name
+    try:
+        if dest.exists():
+            dest.unlink()
+        shutil.move(str(path), str(dest))
+    except OSError as e:
+        logger.warning("Could not move %s to processed: %s", path, e)
+        try:
+            _safe_unlink(path)
+        except OSError:
+            pass
+
+
 def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
     """
-    Process inbox files.
+    Process pending bridge payloads + inbox files.
     Returns {
       "added": [signal dicts],
       "removed_ids": [str],
@@ -1055,6 +1106,12 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
         added: list[dict] = []
         removed_ids: list[str] = []
         expired_ids: list[str] = []
+        # One archive read per poll — is_archived used to re-read the whole file per id.
+        archived_ids = {
+            str(e.get("id") or "").strip()
+            for e in _read_archive_entries()
+            if str(e.get("id") or "").strip()
+        }
 
         for path in sorted(root.glob("remove_*.json")):
             m = _REMOVE_RE.match(path.name)
@@ -1070,53 +1127,29 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
             else:
                 _safe_unlink(path)
 
-        for path in sorted(root.glob("signal_*.json")):
-            # Skip our own temp files
-            if ".tmp" in path.name:
-                continue
-            m = _SIGNAL_RE.match(path.name)
-            data = _read_json(path)
-            if not data:
-                # Leave file for next poll — may be mid-write; only drop empty stubs
-                try:
-                    if path.is_file() and path.stat().st_size == 0:
-                        _safe_unlink(path)
-                except OSError:
-                    pass
-                continue
-            sid = str(data.get("id") or (m.group(1) if m else "")).strip()
+        def _accept(data: dict, *, path: Optional[Path] = None) -> None:
+            sid = str(data.get("id") or "").strip()
             if not sid:
-                _safe_unlink(path)
-                continue
-            # The SOS X is a local deletion, including across extension restarts.
+                if path is not None:
+                    _safe_unlink(path)
+                return
             if is_sos_dismissed(sid):
-                _safe_unlink(path)
-                continue
-            # Tombstone wins for this poll cycle only
+                if path is not None:
+                    _safe_unlink(path)
+                return
             if sid in removed_ids:
                 logger.debug("Inbox signal skipped (removed this poll): %s", sid)
-                dest = processed_dir() / path.name
-                try:
-                    if dest.exists():
-                        dest.unlink()
-                    shutil.move(str(path), str(dest))
-                except OSError:
-                    _safe_unlink(path)
-                continue
-            # Clear/archive race: TFA may re-POST an id we just archived — don't revive it
-            if is_archived(sid):
+                if path is not None:
+                    _move_signal_to_processed(path)
+                return
+            if sid in archived_ids:
                 logger.info(
                     "Inbox signal skipped (archived — Clear/sync race): id=%s",
                     sid,
                 )
-                dest = processed_dir() / path.name
-                try:
-                    if dest.exists():
-                        dest.unlink()
-                    shutil.move(str(path), str(dest))
-                except OSError:
-                    _safe_unlink(path)
-                continue
+                if path is not None:
+                    _move_signal_to_processed(path)
+                return
             signal = _signal_record({**data, "id": sid}) or {
                 "id": sid,
                 "name": "Unknown",
@@ -1136,20 +1169,21 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
                     signal.get("capturedAt"),
                 )
                 expired_ids.append(sid)
-                _safe_unlink(path)
-                continue
-            # Always upsert — never drop a written signal just because id was already known
-            # (known-skip previously caused re-broadcasts to vanish after Clear/restore races)
+                if path is not None:
+                    _safe_unlink(path)
+                return
             already = sid in known
+            # Prefer richer pending/file payload over a weaker earlier row this poll.
+            added[:] = [row for row in added if str(row.get("id") or "") != sid]
             added.append(signal)
             known.add(sid)
-            dest = processed_dir() / path.name
-            try:
-                if dest.exists():
-                    dest.unlink()
-                shutil.move(str(path), str(dest))
-            except OSError as e:
-                logger.warning("Could not move %s to processed: %s", path, e)
+            if path is not None:
+                _move_signal_to_processed(path)
+            else:
+                # Pending-only ingest: still clear any leftover inbox file.
+                leftover = root / f"signal_{sid}.json"
+                if leftover.is_file():
+                    _move_signal_to_processed(leftover)
             if already:
                 logger.info(
                     "Extension signal refreshed: table=%s id=%s name=%s time=%s",
@@ -1166,6 +1200,38 @@ def poll_inbox(known_ids: Optional[Set[str]] = None) -> Dict[str, Any]:
                     signal.get("name"),
                     signal.get("time"),
                 )
+
+        # Memory queue first — survives inbox files that vanish before glob (AV/OneDrive).
+        pending = list(_pending_signal_payloads)
+        _pending_signal_payloads.clear()
+        accepted_pending: Set[str] = set()
+        for payload in pending:
+            sid = str((payload or {}).get("id") or "").strip()
+            if not sid:
+                continue
+            _accept(payload, path=None)
+            accepted_pending.add(sid)
+
+        for path in sorted(root.glob("signal_*.json")):
+            # Skip our own temp files
+            if ".tmp" in path.name:
+                continue
+            m = _SIGNAL_RE.match(path.name)
+            data = _read_json(path)
+            if not data:
+                # Leave file for next poll — may be mid-write; only drop empty stubs
+                try:
+                    if path.is_file() and path.stat().st_size == 0:
+                        _safe_unlink(path)
+                except OSError:
+                    pass
+                continue
+            sid = str(data.get("id") or (m.group(1) if m else "")).strip()
+            if sid and sid in accepted_pending:
+                # Already ingested from the pending queue this cycle.
+                _move_signal_to_processed(path)
+                continue
+            _accept(data if data else {}, path=path)
 
         return {"added": added, "removed_ids": removed_ids, "expired_ids": expired_ids}
 

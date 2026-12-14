@@ -52,6 +52,11 @@ BALL_GAME_ISSUE_TYPES = [
 
 BLACKJACK_ISSUE_TYPES = ["Card change/Shuffle issues (Cards Blue)"]
 
+SCALABLE_BLACKJACK_ISSUE_TYPES = [
+    "Trap door issue",
+    "Disposal box issue",
+]
+
 STANDARD_ROULETTE_ISSUE_TYPES = [
     "Wheel does not respond",
     "Winning number not captured",
@@ -97,8 +102,14 @@ def is_pachinko(game_type: str) -> bool:
     return "pachinko" in gt or "crazy" in gt
 
 
+def is_scalable_blackjack(game_type: str) -> bool:
+    return "scalableblackjack" in _norm(game_type)
+
+
 def is_blackjack(game_type: str) -> bool:
-    return "blackjack" in _norm(game_type)
+    """Classic blackjack tables — excludes Scalable Blackjack."""
+    gt = _norm(game_type)
+    return "blackjack" in gt and "scalableblackjack" not in gt
 
 
 def history_bucket(game_type: Optional[str]) -> str:
@@ -109,6 +120,8 @@ def history_bucket(game_type: Optional[str]) -> str:
     gt = _norm(raw)
     if not gt or gt in _PLACEHOLDER_GAME_TYPES or (gt.startswith("(") and gt.endswith(")")):
         return "other"
+    if is_scalable_blackjack(raw):
+        return "scalable_blackjack"
     if is_blackjack(raw):
         return "blackjack"
     if is_pachinko(raw):
@@ -136,6 +149,8 @@ def choices(game_type: str, roulette_variant: Optional[str] = None) -> list[str]
         return ["(unknown game type)"]
     if "bacbo" in gt:
         return list(BACBO_ISSUE_TYPES)
+    if is_scalable_blackjack(game_type):
+        return list(SCALABLE_BLACKJACK_ISSUE_TYPES)
     if is_blackjack(game_type):
         return list(BLACKJACK_ISSUE_TYPES)
     if "balloonrace" in gt or "megaball" in gt:
@@ -164,6 +179,12 @@ def sensor_description(issue: str, top: int, bottom: int) -> Optional[str]:
 
 def jira_issue_type(game_type: str, label: str, *, undo_balls: bool = True):
     """Map (game type, label) to the backend ``issue_type`` value, or None if not supported."""
+    if is_scalable_blackjack(game_type):
+        if label == "Trap door issue":
+            return "sbj_trap_door"
+        if label == "Disposal box issue":
+            return "sbj_disposal_box"
+        return None
     if is_blackjack(game_type):
         return "blackjack_card_change_blue" if label in BLACKJACK_ISSUE_TYPES else None
     if is_pachinko(game_type):
@@ -191,5 +212,6 @@ def jira_issue_type(game_type: str, label: str, *, undo_balls: bool = True):
             return "roulette_wheel"
         if label == "Wrong winning number captured":
             return "roulette_wrong_number"
-        # "Winning number not captured" still needs its own harvested Jira option id
+        if label == "Winning number not captured":
+            return "roulette_winning_not_captured"
     return None

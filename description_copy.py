@@ -153,6 +153,7 @@ class _ChoiceCell(QWidget):
 
     def __init__(self, name: str, description: str, on_delete=None):
         super().__init__()
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._btn = _copy_button(name, description)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -307,6 +308,11 @@ class CustomTab(QWidget):
             item = self.grid.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
+        # Drop stretch left over from earlier layouts — otherwise gaps grow as you add.
+        for r in range(max(self.grid.rowCount(), 8)):
+            self.grid.setRowStretch(r, 0)
+        for c in range(3):
+            self.grid.setColumnStretch(c, 1)
         self.delete_btn.setStyleSheet(
             "QPushButton#descBtn { background-color: #9b3333; }" if self._deleting else "")
         for index, item in enumerate(self.messages):
@@ -315,7 +321,8 @@ class CustomTab(QWidget):
                 _ChoiceCell(item["name"], item["description"], on_del),
                 index // 3, index % 3,
             )
-        if len(self.messages) < CUSTOM_LIMIT and not self._deleting:
+        show_plus = len(self.messages) < CUSTOM_LIMIT and not self._deleting
+        if show_plus:
             index = len(self.messages)
             plus = QPushButton("+")
             plus.setObjectName("descBtn")
@@ -324,7 +331,9 @@ class CustomTab(QWidget):
             plus.setCursor(Qt.CursorShape.PointingHandCursor)
             plus.clicked.connect(self._add)
             self.grid.addWidget(plus, index // 3, index % 3)
-        self.grid.setRowStretch(len(self.messages) // 3 + 1, 1)
+        cells = len(self.messages) + (1 if show_plus else 0)
+        last_row = (cells - 1) // 3 if cells else 0
+        self.grid.setRowStretch(last_row + 1, 1)
 
 
 class DescriptionCopyPage(Page):

@@ -1,6 +1,6 @@
 if (typeof browser === "undefined") var browser = chrome;
 
-const DEBUG = true;
+const DEBUG = false;
 const PAGE_SOURCE = "tfa-page";
 
 let dead = false;
@@ -710,7 +710,8 @@ function armPendingTake(meta) {
             name: armed.name || "Unknown",
           };
           if (!entryAlreadySaved(stub)) {
-            warn("Pending TAKE expired without gameId — saving stub so it is not lost", armed);
+            // Expected when ticket.created never arrived in time — still keep the TAKE.
+            log("Pending TAKE expired without gameId — saving stub so it is not lost", armed);
             saveSignal({
               id: armed.capturedSignalId || signalId(tid, "", stub.number, stub.name),
               gameId: "",
@@ -722,7 +723,7 @@ function armPendingTake(meta) {
             }, "TAKE-expired-stub");
             watchSavedGameId(armed);
           } else {
-            warn("Pending TAKE expired without gameId (already saved)", armed);
+            log("Pending TAKE expired without gameId (already saved)", armed);
             watchSavedGameId(armed);
           }
         }
@@ -761,7 +762,7 @@ function armPendingTake(meta) {
         name: armed.name || "Unknown",
       };
       if (!entryAlreadySaved(stub)) {
-        warn("Pending TAKE (no ticketId) expired — saving stub so it is not lost", armed);
+        log("Pending TAKE (no ticketId) expired — saving stub so it is not lost", armed);
         saveSignal({
           id: armed.capturedSignalId || signalId("", "", stub.number, stub.name),
           gameId: "",
@@ -874,8 +875,9 @@ function finishTakeAfterCacheMiss(meta, signalDiv) {
     return;
   }
 
-  // Last resort: wait for ticket.created / assigned (this frame or another via shared cache)
-  warn("No ticket.created cache yet — armed TAKE, waiting for WS/shared cache", meta);
+  // Last resort: wait for ticket.created / assigned (this frame or another via shared cache).
+  // Normal race — not an error; Chrome lists console.warn on the extension errors page.
+  log("No ticket.created cache yet — armed TAKE, waiting for WS/shared cache", meta);
   armPendingTake(meta);
 }
 

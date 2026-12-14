@@ -1190,7 +1190,7 @@ def _valid_request_time_range(start_time, end_time):
     return valid
 
 
-def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, tableName, description, studioCode, studioName, timeStamp, images, table_number=None, shakers=None):
+def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, tableName, description, studioCode, studioName, timeStamp, images, table_number=None, shakers=None, winning_number=None, card_issue=None):
     if not _valid_request_time_range(startTime, endTime):
         return -1
     logger.info("New issue_request for table %s", table)
@@ -1341,6 +1341,46 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                     "customfield_64743": {"id": "92216"},  # Card change/Shuffle issues
                     "customfield_64768": [{"id": "92587"}],  # Cards Blue
                 })
+            case "sbj_trap_door" | "sbj_disposal_box":
+                # Scalable Blackjack — Trap door / Disposal box
+                ci = card_issue if isinstance(card_issue, dict) else {}
+                color = str(ci.get("color") or "blue").strip().casefold()
+                if color not in ("blue", "red"):
+                    logger.error("Scalable BJ ticket needs Cards Blue or Red")
+                    return -1
+                components = [{"id": "92587" if color == "blue" else "92588"}]
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72876"},  # Game incident -> Card Games
+                })
+                if color == "blue":
+                    payload["fields"]["customfield_18226"] = [{"id": "19534"}]  # cards placed correctly
+                else:
+                    payload["fields"]["customfield_18146"] = [{"id": "19533"}]  # cards placed correctly
+                if issue_type == "sbj_trap_door":
+                    trap_id = str(ci.get("trap_issue_id") or "").strip()
+                    if trap_id not in ("95166", "95167", "95168"):
+                        logger.error("Invalid trap door issue id: %s", trap_id)
+                        return -1
+                    if ci.get("trap_door"):
+                        components.append({"id": "92600"})  # Trap door
+                    if ci.get("trap_door_button"):
+                        components.append({"id": "92601"})  # Trap door Button
+                        payload["fields"]["customfield_20540"] = [{"id": "24592"}]  # Pressed to open
+                    payload["fields"].update({
+                        "customfield_64743": {"id": "92242"},  # What happened -> Trap door issue
+                        "customfield_66640": {"id": trap_id},
+                        "customfield_64768": components,
+                    })
+                else:
+                    disposal_id = str(ci.get("disposal_issue_id") or "").strip()
+                    if disposal_id not in ("95169", "95170", "95171", "95172"):
+                        logger.error("Invalid disposal box issue id: %s", disposal_id)
+                        return -1
+                    payload["fields"].update({
+                        "customfield_64743": {"id": "92228"},  # What happened -> Disposal Box Issue
+                        "customfield_66641": {"id": disposal_id},
+                        "customfield_64768": components,
+                    })
             case "shaker_issue":
                 if not shakers or any(n not in (1, 2, 3, 4) for n in shakers):
                     logger.error("Invalid shaker numbers: %s", shakers)
@@ -1381,6 +1421,37 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                     "customfield_64766": [{"id": "92560"}],
                     "customfield_18140": [{"id": "18860"}],
                 })
+            case "roulette_winning_not_captured":
+                # Winning number did not capture (field pack 64741=92203)
+                wn = winning_number if isinstance(winning_number, dict) else {}
+                auto = bool(wn.get("auto_capture"))
+                nano = bool(wn.get("nano_poler"))
+                if not auto and not nano:
+                    logger.error("Winning number ticket needs Auto Capture and/or Nano-Poler")
+                    return -1
+                components = []
+                if auto:
+                    components.append({"id": "92560"})  # Auto Capture
+                if nano:
+                    components.append({"id": "92569"})  # Nano-Poler
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72890"},  # Game incident -> Roulette Games
+                    "customfield_64741": {"id": "92203"},  # What happened -> Winning number did not capture
+                    "customfield_64766": components,
+                })
+                if auto:
+                    actions = []
+                    if wn.get("game_recalculated"):
+                        actions.append({"id": "18860"})  # 1. game re-calculated
+                    if wn.get("winning_number_entered"):
+                        actions.append({"id": "18861"})  # 2. winning number entered
+                    if not actions:
+                        logger.error("Auto Capture selected without actions")
+                        return -1
+                    payload["fields"]["customfield_18140"] = actions
+                if nano:
+                    # Nano-Poler selected ⇒ re-plug is implied
+                    payload["fields"]["customfield_18194"] = [{"id": "19135"}]
             case "roulette_wheel":
                 # Wheel does not respond (field pack: 64741=92200, Nano-Poler + re-plug)
                 payload["fields"].update({
@@ -1658,7 +1729,7 @@ def close(tables, startTime, on_table_done=None):
         )
     return _run_parallel_table_jobs(jobs, on_table_done=on_table_done)
 
-def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp, images, description="", shakers=None):
+def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp, images, description="", shakers=None, winning_number=None, card_issue=None):
     """Create one gameIssue ticket; returns 0 / -1 / -2."""
     dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
     dtB = datetime.strptime(endTime, "%Y-%m-%d %H:%M")
@@ -1693,6 +1764,8 @@ def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp, images, 
             images,
             table_number=table,
             shakers=shakers,
+            winning_number=winning_number,
+            card_issue=card_issue,
         )
 
     thread = threading.Thread(target=run, daemon=True)
@@ -2018,7 +2091,7 @@ def _normalize_game_history(raw) -> dict[str, list[str]]:
     import issue_types
 
     known = {
-        "blackjack", "pachinko", "bacbo", "ball_game", "roulette",
+        "blackjack", "scalable_blackjack", "pachinko", "bacbo", "ball_game", "roulette",
         "lightning_roulette", "other",
     }
     if isinstance(raw, list):

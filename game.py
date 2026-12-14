@@ -31,8 +31,10 @@ from util import (  # noqa: E402
     DateTimeEdit,
     ImagePicker,
     Page,
+    ScalableBlackjackExtras,
     SegmentedButton,
     SensorZones,
+    WinningNumberComponents,
     bold,
     button,
     label,
@@ -157,6 +159,11 @@ class GamePage(Page):
         srow.addStretch(1)
         sl.addLayout(srow)
         lay.addWidget(self.shaker_frame)
+
+        self.winning_number = WinningNumberComponents()
+        lay.addWidget(self.winning_number)
+        self.scalable_bj = ScalableBlackjackExtras()
+        lay.addWidget(self.scalable_bj)
         lay.addSpacing(8)
 
         lay.addWidget(bold("Game ID"))
@@ -229,6 +236,8 @@ class GamePage(Page):
         self.ball_frame.setVisible(issue == "Ball fell back into the bulb")
         self.undo_cb.setVisible(issue == "Balls not floating")
         self.shaker_frame.setVisible(issue == "Shaker issue")
+        self.winning_number.set_for_issue(issue)
+        self.scalable_bj.set_for_issue(issue)
 
     def _apply_issue_types(self) -> None:
         if not self._game_type:
@@ -302,6 +311,8 @@ class GamePage(Page):
             self.undo_cb.setChecked(True)
             for cb in self.shaker_cbs:
                 cb.setChecked(False)
+            self.winning_number.reset()
+            self.scalable_bj.reset()
             self.ball_resolution.setCurrentText("Canceled")
             self._apply_issue_types()
 
@@ -464,6 +475,23 @@ class GamePage(Page):
         if issue_type == "shaker_issue" and not shakers:
             util.error(self, "Ticket", "Select at least one shaker number.")
             return
+        winning_number = None
+        if issue_type == "roulette_winning_not_captured":
+            winning_number = self.winning_number.selection()
+            if winning_number is None:
+                util.error(
+                    self,
+                    "Ticket",
+                    "Select Auto Capture and/or Nano-Poler. "
+                    "If Auto Capture is on, tick at least one action.",
+                )
+                return
+        card_issue = None
+        if issue_type in ("sbj_trap_door", "sbj_disposal_box"):
+            card_issue = self.scalable_bj.selection(issue_label)
+            if card_issue is None:
+                util.error(self, "Ticket", "Select Cards Blue or Red and complete the trap door options.")
+                return
         description = self.zones.description()
         if description is None:
             util.error(self, "Ticket", "Select the required sensor zones.")
@@ -473,6 +501,12 @@ class GamePage(Page):
             if backend.load_pachinko_description_mode() == "description" and description.strip()
             else ""
         )
+        if issue_type == "roulette_winning_not_captured":
+            description = self.winning_number.optional_description()
+            typed_description = description
+        elif issue_type in ("sbj_trap_door", "sbj_disposal_box"):
+            description = self.scalable_bj.optional_description()
+            typed_description = description
         if issue_type == "ball_fell_into_bulb" and self.ball_resolution.currentText() == "Resolved":
             issue_type = "ball_fell_into_bulb_resolved"
             description = "Game resumed as the ball was still in the tube."
@@ -532,6 +566,8 @@ class GamePage(Page):
             "issue_id": issue_type,
             "description": description,
             "shakers": shakers,
+            "winning_number": winning_number,
+            "card_issue": card_issue,
             "start": start_time,
             "end": end_time,
             "images": images,
@@ -549,6 +585,8 @@ class GamePage(Page):
         self.game_ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
         self.issue.setCurrentIndex(0)
         self.zones.reset()
+        self.winning_number.reset()
+        self.scalable_bj.reset()
         self.images.clear()
         self.start_edit.setText("")
         self.end_edit.setText("")
@@ -591,6 +629,8 @@ class GamePage(Page):
             job["table"], job["start"], job["end"], game_id,
             job["issue_id"], timestamp, images, description=job["description"],
             shakers=job.get("shakers"),
+            winning_number=job.get("winning_number"),
+            card_issue=job.get("card_issue"),
         )
 
     def _on_done(self, job: dict, rc: int) -> None:

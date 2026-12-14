@@ -17,6 +17,7 @@ from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -1189,6 +1190,200 @@ class SensorZones(QWidget):
         show_desc = sensor and mode == "description"
         self._description_header.setVisible(show_desc)
         self._description.setVisible(show_desc)
+
+
+class WinningNumberComponents(QWidget):
+    """Affected components for Roulette “Winning number not captured”.
+
+    Auto Capture (optional nested actions) and Nano-Poler (re-plug implied).
+    """
+
+    ISSUE_LABEL = "Winning number not captured"
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+        lay.addWidget(QLabel("Affected component(s)"))
+        self.auto_capture = QCheckBox("Auto Capture")
+        self.auto_capture.setChecked(True)
+        self.auto_capture.toggled.connect(self._sync_actions)
+        lay.addWidget(self.auto_capture)
+
+        self._actions = QWidget()
+        al = QVBoxLayout(self._actions)
+        al.setContentsMargins(24, 0, 0, 0)
+        al.setSpacing(2)
+        self.game_recalculated = QCheckBox("game re-calculated")
+        self.game_recalculated.setChecked(True)
+        self.winning_number_entered = QCheckBox("winning number entered")
+        self.winning_number_entered.setChecked(True)
+        al.addWidget(self.game_recalculated)
+        al.addWidget(self.winning_number_entered)
+        lay.addWidget(self._actions)
+
+        self.nano_poler = QCheckBox("Nano-Poler")
+        self.nano_poler.setChecked(True)
+        self.nano_poler.setToolTip("Ticks Nano-Poler and sets actions taken → re-plug")
+        lay.addWidget(self.nano_poler)
+
+        lay.addSpacing(4)
+        lay.addWidget(QLabel("Description (optional)"))
+        self.description_edit = QPlainTextEdit()
+        self.description_edit.setPlaceholderText("Optional")
+        self.description_edit.setFixedHeight(60)
+        lay.addWidget(self.description_edit)
+
+        self._sync_actions(self.auto_capture.isChecked())
+        self.hide()
+
+    def _sync_actions(self, checked: bool) -> None:
+        self._actions.setVisible(bool(checked))
+
+    def reset(self) -> None:
+        self.auto_capture.setChecked(True)
+        self.game_recalculated.setChecked(True)
+        self.winning_number_entered.setChecked(True)
+        self.nano_poler.setChecked(True)
+        self.description_edit.clear()
+        self._sync_actions(True)
+
+    def set_for_issue(self, issue: str) -> None:
+        show = issue == self.ISSUE_LABEL
+        self.setVisible(show)
+        if show:
+            self._sync_actions(self.auto_capture.isChecked())
+
+    def optional_description(self) -> str:
+        return self.description_edit.toPlainText().strip()
+
+    def selection(self) -> Optional[dict]:
+        """Return component flags, or None if the selection is incomplete."""
+        auto = self.auto_capture.isChecked()
+        nano = self.nano_poler.isChecked()
+        if not auto and not nano:
+            return None
+        recalculated = self.game_recalculated.isChecked()
+        entered = self.winning_number_entered.isChecked()
+        if auto and not recalculated and not entered:
+            return None
+        return {
+            "auto_capture": auto,
+            "game_recalculated": bool(auto and recalculated),
+            "winning_number_entered": bool(auto and entered),
+            "nano_poler": nano,
+        }
+
+
+# Trap door subtype options (customfield_66640)
+TRAP_DOOR_ISSUES = (
+    ("95166", "Cards do not slide off the trapdoor"),
+    ("95167", "Trapdoor with a card does not open"),
+    ("95168", "Unknown issue"),
+)
+
+# Disposal box subtype options (customfield_66641)
+DISPOSAL_BOX_ISSUES = (
+    ("95169", "Cards stuck in the corner of a disposal box"),
+    ("95170", "Incorrect card placement in a disposal box"),
+    ("95171", "Card fell past disposal box"),
+    ("95172", "Unknown issue"),
+)
+
+
+class ScalableBlackjackExtras(QWidget):
+    """Blue/Red toggle + trap-door / disposal options for Scalable Blackjack."""
+
+    TRAP = "Trap door issue"
+    DISPOSAL = "Disposal box issue"
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+
+        lay.addWidget(QLabel("Cards"))
+        self.color_sel = SegmentedButton(["Blue", "Red"], "Blue")
+        lay.addWidget(self.color_sel, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self._trap_block = QWidget()
+        tl = QVBoxLayout(self._trap_block)
+        tl.setContentsMargins(0, 4, 0, 0)
+        tl.setSpacing(2)
+        tl.addWidget(QLabel("Trap door issue"))
+        self.trap_issue = NoScrollComboBox()
+        self.trap_issue.setFixedWidth(320)
+        for _oid, label in TRAP_DOOR_ISSUES:
+            self.trap_issue.addItem(label, _oid)
+        tl.addWidget(self.trap_issue, 0, Qt.AlignmentFlag.AlignLeft)
+        tl.addSpacing(4)
+        tl.addWidget(QLabel("Affected component(s)"))
+        self.trap_door_cb = QCheckBox("Trap door")
+        self.trap_door_cb.setChecked(True)
+        self.trap_button_cb = QCheckBox("Trap door Button")
+        self.trap_button_cb.setChecked(True)
+        self.trap_button_cb.setToolTip("Implies actions taken → Pressed to open Trap door")
+        tl.addWidget(self.trap_door_cb)
+        tl.addWidget(self.trap_button_cb)
+        lay.addWidget(self._trap_block)
+
+        self._disposal_block = QWidget()
+        dl = QVBoxLayout(self._disposal_block)
+        dl.setContentsMargins(0, 4, 0, 0)
+        dl.setSpacing(2)
+        dl.addWidget(QLabel("Disposal box issue"))
+        self.disposal_issue = NoScrollComboBox()
+        self.disposal_issue.setFixedWidth(320)
+        for _oid, label in DISPOSAL_BOX_ISSUES:
+            self.disposal_issue.addItem(label, _oid)
+        dl.addWidget(self.disposal_issue, 0, Qt.AlignmentFlag.AlignLeft)
+        lay.addWidget(self._disposal_block)
+
+        lay.addSpacing(2)
+        lay.addWidget(QLabel("Description (optional)"))
+        self.description_edit = QPlainTextEdit()
+        self.description_edit.setPlaceholderText("Optional")
+        self.description_edit.setFixedHeight(60)
+        lay.addWidget(self.description_edit)
+        self.hide()
+
+    def reset(self) -> None:
+        self.color_sel.set_value("Blue")
+        self.trap_issue.setCurrentIndex(0)
+        self.trap_door_cb.setChecked(True)
+        self.trap_button_cb.setChecked(True)
+        self.disposal_issue.setCurrentIndex(0)
+        self.description_edit.clear()
+
+    def set_for_issue(self, issue: str) -> None:
+        show = issue in (self.TRAP, self.DISPOSAL)
+        self.setVisible(show)
+        self._trap_block.setVisible(issue == self.TRAP)
+        self._disposal_block.setVisible(issue == self.DISPOSAL)
+
+    def optional_description(self) -> str:
+        return self.description_edit.toPlainText().strip()
+
+    def selection(self, issue: str) -> Optional[dict]:
+        if issue not in (self.TRAP, self.DISPOSAL):
+            return None
+        color = "red" if self.color_sel.value() == "Red" else "blue"
+        out = {"color": color}
+        if issue == self.TRAP:
+            oid = str(self.trap_issue.currentData() or "").strip()
+            if not oid:
+                return None
+            out["trap_issue_id"] = oid
+            out["trap_door"] = self.trap_door_cb.isChecked()
+            out["trap_door_button"] = self.trap_button_cb.isChecked()
+        else:
+            oid = str(self.disposal_issue.currentData() or "").strip()
+            if not oid:
+                return None
+            out["disposal_issue_id"] = oid
+        return out
 
 
 # ------------------ creating overlay (ref-counted) ------------------ #
