@@ -2143,6 +2143,9 @@ def load_signals_preferences():
         "signal_ticket_downtime": bool(data.get("signal_ticket_downtime", False)),
         "signal_downtime_from_screenshots": bool(data.get("signal_downtime_from_screenshots", False)),
         "signal_gat_crop_save_desktop": bool(data.get("signal_gat_crop_save_desktop", False)),
+        "signal_trash_screenshots_after_create": bool(
+            data.get("signal_trash_screenshots_after_create", True)
+        ),
         "hide_custom_signals": bool(data.get("hide_custom_signals", data.get("hide_game_stalled", False))),
         "hide_duplicate_signals": bool(data.get("hide_duplicate_signals", False)),
     }
@@ -2195,6 +2198,10 @@ def save_signal_downtime_from_screenshots_preference(enabled: bool):
 
 def save_signal_gat_crop_save_desktop_preference(enabled: bool):
     _write_payout_preferences_merged({"signal_gat_crop_save_desktop": bool(enabled)})
+
+
+def save_signal_trash_screenshots_after_create_preference(enabled: bool):
+    _write_payout_preferences_merged({"signal_trash_screenshots_after_create": bool(enabled)})
 
 
 def load_studio_locations():

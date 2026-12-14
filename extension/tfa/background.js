@@ -1052,12 +1052,21 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === "removeStoredSignal" || message.type === "clearStoredSignals") {
-    if (message.type === "removeStoredSignal" && !message.id) {
-      sendResponse({ ok: false, error: "Signal is missing its ID" });
-      return;
+    if (message.type === "removeStoredSignal") {
+      const rawIds = Array.isArray(message.ids)
+        ? message.ids
+        : (message.id != null ? [message.id] : []);
+      const ids = [...new Set(rawIds.map((id) => String(id || "").trim()).filter(Boolean))];
+      if (!ids.length) {
+        sendResponse({ ok: false, error: "Signal is missing its ID" });
+        return;
+      }
+      removeStoredSignals(ids)
+        .then(() => sendResponse({ ok: true }))
+        .catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return true;
     }
-    const ids = message.type === "clearStoredSignals" ? null : [message.id];
-    removeStoredSignals(ids)
+    removeStoredSignals(null)
       .then(() => sendResponse({ ok: true }))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;

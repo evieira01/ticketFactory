@@ -349,7 +349,7 @@ class Window(QMainWindow):
         self.divide.go_back.connect(lambda: self.show_page(self.payouts))
         self.signals.open_ticket.connect(self.show_signal_ticket)
         self.signals.apply_to_payout.connect(self.apply_signal_to_payout)
-        self.ticket.ticket_created.connect(self.signals.archive_one)
+        self.ticket.ticket_created.connect(self.on_signal_ticket_created)
         self.ticket.go_back.disconnect()
         self.ticket.go_back.connect(self.show_signals)
 
@@ -414,8 +414,13 @@ class Window(QMainWindow):
 
     def show_signal_ticket(self, sig) -> None:
         log.info("Button pressed: Signal Ticket (id=%s)", (sig or {}).get("id") if isinstance(sig, dict) else None)
+        self.signals.remember_scroll()
         self.ticket.load(sig)
         self.show_page(self.ticket)
+
+    def on_signal_ticket_created(self, sig) -> None:
+        self.signals.archive_one(sig, preserve_scroll=True)
+        self.show_signals()
 
     def apply_signal_to_payout(self, sig) -> None:
         """Copy table + game ID from a signal into Payouts (timestamp left blank)."""

@@ -47,6 +47,72 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff"}
 IMAGE_FILTER = "Images (*.png *.jpg *.jpeg *.gif *.bmp *.webp *.tif *.tiff);;All files (*.*)"
 
 
+# ------------------ recycle bin ------------------ #
+def move_to_recycle_bin(path) -> bool:
+    """Move a file to the Windows Recycle Bin (undoable). Returns True on success."""
+    try:
+        target = Path(path).resolve()
+    except OSError:
+        return False
+    if not target.is_file():
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class SHFILEOPSTRUCTW(ctypes.Structure):
+            _fields_ = [
+                ("hwnd", wintypes.HWND),
+                ("wFunc", wintypes.UINT),
+                ("pFrom", wintypes.LPCWSTR),
+                ("pTo", wintypes.LPCWSTR),
+                ("fFlags", wintypes.WORD),
+                ("fAnyOperationsAborted", wintypes.BOOL),
+                ("hNameMappings", wintypes.LPVOID),
+                ("lpszProgressTitle", wintypes.LPCWSTR),
+            ]
+
+        FO_DELETE = 3
+        FOF_SILENT = 0x0004
+        FOF_NOCONFIRMATION = 0x0010
+        FOF_ALLOWUNDO = 0x0040
+        FOF_NOERRORUI = 0x0400
+        # Double-null-terminated path list required by SHFileOperationW.
+        path_text = str(target)
+        from_buf = ctypes.create_unicode_buffer(len(path_text) + 2)
+        from_buf.value = path_text
+        op = SHFILEOPSTRUCTW()
+        op.wFunc = FO_DELETE
+        op.pFrom = ctypes.cast(from_buf, wintypes.LPCWSTR)
+        op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI
+        result = int(ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)))
+        if result != 0 or bool(op.fAnyOperationsAborted):
+            logger.warning("Recycle Bin move failed (%s): %s", result, target)
+            return False
+        logger.info("Moved to Recycle Bin: %s", target)
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Could not move to Recycle Bin %s: %s", target, e)
+        return False
+
+
+def move_paths_to_recycle_bin(paths: Iterable) -> int:
+    """Move unique existing files to the Recycle Bin. Returns how many succeeded."""
+    seen: set[str] = set()
+    moved = 0
+    for raw in paths or []:
+        try:
+            abs_path = os.path.abspath(str(raw))
+        except (TypeError, ValueError, OSError):
+            continue
+        if not abs_path or abs_path in seen:
+            continue
+        seen.add(abs_path)
+        if move_to_recycle_bin(abs_path):
+            moved += 1
+    return moved
+
+
 # ------------------ sounds ------------------ #
 def play_sound(filename: str = "Speech On.wav") -> None:
     try:
@@ -936,6 +1002,8 @@ class DropZone(QFrame):
 class ImagePicker(QWidget):
     """Drop zone + scrollable filename list with ✕ remove. Holds absolute paths in ``paths``."""
 
+    paths_changed = pyqtSignal()
+
     def __init__(self, zone_height: int = 110, box_height: int = 90):
         super().__init__()
         self.paths: list[str] = []
@@ -987,16 +1055,22 @@ class ImagePicker(QWidget):
                 added += 1
         if added:
             self._refresh()
+            self.paths_changed.emit()
 
     def clear(self) -> None:
+        if not self.paths:
+            self._refresh()
+            return
         self.paths.clear()
         self._refresh()
+        self.paths_changed.emit()
 
     def _remove(self, path: str) -> None:
         if path in self.paths:
             self.paths.remove(path)
             logger.info("Image removed: %s", path)
             self._refresh()
+            self.paths_changed.emit()
 
     def _refresh(self) -> None:
         while self.list_lay.count():

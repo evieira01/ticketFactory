@@ -227,13 +227,22 @@ function loadSignals() {
 }
 
 function removeSignal(id) {
-  browser.runtime.sendMessage({ type: "removeStoredSignal", id }, (result) => {
+  const targetId = String(id || "");
+  const primary = currentSignals.find((s) => s && String(s.id) === targetId);
+  const key = primary ? signalDuplicateKey(primary) : "";
+  const ids = primary && key
+    ? currentSignals
+      .filter((s) => s && signalDuplicateKey(s) === key)
+      .map((s) => String(s.id))
+    : (targetId ? [targetId] : []);
+  if (!ids.length) return;
+  browser.runtime.sendMessage({ type: "removeStoredSignal", ids }, (result) => {
     const error = browser.runtime.lastError;
     if (error || !result || !result.ok) {
       alert("Could not remove the signal. Please try again.");
       return;
     }
-    if (selectedId === id) selectedId = null;
+    if (ids.includes(String(selectedId))) selectedId = null;
     loadSignals();
   });
 }

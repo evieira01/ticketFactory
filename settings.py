@@ -511,6 +511,16 @@ class SettingsPage(Page):
         )
         self.gat_crop_desktop.toggled.connect(self._set_gat_crop_desktop)
         lay.addWidget(self.gat_crop_desktop)
+        self.trash_screenshots = QCheckBox("Move screenshots to Recycle Bin after ticket create")
+        self.trash_screenshots.setChecked(
+            bool(prefs.get("signal_trash_screenshots_after_create", True))
+        )
+        self.trash_screenshots.setToolTip(
+            "After a Game or Signals ticket is created successfully, move the GAT crop and any "
+            "images attached on the form to the Recycle Bin (not permanently deleted)."
+        )
+        self.trash_screenshots.toggled.connect(self._set_trash_screenshots)
+        lay.addWidget(self.trash_screenshots)
 
         lay.addSpacing(16)
         lay.addWidget(bold("Theme"))
@@ -578,6 +588,9 @@ class SettingsPage(Page):
 
     def _set_gat_crop_desktop(self, enabled: bool) -> None:
         backend.save_signal_gat_crop_save_desktop_preference(enabled)
+
+    def _set_trash_screenshots(self, enabled: bool) -> None:
+        backend.save_signal_trash_screenshots_after_create_preference(enabled)
 
     def _classic_radio_checked(self) -> bool:
         from app_info import UI_SHELL_CLASSIC, UI_SHELL_LABELS

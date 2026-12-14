@@ -128,6 +128,7 @@ class SignalsPage(Page):
         super().__init__(SIGNALS_SIZE)
         self.signals: list[dict] = []
         self._selected_id = None
+        self._saved_scroll: int | None = None
         self._poll_busy = False
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(1500)
@@ -195,9 +196,18 @@ class SignalsPage(Page):
         outer.addLayout(row)
 
     # ---------------- lifecycle ---------------- #
+    def remember_scroll(self) -> None:
+        """Keep the signals list scroll so we can restore it after Ticket / Back."""
+        self._saved_scroll = self.tree.verticalScrollBar().value()
+
     def on_show(self) -> None:
         super().on_show()
-        self.refresh_list()
+        saved = self._saved_scroll
+        self._saved_scroll = None
+        self.refresh_list(preserve_scroll=False)
+        if saved is not None:
+            self.tree.doItemsLayout()
+            self.tree.verticalScrollBar().setValue(saved)
         QTimer.singleShot(500, lambda: self._poll_once(reschedule=False))
 
     def start_extension_inbox_poller(self) -> None:
@@ -506,25 +516,42 @@ class SignalsPage(Page):
             self.archive_one(sig, preserve_scroll=True)
 
     def archive_one(self, sig: dict, *, preserve_scroll: bool = False) -> None:
+        """Archive this signal and any same table/name/time duplicates with it."""
         if not sig:
             return
         sid = str(sig.get("id") or "").strip()
         if not sid:
             return
-        extension_bridge.archive_signal(sig)
-        extension_bridge.delete_signal_files(sid)
-        extension_bridge.queue_extension_removal(sid)
-        self.signals[:] = [s for s in self.signals if str(s.get("id")) != sid]
-        if self._selected_id == sid:
+        key = self._signal_duplicate_key(sig)
+        group = [
+            s for s in self.signals
+            if str(s.get("id") or "").strip()
+            and self._signal_duplicate_key(s) == key
+        ]
+        if not group:
+            group = [sig]
+        ids: list[str] = []
+        for row in group:
+            rid = str(row.get("id") or "").strip()
+            if not rid or rid in ids:
+                continue
+            extension_bridge.archive_signal(row)
+            extension_bridge.delete_signal_files(rid)
+            ids.append(rid)
+        if ids:
+            extension_bridge.queue_extension_removal(*ids)
+        id_set = set(ids)
+        self.signals[:] = [s for s in self.signals if str(s.get("id")) not in id_set]
+        if self._selected_id in id_set or str(self._selected_id or "") in id_set:
             self._selected_id = None
         self.refresh_list(preserve_scroll=preserve_scroll)
         logger.info(
-            "User archived signal: table=%s name=%s id=%s gameId=%s ticketId=%s",
+            "User archived signal group (%s): table=%s name=%s time=%s ids=%s",
+            len(ids),
             sig.get("number"),
             sig.get("name"),
-            sid,
-            sig.get("gameId") or "",
-            sig.get("ticketId") or "",
+            sig.get("time") or "",
+            ", ".join(ids),
         )
 
     def _emit_apply_to_payout(self) -> None:
@@ -1338,6 +1365,9 @@ class TicketDialog(Page):
                     util.play_sound()
                     util.show_tickets_created_popup()
                     self._apply_issue_types()
+                    prefs = backend.load_signals_preferences()
+                    if prefs.get("signal_trash_screenshots_after_create"):
+                        extension_bridge.trash_ticket_screenshots(game_id, images)
                     self.images.clear()
                     if isinstance(sig, dict) and sig.get("id"):
                         self.ticket_created.emit(dict(sig))

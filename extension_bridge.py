@@ -455,6 +455,12 @@ def desktop_dir() -> Path:
     return home / "Desktop"
 
 
+def _gat_crop_alias_name(game_id: str) -> str:
+    """Stable display/lookup name: GAT_{game-id}.png"""
+    gid = str(game_id or "").strip().lower() or "unknown"
+    return f"GAT_{gid}.png"
+
+
 def _gat_crop_basename(game_id: str, game_start: str = "") -> str:
     gid = re.sub(r"[^a-f0-9]", "", str(game_id or "").lower())[:16] or "unknown"
     start = _normalize_game_start(game_start)
@@ -486,7 +492,8 @@ def write_gat_crop_payload(data: dict) -> Optional[Path]:
     name = _gat_crop_basename(game_id, game_start)
     path = gat_crops_dir() / name
     # Stable alias so the ticket form can find the latest crop by gameId.
-    alias = gat_crops_dir() / f"{game_id.lower()}.png"
+    alias = gat_crops_dir() / _gat_crop_alias_name(game_id)
+    legacy_alias = gat_crops_dir() / f"{game_id.lower()}.png"
     meta = {
         "gameId": game_id,
         "gameStart": game_start,
@@ -497,8 +504,11 @@ def write_gat_crop_payload(data: dict) -> Optional[Path]:
     with _inbox_io_lock:
         path.write_bytes(png)
         alias.write_bytes(png)
+        # Drop the old bare game-id filename if present.
+        if legacy_alias != alias and legacy_alias.is_file():
+            _safe_unlink(legacy_alias)
     _write_json_file(gat_crops_dir() / f"{game_id.lower()}.json", meta)
-    logger.info("GAT crop saved: gameId=%s path=%s bytes=%s", game_id, path, len(png))
+    logger.info("GAT crop saved: gameId=%s path=%s alias=%s bytes=%s", game_id, path, alias.name, len(png))
     return path
 
 
@@ -507,9 +517,12 @@ def lookup_gat_crop(game_id: str) -> Optional[Path]:
     gid = str(game_id or "").strip().lower()
     if not gid:
         return None
-    alias = gat_crops_dir() / f"{gid}.png"
-    if alias.is_file() and alias.stat().st_size > 32:
-        return alias
+    for candidate in (
+        gat_crops_dir() / _gat_crop_alias_name(gid),
+        gat_crops_dir() / f"{gid}.png",  # legacy bare id
+    ):
+        if candidate.is_file() and candidate.stat().st_size > 32:
+            return candidate
     meta_path = gat_crops_dir() / f"{gid}.json"
     if not meta_path.is_file():
         return None
@@ -536,6 +549,49 @@ def copy_gat_crop_to_desktop(game_id: str, game_start: str = "") -> Optional[Pat
         return None
     logger.info("GAT crop copied to Desktop: %s", dest)
     return dest
+
+
+def gat_crop_paths_for_game(game_id: str) -> list[Path]:
+    """Alias, timestamped PNG, and meta JSON for a gameId (existing files only)."""
+    gid = str(game_id or "").strip().lower()
+    if not gid:
+        return []
+    found: list[Path] = []
+    seen: set[str] = set()
+    meta_path = gat_crops_dir() / f"{gid}.json"
+    candidates = [
+        gat_crops_dir() / _gat_crop_alias_name(gid),
+        gat_crops_dir() / f"{gid}.png",  # legacy
+    ]
+    if meta_path.is_file():
+        meta = _read_json(meta_path) or {}
+        stamped = Path(str(meta.get("path") or ""))
+        if stamped.is_file():
+            candidates.append(stamped)
+        candidates.append(meta_path)
+    for path in candidates:
+        key = str(path.resolve()) if path.exists() else str(path)
+        if key in seen or not path.is_file():
+            continue
+        seen.add(key)
+        found.append(path)
+    return found
+
+
+def trash_ticket_screenshots(game_id: str, image_paths) -> int:
+    """Send ticket image paths + GAT crop files for this game to the Recycle Bin."""
+    import util
+
+    paths: list = list(image_paths or [])
+    paths.extend(gat_crop_paths_for_game(game_id))
+    moved = util.move_paths_to_recycle_bin(paths)
+    if moved:
+        logger.info(
+            "Trashed %s ticket screenshot file(s) after create (gameId=%s)",
+            moved,
+            game_id or "—",
+        )
+    return moved
 
 
 class _BridgeHandler(BaseHTTPRequestHandler):

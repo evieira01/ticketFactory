@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import sys
+from collections import deque
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QCheckBox,
     QFrame,
@@ -22,7 +24,7 @@ from PyQt6.QtWidgets import (
 )
 
 import backend  # noqa: E402
-
+import extension_bridge  # noqa: E402
 import issue_types  # noqa: E402
 import util  # noqa: E402
 from util import (  # noqa: E402
@@ -37,11 +39,21 @@ from util import (  # noqa: E402
     make_header,
     run_job,
 )
-from collections import deque
 
 logger = logging.getLogger(__name__)
 
-GAME_SIZE = (420, 640)
+GAME_SIZE = (420, 720)
+# Same convention as the existing Game flow: 24-hex filename = game id image.
+_GAME_ID_FILE_RE = re.compile(r"^([0-9a-fA-F]{24})\.")
+
+
+def _game_id_from_images(paths) -> str:
+    for raw in paths or []:
+        name = Path(str(raw)).name
+        match = _GAME_ID_FILE_RE.match(name)
+        if match:
+            return match.group(1)
+    return ""
 
 
 class GamePage(Page):
@@ -56,6 +68,9 @@ class GamePage(Page):
         self._pending_table = ""
         self._resolved_table = None
         self._game_type = ""
+        self._game_ts_watch_gen = 0
+        self._gat_crop_attached = ""
+        self._gat_opened_for = ""
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 12, 16, 12)
@@ -142,10 +157,29 @@ class GamePage(Page):
         srow.addStretch(1)
         sl.addLayout(srow)
         lay.addWidget(self.shaker_frame)
-        lay.addSpacing(4)
+        lay.addSpacing(8)
+
+        lay.addWidget(bold("Game ID"))
+        self.game_id_entry = QLineEdit()
+        self.game_id_entry.setPlaceholderText("From image name (24 hex) or enter manually")
+        self.game_id_entry.editingFinished.connect(self._on_game_id_edited)
+        lay.addWidget(self.game_id_entry)
+        lay.addSpacing(8)
+        lay.addWidget(bold("Game Timestamp"))
+        ts_row = QHBoxLayout()
+        ts_row.setSpacing(8)
+        self.game_ts_entry = QLineEdit()
+        self.game_ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
+        ts_row.addWidget(self.game_ts_entry, 1)
+        self.retry_gat_btn = button("Retry", self._retry_gat_capture, "secondary", 72)
+        self.retry_gat_btn.setToolTip("Re-scrape Start Time and re-capture the GAT screenshot")
+        ts_row.addWidget(self.retry_gat_btn)
+        lay.addLayout(ts_row)
+        lay.addSpacing(8)
 
         lay.addWidget(bold("Images"))
         self.images = ImagePicker(110, 90)
+        self.images.paths_changed.connect(self._on_images_changed)
         lay.addWidget(self.images)
         lay.addSpacing(4)
 
@@ -284,6 +318,128 @@ class GamePage(Page):
 
         run_job(lambda: backend._lookup_table(table), complete, failed)
 
+    # ---------------- GAT scrape / crop ---------------- #
+    def _on_images_changed(self) -> None:
+        detected = _game_id_from_images(self.images.paths)
+        if detected:
+            current = self.game_id_entry.text().strip()
+            if current.casefold() != detected.casefold():
+                self.game_id_entry.setText(detected)
+            # Avoid restarting watches when auto-attach adds the GAT crop itself.
+            if self._gat_opened_for.casefold() == detected.casefold():
+                self._try_fill_game_ts()
+                self._try_attach_gat_crop()
+                return
+            self._start_gat_for_game_id(detected)
+            return
+        self._try_attach_gat_crop()
+
+    def _on_game_id_edited(self) -> None:
+        game_id = self.game_id_entry.text().strip()
+        if game_id:
+            self._start_gat_for_game_id(game_id)
+
+    def _start_gat_for_game_id(self, game_id: str) -> None:
+        gid = str(game_id or "").strip()
+        if not gid:
+            return
+        same = self._gat_opened_for.casefold() == gid.casefold()
+        if not same:
+            self._gat_opened_for = gid
+            self._gat_crop_attached = ""
+            if not self.game_ts_entry.text().strip():
+                self.game_ts_entry.setPlaceholderText("Waiting for GAT scrape…")
+            from signals import _open_gat
+            _open_gat(gid)
+        self._game_ts_watch_gen += 1
+        gen = self._game_ts_watch_gen
+        if not self.game_ts_entry.text().strip():
+            self._arm_game_ts_watch(gen)
+        self._arm_gat_crop_watch(gen)
+
+    def _retry_gat_capture(self) -> None:
+        game_id = self.game_id_entry.text().strip() or _game_id_from_images(self.images.paths)
+        if not game_id:
+            util.warning(self, "Retry", "Add a game-ID image or enter a game ID first.")
+            return
+        if not extension_bridge.extension_connected():
+            util.warning(self, "Retry", "Ticket Factory Assist is not connected.")
+            return
+        previous = extension_bridge.lookup_gat_crop(game_id)
+        if previous is not None:
+            prev = os.path.abspath(str(previous))
+            self.images.paths[:] = [
+                p for p in self.images.paths if os.path.abspath(p) != prev
+            ]
+            self.images._refresh()
+        self._gat_crop_attached = ""
+        self._gat_opened_for = ""
+        self.game_id_entry.setText(game_id)
+        self.game_ts_entry.setText("")
+        self.game_ts_entry.setPlaceholderText("Waiting for GAT scrape…")
+        if not extension_bridge.retry_gat_scrape_and_capture(game_id):
+            util.warning(self, "Retry", "Could not reach Ticket Factory Assist.")
+            return
+        self._gat_opened_for = game_id
+        self._game_ts_watch_gen += 1
+        gen = self._game_ts_watch_gen
+        self._arm_game_ts_watch(gen)
+        self._arm_gat_crop_watch(gen)
+        logger.info("Game Retry GAT scrape/screenshot for gameId=%s", game_id)
+
+    def _try_fill_game_ts(self) -> bool:
+        game_id = self.game_id_entry.text().strip()
+        if not game_id or self.game_ts_entry.text().strip():
+            return bool(self.game_ts_entry.text().strip())
+        start = extension_bridge.lookup_game_start(game_id)
+        if not start:
+            return False
+        formatted = extension_bridge.format_payout_timestamp({"gameStart": start}) or start
+        self.game_ts_entry.setText(formatted)
+        self.game_ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
+        logger.info("Game timestamp from GAT scrape: gameId=%s ts=%s", game_id, formatted)
+        return True
+
+    def _arm_game_ts_watch(self, generation: int, tries: int = 0) -> None:
+        if generation != self._game_ts_watch_gen:
+            return
+        if self._try_fill_game_ts():
+            return
+        if tries >= 40:
+            return
+        QTimer.singleShot(400, lambda: self._arm_game_ts_watch(generation, tries + 1))
+
+    def _try_attach_gat_crop(self) -> bool:
+        game_id = self.game_id_entry.text().strip()
+        if not game_id:
+            return False
+        path = extension_bridge.lookup_gat_crop(game_id)
+        if path is None:
+            return False
+        abs_path = os.path.abspath(str(path))
+        already = any(os.path.abspath(p) == abs_path for p in self.images.paths)
+        if already and self._gat_crop_attached.casefold() == game_id.casefold():
+            return True
+        if not already:
+            self.images.add_paths([abs_path])
+            prefs = backend.load_signals_preferences()
+            if prefs.get("signal_gat_crop_save_desktop"):
+                extension_bridge.copy_gat_crop_to_desktop(
+                    game_id, self.game_ts_entry.text().strip()
+                )
+            logger.info("Game auto-attached GAT crop for gameId=%s path=%s", game_id, abs_path)
+        self._gat_crop_attached = game_id
+        return True
+
+    def _arm_gat_crop_watch(self, generation: int, tries: int = 0) -> None:
+        if generation != self._game_ts_watch_gen:
+            return
+        if self._try_attach_gat_crop():
+            return
+        if tries >= 40:
+            return
+        QTimer.singleShot(400, lambda: self._arm_gat_crop_watch(generation, tries + 1))
+
     def create_ticket(self) -> None:
         logger.info("Button pressed: Create Ticket (Game)")
         table = self.current_table()
@@ -322,6 +478,16 @@ class GamePage(Page):
         if typed_description:
             util.note_description_used(typed_description, section="game", game_type=game_type)
         images = list(self.images.paths)
+        game_id = self.game_id_entry.text().strip() or _game_id_from_images(images)
+        if not game_id:
+            util.error(self, "Ticket", "Add a game-ID image (24-hex filename) or enter a Game ID.")
+            self.game_id_entry.setFocus()
+            return
+        game_ts = self.game_ts_entry.text().strip()
+        if game_ts and not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC", game_ts, re.I):
+            util.error(self, "Ticket", "Game timestamp must look like YYYY-MM-DD HH:MM:SS UTC.")
+            self.game_ts_entry.setFocus()
+            return
 
         # Start/end time come from the two timestamped screenshots
         timed = []
@@ -352,10 +518,9 @@ class GamePage(Page):
             return
         logger.info("Game times from file names: start=%s end=%s", start_time, end_time)
 
-        # Move the game-ID image (24 hex chars) to the front
-        pattern = re.compile(r"^[0-9a-fA-F]{24}\.")
+        # Move the game-ID image (24 hex chars) to the front when present.
         for i, image in enumerate(images):
-            if pattern.match(Path(image).name):
+            if _GAME_ID_FILE_RE.match(Path(image).name):
                 images.insert(0, images.pop(i))
                 break
 
@@ -368,12 +533,20 @@ class GamePage(Page):
             "start": start_time,
             "end": end_time,
             "images": images,
+            "game_id": game_id,
+            "game_ts": game_ts,
         }
 
         # Form is free for the next ticket right away
+        self._game_ts_watch_gen += 1
+        self._gat_crop_attached = ""
+        self._gat_opened_for = ""
         self.issue.setCurrentIndex(0)
         self.zones.reset()
         self.images.clear()
+        self.game_id_entry.setText("")
+        self.game_ts_entry.setText("")
+        self.game_ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
         self.start_edit.setText("")
         self.end_edit.setText("")
 
@@ -402,14 +575,17 @@ class GamePage(Page):
     def _execute(job: dict) -> int:
         """Runs in the worker thread. Uses only the job snapshot, never widgets."""
         images = job["images"]
-        try:
-            import ImageRecognition  # noqa: E402
-            timestamp = ImageRecognition.run(images[0])
-        except Exception:  # noqa: BLE001
-            logger.exception("ImageRecognition failed; creating ticket without timestamp")
-            timestamp = ""
+        game_id = str(job.get("game_id") or "").strip() or Path(images[0]).stem
+        timestamp = str(job.get("game_ts") or "").strip()
+        if not timestamp:
+            try:
+                import ImageRecognition  # noqa: E402
+                timestamp = ImageRecognition.run(images[0]) or ""
+            except Exception:  # noqa: BLE001
+                logger.exception("ImageRecognition failed; creating ticket without timestamp")
+                timestamp = ""
         return backend.gameIssue(
-            job["table"], job["start"], job["end"], Path(images[0]).stem,
+            job["table"], job["start"], job["end"], game_id,
             job["issue_id"], timestamp, images, description=job["description"],
             shakers=job.get("shakers"),
         )
@@ -419,6 +595,12 @@ class GamePage(Page):
         if rc == 0:
             self._created.append(job)
             util.play_sound()
+            prefs = backend.load_signals_preferences()
+            if prefs.get("signal_trash_screenshots_after_create"):
+                extension_bridge.trash_ticket_screenshots(
+                    str(job.get("game_id") or ""),
+                    job.get("images") or [],
+                )
         else:
             self._failed.append((job, rc))
         if self._queue:
