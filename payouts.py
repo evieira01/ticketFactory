@@ -149,6 +149,9 @@ class PayoutsPage(Page):
         self._cas_timer = QTimer(self)
         self._cas_timer.setInterval(1000)
         self._cas_timer.timeout.connect(self._tick_casinos)
+        # Use-for-payout GAT scrape watch (bumped to cancel prior signal's poll).
+        self._payout_gat_watch_gen = 0
+        self._payout_gat_watch_gid = ""
 
         backend.set_payout_complete_callback(lambda res: run_on_ui(lambda: self._on_batch_complete(res)))
 
@@ -609,15 +612,79 @@ class PayoutsPage(Page):
             self.update_requirements_summary()
 
     # ---------------- extension signal ---------------- #
+    def _resolve_signal_game_start(self, signal: dict, game_id: str) -> str:
+        """Prefer signal.gameStart, else inbox scrape lookup. Mutates signal when found."""
+        raw = ""
+        if signal.get("gameStart"):
+            raw = extension_bridge.format_payout_timestamp(signal) or ""
+        if raw and _is_valid_timestamp(raw):
+            return raw
+        gid = str(game_id or "").strip()
+        if not gid:
+            return ""
+        try:
+            looked = extension_bridge.lookup_game_start(gid)
+        except Exception:  # noqa: BLE001
+            logger.debug("lookup_game_start failed for payout apply", exc_info=True)
+            looked = None
+        if not looked:
+            return ""
+        formatted = extension_bridge.format_payout_timestamp({"gameStart": looked}) or looked
+        if formatted and _is_valid_timestamp(formatted):
+            signal["gameStart"] = looked
+            return formatted
+        return ""
+
+    def _arm_payout_ts_watch(self, generation: int, game_id: str, tries: int = 0) -> None:
+        """Poll game_starts.json after opening GAT until Start Time lands (or give up)."""
+        if generation != self._payout_gat_watch_gen:
+            return
+        gid = str(game_id or "").strip()
+        if not gid or gid.casefold() != str(self._payout_gat_watch_gid or "").casefold():
+            return
+        # User already typed something — stop watching.
+        if _is_valid_timestamp(self.ts_entry.text()):
+            return
+        found = ""
+        try:
+            looked = extension_bridge.lookup_game_start(gid)
+            if looked:
+                found = extension_bridge.format_payout_timestamp({"gameStart": looked}) or looked
+        except Exception:  # noqa: BLE001
+            logger.debug("payout GAT watch lookup failed", exc_info=True)
+        if found and _is_valid_timestamp(found):
+            self.ts_entry.setText(found)
+            self.ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
+            short_id = f"{gid[:8]}…"
+            self.status_label.setText(
+                f"Status: Applied signal / {short_id} (game start {found})."
+            )
+            self.update_action_buttons()
+            logger.info("Payout timestamp from GAT scrape: gameId=%s ts=%s", gid, found)
+            return
+        if tries >= 40:  # ~16s
+            self.ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
+            short_id = f"{gid[:8]}…"
+            self.status_label.setText(
+                f"Status: Applied signal / {short_id} "
+                "(enter game timestamp from GAT/Excel)."
+            )
+            return
+        QTimer.singleShot(
+            400,
+            lambda: self._arm_payout_ts_watch(generation, gid, tries + 1),
+        )
+
     def apply_extension_signal(self, signal: dict) -> None:
         """Fill table + game ID from a TFA signal.
 
-        Game timestamp comes from GAT ``game-start-value`` when the extension
-        has scraped it (``gameStart``). Otherwise open GAT so it can be copied.
+        Game timestamp: signal.gameStart, else scraped game_starts.json, else open GAT
+        and keep watching so a later scrape fills the field (including a different
+        signal after a previous Use for payout).
         """
         if not signal:
             return
-        from signals import GAT_URL, _signal_game_id
+        from signals import _signal_game_id
 
         table = (signal.get("number") or "").strip()
         game_id = _signal_game_id(signal)
@@ -625,22 +692,42 @@ class PayoutsPage(Page):
             self.table_entry.setText(table)
         if game_id:
             self.game_id_entry.setText(game_id)
-        game_start = extension_bridge.format_payout_timestamp(signal) if signal.get("gameStart") else ""
+        else:
+            self.game_id_entry.clear()
+
+        # Cancel any prior signal's watch — each apply is a fresh attempt.
+        self._payout_gat_watch_gen += 1
+        gen = self._payout_gat_watch_gen
+        self._payout_gat_watch_gid = game_id
+
+        game_start = self._resolve_signal_game_start(signal, game_id)
         if game_start and _is_valid_timestamp(game_start):
             self.ts_entry.setText(game_start)
+            self.ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
             note = f"game start {game_start}"
         else:
-            note = "enter game timestamp from GAT/Excel"
+            # Never leave the previous signal's timestamp on a new apply.
+            self.ts_entry.clear()
+            if game_id:
+                self.ts_entry.setPlaceholderText("Waiting for GAT scrape…")
+                note = "waiting for GAT scrape…"
+            else:
+                self.ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
+                note = "enter game timestamp from GAT/Excel"
         short_id = f"{game_id[:8]}…" if game_id else "—"
         self.status_label.setText(
             f"Status: Applied signal #{table or '—'} / {short_id} ({note}).")
         self.update_action_buttons()
 
-        gat_id = _signal_game_id(signal)
         sid = str(signal.get("id") or "")
-        if gat_id and not sid.startswith("sos-") and not (game_start and _is_valid_timestamp(game_start)):
+        if (
+            game_id
+            and not sid.startswith("sos-")
+            and not (game_start and _is_valid_timestamp(game_start))
+        ):
             from signals import _open_gat
-            _open_gat(gat_id)
+            _open_gat(game_id)
+            self._arm_payout_ts_watch(gen, game_id)
 
     # ---------------- validation / buttons ---------------- #
     def fields_valid(self) -> bool:
@@ -674,6 +761,8 @@ class PayoutsPage(Page):
             self.continue_btn.setEnabled(self.fields_valid())
 
     def clear_form_after_success(self) -> None:
+        self._payout_gat_watch_gen += 1
+        self._payout_gat_watch_gid = ""
         self._file.update(path=None, excel_ok=False, detected_multiple=None)
         self.set_file_entry_text(None)
         self.status_label.setText("Status: File not selected.")

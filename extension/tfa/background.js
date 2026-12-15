@@ -4,6 +4,14 @@ if (typeof browser === "undefined") var browser = chrome;
 const BRIDGE = "http://127.0.0.1:8765";
 const OFFSCREEN_URL = "offscreen.html";
 const SIGNAL_KEEP_MS = 3 * 24 * 60 * 60 * 1000;
+const REFRESH_TABS_AFTER_RELOAD_KEY = "tfaRefreshTabsAfterReload";
+const EVOLUTION_TAB_URLS = [
+  "https://livecasino.evolutiongaming.com/*",
+  "https://livecasino-internal.evolutiongaming.com/*",
+  "https://livecasino.evo-games.com/*",
+  "https://*.evolutiongaming.com/*",
+  "https://*.evo-games.com/*",
+];
 
 let signals = [];
 // Every writer of the shared signals array goes through this queue. Content
@@ -846,6 +854,31 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return;
   }
 
+  if (message.type === "reloadExtension") {
+    // User-triggered from Ticket Factory Settings after file update — never on startup.
+    // Flag so the new SW refreshes Evolution tabs (content scripts need a page reload).
+    sendResponse({ ok: true });
+    const armAndReload = () => {
+      setTimeout(() => {
+        try {
+          chrome.runtime.reload();
+        } catch (e) {
+          console.warn("[TFA] chrome.runtime.reload failed:", e);
+        }
+      }, 250);
+    };
+    try {
+      const store = chrome.storage.session || browser.storage.local;
+      store.set({ [REFRESH_TABS_AFTER_RELOAD_KEY]: true }, () => {
+        void chrome.runtime.lastError;
+        armAndReload();
+      });
+    } catch (e) {
+      armAndReload();
+    }
+    return false;
+  }
+
   if (message.type === "syncNow") {
     syncNow()
       .then(() => sendResponse({ ok: true }))
@@ -1116,12 +1149,41 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
+function refreshEvolutionTabsAfterReload() {
+  const store = chrome.storage.session || browser.storage.local;
+  store.get([REFRESH_TABS_AFTER_RELOAD_KEY], (result) => {
+    if (chrome.runtime.lastError) return;
+    if (!(result && result[REFRESH_TABS_AFTER_RELOAD_KEY])) return;
+    store.remove([REFRESH_TABS_AFTER_RELOAD_KEY], () => {
+      void chrome.runtime.lastError;
+    });
+    chrome.tabs.query({ url: EVOLUTION_TAB_URLS }, (tabs) => {
+      if (chrome.runtime.lastError || !tabs || !tabs.length) return;
+      let n = 0;
+      for (const tab of tabs) {
+        if (!tab || tab.id == null) continue;
+        try {
+          chrome.tabs.reload(tab.id);
+          n += 1;
+        } catch (e) {
+          /* ignore */
+        }
+      }
+      if (n) console.log("[TFA] Refreshed", n, "Evolution tab(s) after extension reload");
+    });
+  });
+}
+
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create("tfa-tick", { periodInMinutes: 5 });
   void syncNow();
+  refreshEvolutionTabsAfterReload();
 });
 chrome.runtime.onStartup.addListener(() => {
   void syncNow();
 });
+
+// Service worker wake after chrome.runtime.reload() — pick up the one-shot tab refresh.
+refreshEvolutionTabsAfterReload();
 
 void syncNow();

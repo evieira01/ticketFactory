@@ -129,6 +129,11 @@ async function connect() {
         void chrome.runtime.lastError;
       });
     }
+    if (msg.type === "reload_extension") {
+      chrome.runtime.sendMessage({ type: "reloadExtension" }, () => {
+        void chrome.runtime.lastError;
+      });
+    }
   };
 
   ws.onclose = () => {

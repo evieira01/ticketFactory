@@ -73,6 +73,7 @@ class GamePage(Page):
         self._game_ts_watch_gen = 0
         self._gat_crop_attached = ""
         self._gat_opened_for = ""
+        self._tfa_offline_warned = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 12, 16, 12)
@@ -232,6 +233,8 @@ class GamePage(Page):
     def _issue_changed(self, *_args) -> None:
         issue = self.issue.currentText()
         self.zones.set_history_game_type(self._game_type)
+        self.winning_number.set_history_game_type(self._game_type)
+        self.scalable_bj.set_history_game_type(self._game_type)
         self.zones.set_issue(issue)
         self.ball_frame.setVisible(issue == "Ball fell back into the bulb")
         self.undo_cb.setVisible(issue == "Balls not floating")
@@ -333,19 +336,22 @@ class GamePage(Page):
     def _on_images_changed(self) -> None:
         if not self.images.paths:
             return
-        detected = _game_id_from_images(self.images.paths)
-        if detected:
-            current = self.game_id_entry.text().strip()
-            if current.casefold() != detected.casefold():
-                self.game_id_entry.setText(detected)
-            # Avoid restarting watches when auto-attach adds the GAT crop itself.
-            if self._gat_opened_for.casefold() == detected.casefold():
-                self._try_fill_game_ts()
-                self._try_attach_gat_crop()
+        try:
+            detected = _game_id_from_images(self.images.paths)
+            if detected:
+                current = self.game_id_entry.text().strip()
+                if current.casefold() != detected.casefold():
+                    self.game_id_entry.setText(detected)
+                # Avoid restarting watches when auto-attach adds the GAT crop itself.
+                if self._gat_opened_for.casefold() == detected.casefold():
+                    self._try_fill_game_ts()
+                    self._try_attach_gat_crop()
+                    return
+                self._start_gat_for_game_id(detected)
                 return
-            self._start_gat_for_game_id(detected)
-            return
-        self._try_attach_gat_crop()
+            self._try_attach_gat_crop()
+        except Exception:  # noqa: BLE001
+            logger.exception("Game image change / GAT hook failed")
 
     def _on_game_id_edited(self) -> None:
         game_id = self.game_id_entry.text().strip()
@@ -353,58 +359,104 @@ class GamePage(Page):
             self._start_gat_for_game_id(game_id)
 
     def _start_gat_for_game_id(self, game_id: str) -> None:
+        """Open GAT / arm watches. Soft-fails if TFA is missing or misbehaving."""
         gid = str(game_id or "").strip()
         if not gid:
             return
-        same = self._gat_opened_for.casefold() == gid.casefold()
-        if not same:
-            self._gat_opened_for = gid
-            self._gat_crop_attached = ""
+        try:
+            same = self._gat_opened_for.casefold() == gid.casefold()
+            connected = False
+            try:
+                connected = bool(extension_bridge.extension_connected())
+            except Exception:  # noqa: BLE001
+                logger.debug("extension_connected() failed", exc_info=True)
+                connected = False
+            if not same:
+                self._gat_opened_for = gid
+                self._gat_crop_attached = ""
+                if not self.game_ts_entry.text().strip():
+                    if connected:
+                        self.game_ts_entry.setPlaceholderText("Waiting for GAT scrape…")
+                    else:
+                        self.game_ts_entry.setPlaceholderText(
+                            "TFA not connected — enter timestamp manually"
+                        )
+                if connected:
+                    from signals import _open_gat
+                    _open_gat(gid)
+                elif not getattr(self, "_tfa_offline_warned", False):
+                    self._tfa_offline_warned = True
+                    logger.info(
+                        "Game GAT skipped — Ticket Factory Assist not connected (gameId=%s)",
+                        gid,
+                    )
+                    util.warning(
+                        self,
+                        "Ticket Factory Assist",
+                        "Ticket Factory Assist is not connected.\n\n"
+                        "You can still create the ticket — enter the Game Timestamp "
+                        "manually (and add screenshots). Install/update TFA in Settings "
+                        "when you want auto scrape.",
+                    )
+            self._game_ts_watch_gen += 1
+            gen = self._game_ts_watch_gen
+            # Without TFA, polling is pointless noise — one try only for leftover files.
             if not self.game_ts_entry.text().strip():
-                self.game_ts_entry.setPlaceholderText("Waiting for GAT scrape…")
-            from signals import _open_gat
-            _open_gat(gid)
-        self._game_ts_watch_gen += 1
-        gen = self._game_ts_watch_gen
-        if not self.game_ts_entry.text().strip():
-            self._arm_game_ts_watch(gen)
-        self._arm_gat_crop_watch(gen)
+                self._arm_game_ts_watch(gen, max_tries=40 if connected else 1)
+            self._arm_gat_crop_watch(gen, max_tries=40 if connected else 1)
+        except Exception:  # noqa: BLE001
+            logger.exception("Game GAT start failed for gameId=%s", gid)
+            if not self.game_ts_entry.text().strip():
+                self.game_ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
 
     def _retry_gat_capture(self) -> None:
         game_id = self.game_id_entry.text().strip() or _game_id_from_images(self.images.paths)
         if not game_id:
             util.warning(self, "Retry", "Add a game-ID image or enter a game ID first.")
             return
-        if not extension_bridge.extension_connected():
-            util.warning(self, "Retry", "Ticket Factory Assist is not connected.")
-            return
-        previous = extension_bridge.lookup_gat_crop(game_id)
-        if previous is not None:
-            prev = os.path.abspath(str(previous))
-            self.images.paths[:] = [
-                p for p in self.images.paths if os.path.abspath(p) != prev
-            ]
-            self.images._refresh()
-        self._gat_crop_attached = ""
-        self._gat_opened_for = ""
-        self.game_id_entry.setText(game_id)
-        self.game_ts_entry.setText("")
-        self.game_ts_entry.setPlaceholderText("Waiting for GAT scrape…")
-        if not extension_bridge.retry_gat_scrape_and_capture(game_id):
-            util.warning(self, "Retry", "Could not reach Ticket Factory Assist.")
-            return
-        self._gat_opened_for = game_id
-        self._game_ts_watch_gen += 1
-        gen = self._game_ts_watch_gen
-        self._arm_game_ts_watch(gen)
-        self._arm_gat_crop_watch(gen)
-        logger.info("Game Retry GAT scrape/screenshot for gameId=%s", game_id)
+        try:
+            if not extension_bridge.extension_connected():
+                util.warning(
+                    self,
+                    "Retry",
+                    "Ticket Factory Assist is not connected.\n"
+                    "Install/update it in Settings, or enter the timestamp manually.",
+                )
+                return
+            previous = extension_bridge.lookup_gat_crop(game_id)
+            if previous is not None:
+                prev = os.path.abspath(str(previous))
+                self.images.paths[:] = [
+                    p for p in self.images.paths if os.path.abspath(p) != prev
+                ]
+                self.images._refresh()
+            self._gat_crop_attached = ""
+            self._gat_opened_for = ""
+            self.game_id_entry.setText(game_id)
+            self.game_ts_entry.setText("")
+            self.game_ts_entry.setPlaceholderText("Waiting for GAT scrape…")
+            if not extension_bridge.retry_gat_scrape_and_capture(game_id):
+                util.warning(self, "Retry", "Could not reach Ticket Factory Assist.")
+                return
+            self._gat_opened_for = game_id
+            self._game_ts_watch_gen += 1
+            gen = self._game_ts_watch_gen
+            self._arm_game_ts_watch(gen)
+            self._arm_gat_crop_watch(gen)
+            logger.info("Game Retry GAT scrape/screenshot for gameId=%s", game_id)
+        except Exception:  # noqa: BLE001
+            logger.exception("Game Retry GAT failed for gameId=%s", game_id)
+            util.warning(self, "Retry", "GAT retry failed. Enter the timestamp manually.")
 
     def _try_fill_game_ts(self) -> bool:
         game_id = self.game_id_entry.text().strip()
         if not game_id or self.game_ts_entry.text().strip():
             return bool(self.game_ts_entry.text().strip())
-        start = extension_bridge.lookup_game_start(game_id)
+        try:
+            start = extension_bridge.lookup_game_start(game_id)
+        except Exception:  # noqa: BLE001
+            logger.debug("lookup_game_start raised", exc_info=True)
+            return False
         if not start:
             return False
         formatted = extension_bridge.format_payout_timestamp({"gameStart": start}) or start
@@ -413,20 +465,33 @@ class GamePage(Page):
         logger.info("Game timestamp from GAT scrape: gameId=%s ts=%s", game_id, formatted)
         return True
 
-    def _arm_game_ts_watch(self, generation: int, tries: int = 0) -> None:
+    def _arm_game_ts_watch(self, generation: int, tries: int = 0, max_tries: int = 40) -> None:
         if generation != self._game_ts_watch_gen:
             return
-        if self._try_fill_game_ts():
+        try:
+            if self._try_fill_game_ts():
+                return
+        except Exception:  # noqa: BLE001
+            logger.debug("Game timestamp watch tick failed", exc_info=True)
             return
-        if tries >= 40:
+        if tries >= max_tries:
+            if not self.game_ts_entry.text().strip():
+                self.game_ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
             return
-        QTimer.singleShot(400, lambda: self._arm_game_ts_watch(generation, tries + 1))
+        QTimer.singleShot(
+            400,
+            lambda: self._arm_game_ts_watch(generation, tries + 1, max_tries),
+        )
 
     def _try_attach_gat_crop(self) -> bool:
         game_id = self.game_id_entry.text().strip()
         if not game_id:
             return False
-        path = extension_bridge.lookup_gat_crop(game_id)
+        try:
+            path = extension_bridge.lookup_gat_crop(game_id)
+        except Exception:  # noqa: BLE001
+            logger.debug("lookup_gat_crop raised", exc_info=True)
+            return False
         if path is None:
             return False
         abs_path = os.path.abspath(str(path))
@@ -434,24 +499,37 @@ class GamePage(Page):
         if already and self._gat_crop_attached.casefold() == game_id.casefold():
             return True
         if not already:
-            self.images.add_paths([abs_path])
-            prefs = backend.load_signals_preferences()
-            if prefs.get("signal_gat_crop_save_desktop"):
-                extension_bridge.copy_gat_crop_to_desktop(
-                    game_id, self.game_ts_entry.text().strip()
+            try:
+                self.images.add_paths([abs_path])
+                prefs = backend.load_signals_preferences()
+                if prefs.get("signal_gat_crop_save_desktop"):
+                    extension_bridge.copy_gat_crop_to_desktop(
+                        game_id, self.game_ts_entry.text().strip()
+                    )
+                logger.info(
+                    "Game auto-attached GAT crop for gameId=%s path=%s", game_id, abs_path
                 )
-            logger.info("Game auto-attached GAT crop for gameId=%s path=%s", game_id, abs_path)
+            except Exception:  # noqa: BLE001
+                logger.exception("Game GAT crop attach failed for gameId=%s", game_id)
+                return False
         self._gat_crop_attached = game_id
         return True
 
-    def _arm_gat_crop_watch(self, generation: int, tries: int = 0) -> None:
+    def _arm_gat_crop_watch(self, generation: int, tries: int = 0, max_tries: int = 40) -> None:
         if generation != self._game_ts_watch_gen:
             return
-        if self._try_attach_gat_crop():
+        try:
+            if self._try_attach_gat_crop():
+                return
+        except Exception:  # noqa: BLE001
+            logger.debug("Game crop watch tick failed", exc_info=True)
             return
-        if tries >= 40:
+        if tries >= max_tries:
             return
-        QTimer.singleShot(400, lambda: self._arm_gat_crop_watch(generation, tries + 1))
+        QTimer.singleShot(
+            400,
+            lambda: self._arm_gat_crop_watch(generation, tries + 1, max_tries),
+        )
 
     def create_ticket(self) -> None:
         logger.info("Button pressed: Create Ticket (Game)")
@@ -580,6 +658,7 @@ class GamePage(Page):
         self._game_ts_watch_gen += 1
         self._gat_crop_attached = ""
         self._gat_opened_for = ""
+        self._tfa_offline_warned = False
         self.game_id_entry.setText("")
         self.game_ts_entry.setText("")
         self.game_ts_entry.setPlaceholderText("YYYY-MM-DD HH:MM:SS UTC")
@@ -640,10 +719,13 @@ class GamePage(Page):
             util.play_sound()
             prefs = backend.load_signals_preferences()
             if prefs.get("signal_trash_screenshots_after_create"):
-                extension_bridge.trash_ticket_screenshots(
-                    str(job.get("game_id") or ""),
-                    job.get("images") or [],
-                )
+                try:
+                    extension_bridge.trash_ticket_screenshots(
+                        str(job.get("game_id") or ""),
+                        job.get("images") or [],
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.exception("trash_ticket_screenshots failed after Game create")
         else:
             self._failed.append((job, rc))
         if self._queue:

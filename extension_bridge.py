@@ -217,10 +217,30 @@ def retry_gat_scrape_and_capture(game_id: str) -> bool:
     return open_gat_in_extension(game_id, retry=True)
 
 
+def request_extension_reload() -> bool:
+    """Ask connected TFA to chrome.runtime.reload() after an on-disk update.
+
+    Only sent on user action (Settings → Install/Update). Never on TF startup.
+    """
+    sent = broadcast_ws({"type": "reload_extension"})
+    if sent:
+        logger.info("Asked TFA to reload itself (%s client(s))", sent)
+        return True
+    logger.info("TFA not connected — cannot reload extension remotely")
+    return False
+
+
 def inbox_dir() -> Path:
     target = Path.home() / "Documents" / "factory" / "inbox"
     target.mkdir(parents=True, exist_ok=True)
     (target / "processed").mkdir(parents=True, exist_ok=True)
+    # Avoid FileNotFoundError spam from Game/Signals GAT watches before first scrape.
+    starts = target / "game_starts.json"
+    if not starts.is_file():
+        try:
+            starts.write_text('{"starts": {}}\n', encoding="utf-8")
+        except OSError:
+            pass
     return target
 
 
@@ -461,8 +481,15 @@ def lookup_game_start(game_id: str) -> Optional[str]:
     gid = str(game_id or "").strip()
     if not gid:
         return None
-    with _inbox_io_lock:
-        data = _read_json(game_starts_path()) or {}
+    path = game_starts_path()
+    if not path.is_file():
+        return None
+    try:
+        with _inbox_io_lock:
+            data = _read_json(path) or {}
+    except Exception:  # noqa: BLE001
+        logger.debug("lookup_game_start failed for %s", gid, exc_info=True)
+        return None
     starts = data.get("starts") if isinstance(data.get("starts"), dict) else {}
     if not isinstance(starts, dict):
         return None
@@ -1017,6 +1044,9 @@ def _read_json(path: Path) -> Optional[dict]:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else None
+    except FileNotFoundError:
+        # Normal before the first write — watchers poll this often.
+        return None
     except (OSError, json.JSONDecodeError) as e:
         logger.warning("Failed to read %s: %s", path, e)
         return None

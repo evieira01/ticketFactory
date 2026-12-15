@@ -2208,9 +2208,14 @@ def remember_recent_description(
 def load_signals_preferences():
     """Load Signals display and ticket preferences."""
     data = _read_payout_preferences_raw()
-    mode = str(data.get("signals_open_mode", "GAT") or "GAT").strip()
-    if mode not in ("GAT", "Ticket"):
-        mode = "GAT"
+    if "signals_open_mode" not in data:
+        # Persist default so Settings / Signals share the same stored value.
+        _write_payout_preferences_merged({"signals_open_mode": "Ticket"})
+        mode = "Ticket"
+    else:
+        mode = str(data.get("signals_open_mode") or "Ticket").strip()
+        if mode not in ("GAT", "Ticket"):
+            mode = "Ticket"
     return {
         "signals_open_mode": mode,
         "signal_ticket_downtime": bool(data.get("signal_ticket_downtime", False)),
@@ -2225,9 +2230,9 @@ def load_signals_preferences():
 
 
 def save_signals_open_mode(mode: str):
-    cleaned = str(mode or "GAT").strip()
+    cleaned = str(mode or "Ticket").strip()
     if cleaned not in ("GAT", "Ticket"):
-        cleaned = "GAT"
+        cleaned = "Ticket"
     _write_payout_preferences_merged({"signals_open_mode": cleaned})
 
 

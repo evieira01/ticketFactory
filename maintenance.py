@@ -352,7 +352,7 @@ class MaintenancePage(Page):
         self._run_batch(
             "Mute", backend.mute, self.ongoing_tables, tables_override, (self.ongoing_time.text(),),
             sticky=self._sticky_builder(
-                "Hello @servicedesk, please add sticky note for following tables operating with no audio:"),
+                "Hello @customersupport, please add sticky note for following tables operating with no audio:"),
             retry=self.mute_tables,
         )
 
@@ -367,7 +367,7 @@ class MaintenancePage(Page):
             "LR-AutoMode", backend.autoRoulette, self.ongoing_tables, tables_override,
             (self.ongoing_time.text(),),
             sticky=self._sticky_builder(
-                "Hello @servicedesk, please add sticky note for following LR tables "
+                "Hello @customersupport, please add sticky note for following LR tables "
                 "operating with no game host:"),
             retry=self.lr_auto_mode,
         )

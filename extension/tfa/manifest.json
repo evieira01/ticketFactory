@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Ticket Factory Assist",
-  "version": "0.1.19",
+  "version": "0.1.21",
   "description": "Ticket Factory Assist (TFA) — capture TAKE signals into the Ticket Factory inbox.",
   "permissions": ["storage", "tabs", "alarms", "offscreen", "webNavigation"],
   "icons": {

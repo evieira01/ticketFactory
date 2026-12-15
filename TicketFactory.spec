@@ -34,6 +34,8 @@ a = Analysis(
         ('assets/pachinko-do-nothing.jpg', 'assets'),
         ('skins/new-look-test/main.pyw', 'skins/new-look-test'),
         ('app_info.py', '.'),
+        # TFA only — never package extension/custom-field
+        ('extension/tfa', 'extension/tfa'),
     ] + tesseract_datas,
     hiddenimports=[],
     hookspath=[],

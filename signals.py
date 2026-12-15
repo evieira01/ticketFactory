@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 
 SIGNALS_SIZE = (420, 520)
 TICKET_SIZE = (420, 620)
-ARCHIVE_SIZE = (520, 400)
+ARCHIVE_SIZE = (540, 420)
 
 W_TABLE, W_SIGNAL, W_TIME, W_ACTION = 70, 190, 80, 28
 GAT_URL = "https://livecasino.evo-games.com/backoffice#/ext/bo-frontend/angular/#/gat/view/{id}"
@@ -63,9 +63,12 @@ def _open_gat(game_id: str) -> None:
     gid = str(game_id or "").strip()
     if not gid:
         return
-    if extension_bridge.open_gat_in_extension(gid):
-        return
-    webbrowser.open(GAT_URL.format(id=gid))
+    try:
+        if extension_bridge.open_gat_in_extension(gid):
+            return
+        webbrowser.open(GAT_URL.format(id=gid))
+    except Exception:  # noqa: BLE001
+        logger.exception("Failed to open GAT for gameId=%s", gid)
 _DAY_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
@@ -91,7 +94,7 @@ def _day_action_button(text: str, on_click) -> QPushButton:
 
 
 def _day_header_widget(heading: str, action_text: str, on_click) -> QWidget:
-    """Day label + Archive/Unarchive sitting right next to it (not shoved to the far edge)."""
+    """Day label + Archive/Unarchive. Label width is fixed so action buttons line up."""
     wrap = QWidget()
     wrap.setAutoFillBackground(True)
     wrap.setObjectName("dayHeader")
@@ -104,6 +107,8 @@ def _day_header_widget(heading: str, action_text: str, on_click) -> QWidget:
     f.setBold(True)
     lb.setFont(f)
     lb.setStyleSheet("color: #bdbdbd; background: transparent;")
+    # Wide enough for "YESTERDAY" / "Mon 12 Jan" so Unarchive/Archive share one column.
+    lb.setFixedWidth(96)
     lay.addWidget(lb)
     lay.addWidget(_day_action_button(action_text, on_click))
     lay.addStretch(1)
@@ -140,7 +145,7 @@ class SignalsPage(Page):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 12, 16, 12)
 
-        self.mode = SegmentedButton(["GAT", "Ticket"], prefs.get("signals_open_mode", "GAT"),
+        self.mode = SegmentedButton(["Ticket", "GAT"], prefs.get("signals_open_mode", "Ticket"),
                                     width=148, height=32)
         self.mode.changed.connect(self._mode_changed)
         back = button("Back", self.go_back.emit, width=80, height=32)
@@ -204,6 +209,16 @@ class SignalsPage(Page):
 
     def on_show(self) -> None:
         super().on_show()
+        # Pick up Settings preference changes without restarting.
+        prefs = backend.load_signals_preferences()
+        mode = prefs.get("signals_open_mode", "Ticket")
+        if mode in ("GAT", "Ticket") and self.mode.value() != mode:
+            self.mode.set_value(mode)
+            combo = getattr(self, "mode_combo", None)
+            if combo is not None:
+                combo.blockSignals(True)
+                combo.setCurrentText(mode)
+                combo.blockSignals(False)
         saved = self._saved_scroll
         self._saved_scroll = None
         self.refresh_list(preserve_scroll=False)
@@ -308,7 +323,7 @@ class SignalsPage(Page):
     def _mode_changed(self, value: str) -> None:
         mode = (value or "GAT").strip()
         if mode not in ("GAT", "Ticket"):
-            mode = "GAT"
+            mode = "Ticket"
             self.mode.set_value(mode)
         backend.save_signals_open_mode(mode)
 
@@ -574,7 +589,7 @@ class SignalsPage(Page):
             SosTicketDialog(sig, self).exec()
             return
         game_id = _signal_game_id(sig)
-        if (self.mode.value() or "GAT") == "Ticket":
+        if (self.mode.value() or "Ticket") == "Ticket":
             logger.info("Signals Ticket mode → Signal Ticket (id=%s gameId=%s)",
                         sig.get("id"), game_id or "(missing)")
             self.open_ticket.emit(sig)
@@ -736,7 +751,7 @@ class ArchiveDialog(QDialog):
 
         row = QHBoxLayout()
         self.revert_btn = button("Revert", self._toggle_revert, "secondary", 100)
-        self.delete_btn = button("Delete", self._toggle_delete, "danger", 100)
+        self.delete_btn = button("Delete", self._toggle_delete, "secondary", 100)
         self.delete_all_btn = button("Delete all", self._delete_all, "danger", 110)
         row.addWidget(self.revert_btn)
         row.addWidget(self.delete_btn)
@@ -752,10 +767,11 @@ class ArchiveDialog(QDialog):
             self.revert_btn.set_chrome(bg="#2d7d2d", hover="#236b23")
         else:
             self.revert_btn.set_chrome(bg=theme.GRAY_BTN, hover=theme.GRAY_BTN_HOVER)
+        # Inactive Delete matches Revert (gray); active = danger so the mode is obvious.
         if mode == "delete":
             self.delete_btn.set_chrome(bg=theme.DANGER, hover=theme.DANGER_HOVER)
         else:
-            self.delete_btn.set_chrome(bg=theme.DANGER, hover=theme.DANGER_HOVER)
+            self.delete_btn.set_chrome(bg=theme.GRAY_BTN, hover=theme.GRAY_BTN_HOVER)
         self._refresh()
 
     def _toggle_revert(self) -> None:
@@ -1072,7 +1088,10 @@ class TicketDialog(Page):
 
     def _issue_changed(self, *_args) -> None:
         issue = self.issue_combo.currentText()
-        self.zones.set_history_game_type(self._game_type())
+        gt = self._game_type()
+        self.zones.set_history_game_type(gt)
+        self.winning_number.set_history_game_type(gt)
+        self.scalable_bj.set_history_game_type(gt)
         self.zones.set_issue(issue)
         self.ball_frame.setVisible(issue == "Ball fell back into the bulb")
         self.undo_cb.setVisible(issue == "Balls not floating")

@@ -1229,10 +1229,18 @@ class WinningNumberComponents(QWidget):
         lay.addWidget(self.nano_poler)
 
         lay.addSpacing(4)
-        lay.addWidget(QLabel("Description (optional)"))
+        self._history_game_type = ""
         self.description_edit = QPlainTextEdit()
         self.description_edit.setPlaceholderText("Optional")
         self.description_edit.setFixedHeight(60)
+        self._description_header, self._description_history_btn = make_description_heading(
+            "Description (optional)",
+            self.description_edit,
+            section="game",
+            game_type_getter=lambda: self._history_game_type,
+            use_bold=False,
+        )
+        lay.addWidget(self._description_header)
         lay.addWidget(self.description_edit)
 
         self._sync_actions(self.auto_capture.isChecked())
@@ -1240,6 +1248,9 @@ class WinningNumberComponents(QWidget):
 
     def _sync_actions(self, checked: bool) -> None:
         self._actions.setVisible(bool(checked))
+
+    def set_history_game_type(self, game_type: str) -> None:
+        self._history_game_type = str(game_type or "")
 
     def reset(self) -> None:
         self.auto_capture.setChecked(True)
@@ -1379,12 +1390,23 @@ class ScalableBlackjackExtras(QWidget):
         lay.addWidget(self._disposal_block)
 
         lay.addSpacing(2)
-        lay.addWidget(QLabel("Description (optional)"))
+        self._history_game_type = ""
         self.description_edit = QPlainTextEdit()
         self.description_edit.setPlaceholderText("Optional")
         self.description_edit.setFixedHeight(60)
+        self._description_header, self._description_history_btn = make_description_heading(
+            "Description (optional)",
+            self.description_edit,
+            section="game",
+            game_type_getter=lambda: self._history_game_type,
+            use_bold=False,
+        )
+        lay.addWidget(self._description_header)
         lay.addWidget(self.description_edit)
         self.hide()
+
+    def set_history_game_type(self, game_type: str) -> None:
+        self._history_game_type = str(game_type or "")
 
     def reset(self) -> None:
         self.color_sel.set_value("Blue")

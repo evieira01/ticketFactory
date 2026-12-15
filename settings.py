@@ -42,7 +42,7 @@ from util import Page, bold, button, label, make_header, run_job  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-SETTINGS_SIZE = (440, 520)
+SETTINGS_SIZE = (440, 620)
 _FETCH_WARNING = "Note: if tables update takes more than 1min 30s, Jira might be experiencing issues."
 
 
@@ -504,6 +504,21 @@ class SettingsPage(Page):
         lay.addSpacing(12)
         lay.addWidget(bold("Signals"))
         prefs = backend.load_signals_preferences()
+        lay.addWidget(label("Double-click opens:"))
+        self.signals_open_modes = QButtonGroup(self)
+        open_row = QHBoxLayout()
+        for mode, title in (("Ticket", "Ticket"), ("GAT", "GAT")):
+            option = QRadioButton(title)
+            option.setStyleSheet("QRadioButton { spacing: 3px; }")
+            option.setProperty("signals_open_mode", mode)
+            option.setChecked(prefs.get("signals_open_mode", "Ticket") == mode)
+            self.signals_open_modes.addButton(option)
+            option.toggled.connect(
+                lambda checked, value=mode: self._set_signals_open_mode(value) if checked else None
+            )
+            open_row.addWidget(option)
+        open_row.addStretch(1)
+        lay.addLayout(open_row)
         self.gat_crop_desktop = QCheckBox("Save GAT screenshot to Desktop")
         self.gat_crop_desktop.setChecked(bool(prefs.get("signal_gat_crop_save_desktop", False)))
         self.gat_crop_desktop.setToolTip(
@@ -522,8 +537,28 @@ class SettingsPage(Page):
         self.trash_screenshots.toggled.connect(self._set_trash_screenshots)
         lay.addWidget(self.trash_screenshots)
 
+        lay.addSpacing(12)
+        lay.addWidget(bold("Ticket Factory Assist"))
+        import tfa_install  # noqa: E402
+        self._tfa_status = label(tfa_install.status_line(), "small", wrap=True)
+        lay.addWidget(self._tfa_status)
+        lay.addWidget(
+            button("Install / Update extension", self._install_tfa, width=220),
+            0,
+            Qt.AlignmentFlag.AlignLeft,
+        )
+        lay.addWidget(
+            label(
+                "Unpacks TFA into Documents\\factory\\extension\\tfa. "
+                "First time: Load unpacked in Chrome from that folder. "
+                "Later: this button updates files and reloads TFA if it is connected.",
+                "small",
+                wrap=True,
+            )
+        )
+
         lay.addSpacing(16)
-        lay.addWidget(bold("Theme"))
+        lay.addWidget(bold("Style"))
         from app_info import (
             CLASSIC_ACCENT_CHOICES,
             CLASSIC_ACCENT_LABELS,
@@ -586,11 +621,19 @@ class SettingsPage(Page):
         backend.save_hide_divide_refunds(enabled)
         self.hide_divide_refunds_changed.emit(enabled)
 
+    def _set_signals_open_mode(self, mode: str) -> None:
+        backend.save_signals_open_mode(mode)
+
     def _set_gat_crop_desktop(self, enabled: bool) -> None:
         backend.save_signal_gat_crop_save_desktop_preference(enabled)
 
     def _set_trash_screenshots(self, enabled: bool) -> None:
         backend.save_signal_trash_screenshots_after_create_preference(enabled)
+
+    def _install_tfa(self) -> None:
+        import tfa_install  # noqa: E402
+        tfa_install.run_install_flow(self)
+        self._tfa_status.setText(tfa_install.status_line())
 
     def _classic_radio_checked(self) -> bool:
         from app_info import UI_SHELL_CLASSIC, UI_SHELL_LABELS
@@ -638,7 +681,7 @@ class SettingsPage(Page):
             return
         name = UI_SHELL_LABELS.get(shell, shell)
         if not util.confirm(
-            self, "Theme",
+            self, "Style",
             f"Switch to {name} and restart Ticket Factory now?",
         ):
             # Revert radio to the still-active shell without re-prompting.

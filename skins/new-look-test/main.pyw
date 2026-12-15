@@ -509,8 +509,8 @@ def _restyle_signals(page: SignalsPage, on_apply_payout=None) -> None:
     # Compact "Mode: [GAT▾]" — SegmentedButton stays hidden as source of truth.
     combo = QComboBox()
     combo.setObjectName("modeCombo")
-    combo.addItems(["GAT", "Ticket"])
-    combo.setCurrentText(page.mode.value() or "GAT")
+    combo.addItems(["Ticket", "GAT"])
+    combo.setCurrentText(page.mode.value() or "Ticket")
     combo.setFixedHeight(28)
     combo.setFixedWidth(96)
     combo.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -971,6 +971,31 @@ class SettingsLook(QWidget):
         self.hide_divide_refunds.toggled.connect(self._set_hide_divide_refunds)
         lay.addWidget(self.hide_divide_refunds)
 
+        lay.addWidget(_muted(QLabel("Signals")))
+        sig_prefs = backend.load_signals_preferences()
+        open_row = QHBoxLayout()
+        open_row.setSpacing(12)
+        open_row.addWidget(QLabel("Double-click opens:"))
+        self._signals_open_group = QButtonGroup(self)
+        for mode in ("Ticket", "GAT"):
+            opt = QRadioButton(mode)
+            opt.setChecked(sig_prefs.get("signals_open_mode", "Ticket") == mode)
+            self._signals_open_group.addButton(opt)
+            opt.toggled.connect(
+                lambda checked, value=mode: backend.save_signals_open_mode(value) if checked else None
+            )
+            open_row.addWidget(opt)
+        open_row.addStretch(1)
+        lay.addLayout(open_row)
+
+        import tfa_install  # noqa: E402
+        lay.addWidget(_muted(QLabel("Ticket Factory Assist")))
+        self._tfa_status = QLabel(tfa_install.status_line())
+        self._tfa_status.setWordWrap(True)
+        self._tfa_status.setStyleSheet(f"color: {SK_MUTED}; font-size: 8pt;")
+        lay.addWidget(self._tfa_status)
+        lay.addWidget(util.button("Install / Update extension", self._install_tfa, height=26))
+
         from app_info import (
             CLASSIC_ACCENT_CHOICES,
             CLASSIC_ACCENT_LABELS,
@@ -980,7 +1005,7 @@ class SettingsLook(QWidget):
             UI_SHELL_TABBED,
             VERSION,
         )
-        lay.addWidget(_muted(QLabel("Theme")))
+        lay.addWidget(_muted(QLabel("Style")))
         look_row = QHBoxLayout()
         look_row.setSpacing(12)
         self._look_group = QButtonGroup(self)
@@ -1031,6 +1056,11 @@ class SettingsLook(QWidget):
         backend.save_hide_divide_refunds(enabled)
         self.hide_divide_refunds_changed.emit(enabled)
 
+    def _install_tfa(self) -> None:
+        import tfa_install  # noqa: E402
+        tfa_install.run_install_flow(self)
+        self._tfa_status.setText(tfa_install.status_line())
+
     def _classic_radio_checked(self) -> bool:
         from app_info import UI_SHELL_CLASSIC, UI_SHELL_LABELS
         want = UI_SHELL_LABELS[UI_SHELL_CLASSIC]
@@ -1073,7 +1103,7 @@ class SettingsLook(QWidget):
             backend.save_ui_shell(shell)
             return
         name = UI_SHELL_LABELS.get(shell, shell)
-        if not util.confirm(self, "Theme",
+        if not util.confirm(self, "Style",
                             f"Switch to {name} and restart Ticket Factory now?"):
             for btn in self._look_group.buttons():
                 want = UI_SHELL_LABELS.get(previous, previous)
