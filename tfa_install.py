@@ -149,20 +149,6 @@ def copy_install_path_to_clipboard() -> str:
     return path
 
 
-def open_chrome_extensions_page() -> None:
-    """Best-effort open chrome://extensions (OS may hand off to the default browser)."""
-    try:
-        os.startfile("chrome://extensions")  # type: ignore[attr-defined]
-        return
-    except (AttributeError, OSError):
-        pass
-    # Chrome often ignores chrome: URLs via webbrowser; still try.
-    try:
-        webbrowser.open("chrome://extensions")
-    except Exception:  # noqa: BLE001
-        logger.exception("Could not open chrome://extensions")
-
-
 def open_install_folder() -> None:
     """Open Documents/factory/extension/tfa in the file manager (for Load unpacked)."""
     dest = install_tfa_dir()
@@ -215,16 +201,16 @@ def run_install_flow(parent) -> None:
 
     action = result.get("action")
     if action == "installed" or not connected:
-        open_chrome_extensions_page()
         util.info(
             parent,
             "Ticket Factory Assist",
             "TFA v{ver} is ready at:\n{path}\n\n"
             "Folder opened and path copied to clipboard.\n\n"
             "In Chrome:\n"
-            "1. Open chrome://extensions (opened if possible)\n"
+            "1. Open chrome://extensions\n"
             "2. Turn on Developer mode\n"
             "3. Load unpacked → select that folder\n\n"
+            "Please refresh the dashboard.\n\n"
             "Later updates: press this button again; if TFA is connected "
             "it will reload itself.".format(ver=version, path=path),
         )
@@ -238,8 +224,8 @@ def run_install_flow(parent) -> None:
             parent,
             "Ticket Factory Assist",
             f"Updated to v{version}.\n"
-            "Asked Chrome to reload TFA and refresh open Evolution tabs "
-            "(so the new content script loads).\n\n"
+            "Asked Chrome to reload TFA.\n"
+            "Please refresh the dashboard.\n\n"
             f"Folder opened: {path}{note}",
         )
     else:
@@ -248,5 +234,6 @@ def run_install_flow(parent) -> None:
             "Ticket Factory Assist",
             f"Files written (v{version}) at:\n{path}\n\n"
             "Folder opened. TFA was not connected — open chrome://extensions and click Reload "
-            f"on Ticket Factory Assist, or Load unpacked if it is not installed yet.{note}",
+            "on Ticket Factory Assist, or Load unpacked if it is not installed yet.\n\n"
+            f"Please refresh the dashboard.{note}",
         )

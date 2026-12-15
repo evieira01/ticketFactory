@@ -504,21 +504,6 @@ class SettingsPage(Page):
         lay.addSpacing(12)
         lay.addWidget(bold("Signals"))
         prefs = backend.load_signals_preferences()
-        lay.addWidget(label("Double-click opens:"))
-        self.signals_open_modes = QButtonGroup(self)
-        open_row = QHBoxLayout()
-        for mode, title in (("Ticket", "Ticket"), ("GAT", "GAT")):
-            option = QRadioButton(title)
-            option.setStyleSheet("QRadioButton { spacing: 3px; }")
-            option.setProperty("signals_open_mode", mode)
-            option.setChecked(prefs.get("signals_open_mode", "Ticket") == mode)
-            self.signals_open_modes.addButton(option)
-            option.toggled.connect(
-                lambda checked, value=mode: self._set_signals_open_mode(value) if checked else None
-            )
-            open_row.addWidget(option)
-        open_row.addStretch(1)
-        lay.addLayout(open_row)
         self.gat_crop_desktop = QCheckBox("Save GAT screenshot to Desktop")
         self.gat_crop_desktop.setChecked(bool(prefs.get("signal_gat_crop_save_desktop", False)))
         self.gat_crop_desktop.setToolTip(
@@ -558,7 +543,7 @@ class SettingsPage(Page):
         )
 
         lay.addSpacing(16)
-        lay.addWidget(bold("Style"))
+        lay.addWidget(bold("Style — takes effect after Ticket Factory restarts"))
         from app_info import (
             CLASSIC_ACCENT_CHOICES,
             CLASSIC_ACCENT_LABELS,
@@ -602,8 +587,6 @@ class SettingsPage(Page):
         lay.addWidget(self._accent_host)
         self._sync_accent_row()
 
-        lay.addWidget(label("Takes effect after Ticket Factory restarts.", "small", wrap=True))
-
         lay.addStretch(1)
         about = label(f"{CREDITS}\n{VERSION}", "small",
                       align=Qt.AlignmentFlag.AlignCenter)
@@ -620,9 +603,6 @@ class SettingsPage(Page):
     def _set_hide_divide_refunds(self, enabled: bool) -> None:
         backend.save_hide_divide_refunds(enabled)
         self.hide_divide_refunds_changed.emit(enabled)
-
-    def _set_signals_open_mode(self, mode: str) -> None:
-        backend.save_signals_open_mode(mode)
 
     def _set_gat_crop_desktop(self, enabled: bool) -> None:
         backend.save_signal_gat_crop_save_desktop_preference(enabled)

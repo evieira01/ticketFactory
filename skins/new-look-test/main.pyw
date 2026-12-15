@@ -971,23 +971,6 @@ class SettingsLook(QWidget):
         self.hide_divide_refunds.toggled.connect(self._set_hide_divide_refunds)
         lay.addWidget(self.hide_divide_refunds)
 
-        lay.addWidget(_muted(QLabel("Signals")))
-        sig_prefs = backend.load_signals_preferences()
-        open_row = QHBoxLayout()
-        open_row.setSpacing(12)
-        open_row.addWidget(QLabel("Double-click opens:"))
-        self._signals_open_group = QButtonGroup(self)
-        for mode in ("Ticket", "GAT"):
-            opt = QRadioButton(mode)
-            opt.setChecked(sig_prefs.get("signals_open_mode", "Ticket") == mode)
-            self._signals_open_group.addButton(opt)
-            opt.toggled.connect(
-                lambda checked, value=mode: backend.save_signals_open_mode(value) if checked else None
-            )
-            open_row.addWidget(opt)
-        open_row.addStretch(1)
-        lay.addLayout(open_row)
-
         import tfa_install  # noqa: E402
         lay.addWidget(_muted(QLabel("Ticket Factory Assist")))
         self._tfa_status = QLabel(tfa_install.status_line())
@@ -1005,7 +988,7 @@ class SettingsLook(QWidget):
             UI_SHELL_TABBED,
             VERSION,
         )
-        lay.addWidget(_muted(QLabel("Style")))
+        lay.addWidget(_muted(QLabel("Style — takes effect after Ticket Factory restarts")))
         look_row = QHBoxLayout()
         look_row.setSpacing(12)
         self._look_group = QButtonGroup(self)
