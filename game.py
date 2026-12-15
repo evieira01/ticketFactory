@@ -717,15 +717,14 @@ class GamePage(Page):
         if rc == 0:
             self._created.append(job)
             util.play_sound()
-            prefs = backend.load_signals_preferences()
-            if prefs.get("signal_trash_screenshots_after_create"):
-                try:
-                    extension_bridge.trash_ticket_screenshots(
-                        str(job.get("game_id") or ""),
-                        job.get("images") or [],
-                    )
-                except Exception:  # noqa: BLE001
-                    logger.exception("trash_ticket_screenshots failed after Game create")
+            try:
+                extension_bridge.trash_ticket_screenshots(
+                    str(job.get("game_id") or ""),
+                    job.get("images") or [],
+                    game_start=str(job.get("game_ts") or ""),
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception("trash_ticket_screenshots failed after Game create")
         else:
             self._failed.append((job, rc))
         if self._queue:

@@ -1421,9 +1421,12 @@ class TicketDialog(Page):
                     util.play_sound()
                     util.show_tickets_created_popup()
                     self._apply_issue_types()
-                    prefs = backend.load_signals_preferences()
-                    if prefs.get("signal_trash_screenshots_after_create"):
-                        extension_bridge.trash_ticket_screenshots(game_id, images)
+                    try:
+                        extension_bridge.trash_ticket_screenshots(
+                            game_id, images, game_start=timestamp or ""
+                        )
+                    except Exception:  # noqa: BLE001
+                        logger.exception("trash_ticket_screenshots failed after signal ticket")
                     self.images.clear()
                     if isinstance(sig, dict) and sig.get("id"):
                         self.ticket_created.emit(dict(sig))

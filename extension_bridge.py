@@ -642,18 +642,72 @@ def gat_crop_paths_for_game(game_id: str) -> list[Path]:
     return found
 
 
-def trash_ticket_screenshots(game_id: str, image_paths) -> int:
-    """Send ticket image paths + GAT crop files for this game to the Recycle Bin."""
+def desktop_gat_crop_paths_for_game(game_id: str, game_start: str = "") -> list[Path]:
+    """Desktop GAT_* copies for this gameId (when Save GAT screenshot to Desktop was used)."""
+    gid = str(game_id or "").strip().lower()
+    short = re.sub(r"[^a-f0-9]", "", gid)[:16]
+    if not short:
+        return []
+    dest_dir = desktop_dir()
+    if not dest_dir.is_dir():
+        return []
+    found: list[Path] = []
+    seen: set[str] = set()
+    candidates: list[Path] = []
+    start = _normalize_game_start(game_start)
+    if not start:
+        meta = _read_json(gat_crops_dir() / f"{gid}.json") or {}
+        start = _normalize_game_start(meta.get("gameStart"))
+    if start:
+        candidates.append(dest_dir / _gat_crop_basename(gid, start))
+    candidates.append(dest_dir / _gat_crop_alias_name(gid))
+    try:
+        candidates.extend(dest_dir.glob(f"GAT_*_{short}.png"))
+    except OSError:
+        pass
+    for path in candidates:
+        try:
+            key = str(path.resolve()) if path.exists() else str(path)
+        except OSError:
+            continue
+        if key in seen or not path.is_file():
+            continue
+        seen.add(key)
+        found.append(path)
+    return found
+
+
+def trash_ticket_screenshots(game_id: str, image_paths, *, game_start: str = "") -> int:
+    """Clean up after a successful Game/Signals ticket.
+
+    Always moves TF ``inbox/gat_crops`` files for this game to the Recycle Bin.
+    If “Move screenshots to Recycle Bin” is on, also trashes form images.
+    If that and “Save GAT screenshot to Desktop” are both on, also trashes the
+    Desktop GAT copy. Desktop is never touched when save-to-desktop is off.
+    """
+    import backend
     import util
 
-    paths: list = list(image_paths or [])
+    prefs = backend.load_signals_preferences()
+    trash_form = bool(prefs.get("signal_trash_screenshots_after_create"))
+    save_desktop = bool(prefs.get("signal_gat_crop_save_desktop"))
+
+    paths: list = []
+    # Always clear the TF-side GAT cache for this gameId.
     paths.extend(gat_crop_paths_for_game(game_id))
+    if trash_form:
+        paths.extend(image_paths or [])
+        if save_desktop:
+            paths.extend(desktop_gat_crop_paths_for_game(game_id, game_start))
+
     moved = util.move_paths_to_recycle_bin(paths)
     if moved:
         logger.info(
-            "Trashed %s ticket screenshot file(s) after create (gameId=%s)",
+            "Trashed %s file(s) after ticket create (gameId=%s trash_form=%s desktop=%s)",
             moved,
             game_id or "—",
+            trash_form,
+            trash_form and save_desktop,
         )
     return moved
 
