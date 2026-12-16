@@ -1190,11 +1190,12 @@ def _valid_request_time_range(start_time, end_time):
     return valid
 
 
-def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, tableName, description, studioCode, studioName, timeStamp, images, table_number=None, shakers=None, winning_number=None, card_issue=None):
+def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, tableName, description, studioCode, studioName, timeStamp, images, table_number=None, shakers=None, winning_number=None, card_issue=None, table_equipment=None, dealer_module=None, integrity_signal=None):
     if not _valid_request_time_range(startTime, endTime):
         return -1
     logger.info("New issue_request for table %s", table)
     tableNameFormated = tableName.split("-", 1)[0] if tableName else ""
+    game_id = str(gameID or "").strip()
     with WORKER_SEMAPHORE:
         date_only = startTime[:10]
         shift_date = get_shift_date(_utc_dt_from_jira_string(startTime)).isoformat()
@@ -1217,12 +1218,15 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                 "customfield_18156": date_only,  # Date of event
                 "customfield_22051": {"id": shift},  # Shift type (local tz via get_shift)
                 "customfield_16861": shift_date,  # Shift date
-
-                "customfield_54048": [gameID],  # Game Id
-                "customfield_64640": timeStamp,  # Game time stamp
-                "customfield_64863": f'backoffice#/ext/bo-frontend/angular/#/gat/view/{gameID}',
             }
         }
+        if game_id:
+            payload["fields"]["customfield_54048"] = [game_id]  # Game Id
+            if timeStamp:
+                payload["fields"]["customfield_64640"] = timeStamp  # Game time stamp
+            payload["fields"]["customfield_64863"] = (
+                f"backoffice#/ext/bo-frontend/angular/#/gat/view/{game_id}"
+            )
         if tableNameFormated:
             payload["fields"]["customfield_10649"] = tableNameFormated  # Table Name
         if table_number:
@@ -1421,6 +1425,30 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                     "customfield_64766": [{"id": "92560"}],
                     "customfield_18140": [{"id": "18860"}],
                 })
+            case "integrity_signal_false":
+                # Integrity signal - False/ No issue found (BJ + Roulette)
+                ig = integrity_signal if isinstance(integrity_signal, dict) else {}
+                components = []
+                if ig.get("integrity"):
+                    components.append({"id": "106369"})  # INTEGRITY signal
+                if ig.get("integrity_2"):
+                    components.append({"id": "106370"})  # INTEGRITY 2 signal
+                if not components:
+                    logger.error("Integrity ticket needs INTEGRITY and/or INTEGRITY 2")
+                    return -1
+                actions = []
+                if ig.get("game_resumed"):
+                    actions.append({"id": "106371"})  # Game resumed
+                if ig.get("game_settled_bo"):
+                    actions.append({"id": "106372"})  # Game settled in BO
+                if not actions:
+                    logger.error("Integrity ticket needs at least one action taken")
+                    return -1
+                payload["fields"].update({
+                    "customfield_31580": {"id": "106368"},  # Integrity signal - False/ No issue found
+                    "customfield_75242": components,
+                    "customfield_73940": actions,
+                })
             case "roulette_winning_not_captured":
                 # Winning number did not capture (field pack 64741=92203)
                 wn = winning_number if isinstance(winning_number, dict) else {}
@@ -1478,6 +1506,65 @@ def issue_request(table, floor, startTime, endTime, gameID, shift, issue_type, t
                     },
                     "customfield_64746": {"id": "92379"},
                     "customfield_64763": [{"id": "92514"}],
+                })
+            case "table_equipment_monitor_video":
+                # Table Equipment — Monitor stopped receiving video signal
+                te = table_equipment if isinstance(table_equipment, dict) else {}
+                components = []
+                if te.get("dealer_pc"):
+                    components.append({"id": "19021"})
+                if te.get("hdmi_receiver"):
+                    components.append({"id": "19024"})
+                if te.get("hdmi_transmitter"):
+                    components.append({"id": "19025"})
+                if te.get("power_cable"):
+                    components.append({"id": "34343"})
+                if not components:
+                    logger.error("Table equipment ticket needs at least one affected component")
+                    return -1
+                resolution_id = str(te.get("resolution_id") or "").strip()
+                if not game_id:
+                    resolution_id = "91585"  # Not affected when no game is linked
+                elif resolution_id not in ("91584", "91586", "91585"):
+                    resolution_id = "91586"
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72893"},  # Game incident -> Table Equipment
+                    "customfield_18191": {"id": "25928"},  # Monitor stopped receiving video signal
+                    "customfield_18176": components,
+                    "customfield_64243": {"id": resolution_id},
+                })
+                # Actions taken are implied by the selected components.
+                if te.get("dealer_pc"):
+                    payload["fields"]["customfield_18196"] = [{"id": "19137"}]  # hard re-boot
+                if te.get("hdmi_receiver"):
+                    payload["fields"]["customfield_18199"] = [{"id": "19142"}]  # re-plug
+                if te.get("hdmi_transmitter"):
+                    payload["fields"]["customfield_18200"] = [{"id": "19143"}]  # re-plug
+                if te.get("power_cable"):
+                    payload["fields"]["customfield_64574"] = [{"id": "92790"}]  # re-plug
+            case "dealer_module_browser_crash" | "dealer_module_dm_closed":
+                # Dealer Module — Browser Crash / DM Closed
+                dm = dealer_module if isinstance(dealer_module, dict) else {}
+                if not dm.get("module"):
+                    logger.error("Dealer Module ticket needs Module component")
+                    return -1
+                resolution_id = str(dm.get("resolution_id") or "").strip()
+                if game_id:
+                    if resolution_id not in ("91584", "91585", "91586"):
+                        resolution_id = "91586"
+                else:
+                    # No game ID → Resolved / Canceled only (Not affected not allowed)
+                    if resolution_id not in ("91584", "91586"):
+                        resolution_id = "91586"
+                what_happened = (
+                    "19080" if issue_type == "dealer_module_dm_closed" else "19203"
+                )  # DM Closed vs Browser Crash
+                payload["fields"].update({
+                    "customfield_31580": {"id": "72882"},  # Game incident -> Dealer Module
+                    "customfield_18189": {"id": what_happened},
+                    "customfield_18174": [{"id": "19007"}],  # Affected component -> Module
+                    "customfield_18205": [{"id": "19151"}],  # Module actions -> re-open
+                    "customfield_64243": {"id": resolution_id},
                 })
             case _:
                 logger.error("Invalid issue type: %s", issue_type)
@@ -1729,7 +1816,7 @@ def close(tables, startTime, on_table_done=None):
         )
     return _run_parallel_table_jobs(jobs, on_table_done=on_table_done)
 
-def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp, images, description="", shakers=None, winning_number=None, card_issue=None):
+def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp, images, description="", shakers=None, winning_number=None, card_issue=None, table_equipment=None, dealer_module=None, integrity_signal=None):
     """Create one gameIssue ticket; returns 0 / -1 / -2."""
     dtA = datetime.strptime(startTime, "%Y-%m-%d %H:%M")
     dtB = datetime.strptime(endTime, "%Y-%m-%d %H:%M")
@@ -1766,6 +1853,9 @@ def gameIssue(table, startTime, endTime, gameID, issue_type, timestamp, images, 
             shakers=shakers,
             winning_number=winning_number,
             card_issue=card_issue,
+            table_equipment=table_equipment,
+            dealer_module=dealer_module,
+            integrity_signal=integrity_signal,
         )
 
     thread = threading.Thread(target=run, daemon=True)

@@ -40,6 +40,9 @@ from util import (  # noqa: E402
     ScalableBlackjackExtras,
     SegmentedButton,
     SensorZones,
+    DealerModuleBrowserCrash,
+    IntegritySignalFalse,
+    TableEquipmentMonitor,
     WinningNumberComponents,
     bold,
     button,
@@ -945,6 +948,7 @@ class TicketDialog(Page):
         lay.addWidget(bold("Game ID"))
         self.game_id_entry = QLineEdit()
         self.game_id_entry.setPlaceholderText("Enter game ID if missing from the signal")
+        self.game_id_entry.textChanged.connect(self._sync_common_incident_game_id)
         lay.addWidget(self.game_id_entry)
         lay.addSpacing(8)
         lay.addWidget(bold("Game Timestamp"))
@@ -1028,13 +1032,24 @@ class TicketDialog(Page):
 
         self.winning_number = WinningNumberComponents()
         lay.addWidget(self.winning_number)
+        self.integrity_signal = IntegritySignalFalse()
+        lay.addWidget(self.integrity_signal)
         self.scalable_bj = ScalableBlackjackExtras()
         lay.addWidget(self.scalable_bj)
+        self.table_equipment = TableEquipmentMonitor()
+        lay.addWidget(self.table_equipment)
+        self.dealer_module = DealerModuleBrowserCrash()
+        lay.addWidget(self.dealer_module)
 
         lay.addSpacing(4)
-        lay.addWidget(bold("Images"))
+        self._images_block = QWidget()
+        images_lay = QVBoxLayout(self._images_block)
+        images_lay.setContentsMargins(0, 0, 0, 0)
+        images_lay.setSpacing(4)
+        images_lay.addWidget(bold("Images"))
         self.images = ImagePicker(110, 80)
-        lay.addWidget(self.images)
+        images_lay.addWidget(self.images)
+        lay.addWidget(self._images_block)
         lay.addSpacing(4)
         self.create_btn = button("Create Ticket", self.create_ticket, "big", 160, 36)
         lay.addWidget(self.create_btn, 0, Qt.AlignmentFlag.AlignLeft)
@@ -1086,18 +1101,35 @@ class TicketDialog(Page):
         self._arm_gat_crop_watch(gen)
         logger.info("Retry GAT scrape/screenshot requested for gameId=%s", game_id)
 
+    def _sync_common_incident_game_id(self, *_args) -> None:
+        gid = self.game_id_entry.text().strip() or _signal_game_id(self._signal or {})
+        has = bool(gid)
+        self.table_equipment.set_has_game_id(has)
+        self.dealer_module.set_has_game_id(has)
+
     def _issue_changed(self, *_args) -> None:
         issue = self.issue_combo.currentText()
         gt = self._game_type()
         self.zones.set_history_game_type(gt)
         self.winning_number.set_history_game_type(gt)
         self.scalable_bj.set_history_game_type(gt)
+        self.table_equipment.set_history_game_type(gt)
+        self.dealer_module.set_history_game_type(gt)
         self.zones.set_issue(issue)
         self.ball_frame.setVisible(issue == "Ball fell back into the bulb")
         self.undo_cb.setVisible(issue == "Balls not floating")
         self.shaker_frame.setVisible(issue == "Shaker issue")
         self.winning_number.set_for_issue(issue)
+        self.integrity_signal.set_for_issue(issue)
         self.scalable_bj.set_for_issue(issue)
+        self.table_equipment.set_for_issue(issue)
+        self.dealer_module.set_for_issue(issue)
+        common = issue in (
+            (TableEquipmentMonitor.ISSUE_LABEL,)
+            + DealerModuleBrowserCrash.ISSUE_LABELS
+        )
+        self._images_block.setVisible(not common)
+        self._sync_common_incident_game_id()
 
     def _apply_issue_types(self) -> None:
         values = issue_types.choices(self._game_type(), self.roulette_sel.value()) or ["(no issue types)"]
@@ -1166,7 +1198,11 @@ class TicketDialog(Page):
         self._apply_issue_types()
         self.zones.reset()
         self.winning_number.reset()
+        self.integrity_signal.reset()
         self.scalable_bj.reset()
+        self.table_equipment.reset()
+        self.dealer_module.reset()
+        self._sync_common_incident_game_id()
         self.ball_resolution.setCurrentText("Canceled")
         self.undo_cb.setChecked(True)
         for cb in self.shaker_cbs:
@@ -1301,32 +1337,9 @@ class TicketDialog(Page):
             return
         sig = self._signal or {}
         table = str(sig.get("number") or "").strip()
-        game_id = self.game_id_entry.text().strip() or _signal_game_id(sig)
         if not table:
             util.error(self, "Ticket", "Signal is missing table number.")
             return
-        if not game_id:
-            util.error(self, "Ticket", "Enter a game ID.")
-            self.game_id_entry.setFocus()
-            return
-        if self._signal is not None:
-            self._signal["gameId"] = game_id
-
-        images = list(self.images.paths)
-        if self.downtime_cb.isChecked():
-            times = sorted(t for image in images if (t := util.parse_time_from_filename(image)))
-            if len(times) < 2:
-                util.warning(self, "Ticket", "Add at least 2 images with a timestamp in the file name "
-                             "(e.g. 2026-01-31_12-30-45) for downtime.")
-                return
-            start_time, end_time = (t.strftime("%Y-%m-%d %H:%M") for t in times[:2])
-        else:
-            start_time, end_time = self.start_edit.text().strip(), self.end_edit.text().strip()
-            if not start_time and not end_time:
-                start_time = end_time = util.now()  # Jira "table not affected" path
-        if not util.valid_time_range(self, start_time, end_time):
-            return
-        include_dt = start_time != end_time
 
         game_type = self._game_type()
         issue_label = self.issue_combo.currentText()
@@ -1339,6 +1352,65 @@ class TicketDialog(Page):
         if issue_type is None:
             util.info(self, "Ticket", f"Jira field mapping is not implemented yet for: {issue_label}")
             return
+
+        is_table_equipment = issue_type == "table_equipment_monitor_video"
+        is_dealer_module = issue_type in (
+            "dealer_module_browser_crash",
+            "dealer_module_dm_closed",
+        )
+        is_common = is_table_equipment or is_dealer_module
+        game_id = self.game_id_entry.text().strip() or _signal_game_id(sig)
+        if not game_id and not is_common:
+            util.error(self, "Ticket", "Enter a game ID.")
+            self.game_id_entry.setFocus()
+            return
+        if game_id and self._signal is not None:
+            self._signal["gameId"] = game_id
+
+        table_equipment = None
+        dealer_module = None
+        if is_table_equipment:
+            self._sync_common_incident_game_id()
+            table_equipment = self.table_equipment.selection()
+            if table_equipment is None:
+                util.error(
+                    self,
+                    "Ticket",
+                    "Tick at least one affected component and enter unavailability start/end.",
+                )
+                return
+            images = list(self.table_equipment.images.paths)
+            start_time = table_equipment["start"]
+            end_time = table_equipment["end"]
+        elif is_dealer_module:
+            self._sync_common_incident_game_id()
+            dealer_module = self.dealer_module.selection()
+            if dealer_module is None:
+                util.error(
+                    self,
+                    "Ticket",
+                    "Tick Module and enter unavailability start/end.",
+                )
+                return
+            images = list(self.dealer_module.images.paths)
+            start_time = dealer_module["start"]
+            end_time = dealer_module["end"]
+        else:
+            images = list(self.images.paths)
+            if self.downtime_cb.isChecked():
+                times = sorted(t for image in images if (t := util.parse_time_from_filename(image)))
+                if len(times) < 2:
+                    util.warning(self, "Ticket", "Add at least 2 images with a timestamp in the file name "
+                                 "(e.g. 2026-01-31_12-30-45) for downtime.")
+                    return
+                start_time, end_time = (t.strftime("%Y-%m-%d %H:%M") for t in times[:2])
+            else:
+                start_time, end_time = self.start_edit.text().strip(), self.end_edit.text().strip()
+                if not start_time and not end_time:
+                    start_time = end_time = util.now()  # Jira "table not affected" path
+        if not util.valid_time_range(self, start_time, end_time):
+            return
+        include_dt = start_time != end_time
 
         shakers = [i for i, cb in enumerate(self.shaker_cbs, 1) if cb.isChecked()]
         if issue_type == "shaker_issue" and not shakers:
@@ -1353,6 +1425,16 @@ class TicketDialog(Page):
                     "Ticket",
                     "Select Auto Capture and/or Nano-Poler. "
                     "If Auto Capture is on, tick at least one action.",
+                )
+                return
+        integrity_signal = None
+        if issue_type == "integrity_signal_false":
+            integrity_signal = self.integrity_signal.selection()
+            if integrity_signal is None:
+                util.error(
+                    self,
+                    "Ticket",
+                    "Tick at least one INTEGRITY signal and at least one action taken.",
                 )
                 return
         card_issue = None
@@ -1376,6 +1458,12 @@ class TicketDialog(Page):
         elif issue_type in ("sbj_trap_door", "sbj_disposal_box"):
             description = self.scalable_bj.optional_description()
             typed_description = description
+        elif is_table_equipment:
+            description = (table_equipment or {}).get("description") or self.table_equipment.optional_description()
+            typed_description = description
+        elif is_dealer_module:
+            description = (dealer_module or {}).get("description") or self.dealer_module.optional_description()
+            typed_description = description
         if issue_type == "ball_fell_into_bulb" and self.ball_resolution.currentText() == "Resolved":
             issue_type = "ball_fell_into_bulb_resolved"
             description = "Game resumed as the ball was still in the tube."
@@ -1384,18 +1472,21 @@ class TicketDialog(Page):
         timestamp = self.game_ts_entry.text().strip()
         if not timestamp:
             timestamp = extension_bridge.format_payout_timestamp(sig) or ""
-        if not timestamp:
-            util.error(self, "Ticket", "Enter the game timestamp from GAT (YYYY-MM-DD HH:MM:SS UTC).")
-            self.game_ts_entry.setFocus()
-            return
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC", timestamp, re.I):
-            util.error(self, "Ticket", "Game timestamp must look like YYYY-MM-DD HH:MM:SS UTC.")
-            self.game_ts_entry.setFocus()
-            return
-        if self._signal is not None:
-            self._signal["gameStart"] = timestamp
+        if game_id:
+            if not timestamp:
+                util.error(self, "Ticket", "Enter the game timestamp from GAT (YYYY-MM-DD HH:MM:SS UTC).")
+                self.game_ts_entry.setFocus()
+                return
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC", timestamp, re.I):
+                util.error(self, "Ticket", "Game timestamp must look like YYYY-MM-DD HH:MM:SS UTC.")
+                self.game_ts_entry.setFocus()
+                return
+            if self._signal is not None:
+                self._signal["gameStart"] = timestamp
+        else:
+            timestamp = ""
         logger.info("Signal ticket create: table=%s game_type=%s game_id=%s issue=%s downtime=%s",
-                    table, game_type, game_id, issue_label, include_dt)
+                    table, game_type, game_id or "(none)", issue_label, include_dt)
 
         self._busy = True
         self.create_btn.setEnabled(False)
@@ -1406,6 +1497,9 @@ class TicketDialog(Page):
                 table, start_time, end_time, game_id, issue_type, timestamp,
                 images, description=description, shakers=shakers,
                 winning_number=winning_number, card_issue=card_issue,
+                table_equipment=table_equipment,
+                dealer_module=dealer_module,
+                integrity_signal=integrity_signal,
             )
 
         def finish(rc):

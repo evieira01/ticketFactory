@@ -924,13 +924,23 @@ class SettingsLook(QWidget):
         self.locations.locations_changed.connect(self._refresh_meta)
         loc_btns = QHBoxLayout()
         loc_btns.setSpacing(6)
-        loc_btns.addWidget(_fill(util.button("Select locations", self.locations.select_location,
-                                             height=26), 26), 1)
-        loc_btns.addWidget(_fill(util.button("Update tables", self.locations.update_tables,
-                                             height=26), 26), 1)
+        self._loc_select_btn = _fill(util.button("Select locations", self.locations.select_location,
+                                                 height=26), 26)
+        self._loc_update_btn = _fill(util.button("Update tables", self.locations.update_tables,
+                                                 height=26), 26)
+        loc_btns.addWidget(self._loc_select_btn, 1)
+        loc_btns.addWidget(self._loc_update_btn, 1)
         lay.addLayout(loc_btns)
-        # Progress only when busy — keep the host tiny so Settings stays unscrolled.
-        self.locations.setMaximumHeight(48)
+        # Idle: collapse the host. Busy: enough height for label + bar (+ warn).
+        # A fixed 48px cap was crushing the indeterminate bar into split chunks.
+        self.locations.setMaximumHeight(0)
+        self.locations.bar.setMinimumWidth(0)
+        self.locations.bar.setMaximumWidth(16777215)
+        self.locations.bar.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.locations.busy_changed.connect(self._on_locations_busy)
+        if self.locations.busy:
+            self._on_locations_busy(True)
         lay.addWidget(self.locations)
 
         lay.addWidget(_muted(QLabel("Pachinko")))
@@ -1149,6 +1159,14 @@ class SettingsLook(QWidget):
                 self._on_pat_status(status)
 
         run_job(lambda: backend.verifyPatStatus(force=True), done, lambda _e: done("invalid"))
+
+    def _on_locations_busy(self, busy: bool) -> None:
+        # Room for "Updating tables…" + 8px bar + wrapped warn; collapse when idle.
+        self.locations.setMaximumHeight(120 if busy else 0)
+        self._loc_select_btn.setEnabled(not busy)
+        self._loc_update_btn.setEnabled(not busy)
+        if not busy:
+            self._refresh_meta()
 
     def _refresh_meta(self) -> None:
         try:

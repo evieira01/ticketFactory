@@ -590,21 +590,43 @@ async function postGameStart(gameId, gameStart) {
 
 async function writeSignalFile(signal, force = false) {
   if (!signal || !signal.id) return;
-  if (isSignalExpired(signal)) return;
+  const label = `${signal.name || "?"} #${signal.number != null ? signal.number : "—"}`;
+  if (isSignalExpired(signal)) {
+    console.warn("[TFA] bridge write skipped (expired):", signal.id, label);
+    return;
+  }
   const sid = String(signal.id);
   const state = await storageGet(["syncedSignalIds", "pendingRemovals", "signals"]);
   const exists = (state.signals || []).some((item) => item && String(item.id) === sid);
   // force = enrichment (gameStart/gameId) must still target a live stored signal
-  if (force && !exists) return;
+  if (force && !exists) {
+    console.warn("[TFA] bridge write skipped (force, not in live list):", sid, label);
+    return;
+  }
   const synced = new Set((state.syncedSignalIds || []).map(String));
   const pending = new Set(
     (Array.isArray(state.pendingRemovals) ? state.pendingRemovals : []).map(String)
   );
+  // Stale clear residue: still live in storage but marked pending-removal.
+  // Unblock the POST; do not POST when pending-removed and gone from the live list.
+  if (pending.has(sid) && exists) {
+    console.warn("[TFA] clearing stale pendingRemoval for live signal:", sid, label);
+    await clearPendingRemoval(sid);
+    pending.delete(sid);
+  }
   // Skip if already synced (unless force), or TF asked us to clear this id
-  if ((!force && synced.has(sid)) || pending.has(sid)) return;
+  if (!force && synced.has(sid)) {
+    console.log("[TFA] bridge write skipped (already synced):", sid, label);
+    return;
+  }
+  if (pending.has(sid)) {
+    console.warn("[TFA] bridge write skipped (pending removal):", sid, label);
+    return;
+  }
   // Don't drop gameStart enrichment while the first POST is still in flight
   if (writeInflight.has(sid)) {
     if (force) pendingForceWrites.set(sid, signal);
+    else console.log("[TFA] bridge write deferred (in flight):", sid, label);
     return;
   }
   writeInflight.add(sid);
@@ -621,6 +643,7 @@ async function writeSignalFile(signal, force = false) {
       gameStart: signal.gameStart || "",
     });
     await addSyncedId(sid);
+    console.log("[TFA] bridge signal posted:", sid, label, force ? "(force)" : "");
   } finally {
     writeInflight.delete(sid);
     const queued = pendingForceWrites.get(sid);

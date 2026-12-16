@@ -50,17 +50,24 @@ BALL_GAME_ISSUE_TYPES = [
     "Ball stuck in valve",
 ]
 
-BLACKJACK_ISSUE_TYPES = ["Card change/Shuffle issues (Cards Blue)"]
+INTEGRITY_SIGNAL_ISSUE = "Integrity signal - False/ No issue found"
+
+BLACKJACK_ISSUE_TYPES = [
+    "Card change/Shuffle issues (Cards Blue)",
+    INTEGRITY_SIGNAL_ISSUE,
+]
 
 SCALABLE_BLACKJACK_ISSUE_TYPES = [
     "Trap door issue",
     "Disposal box issue",
+    INTEGRITY_SIGNAL_ISSUE,
 ]
 
 STANDARD_ROULETTE_ISSUE_TYPES = [
     "Wheel does not respond",
     "Winning number not captured",
     "Wrong winning number captured",
+    INTEGRITY_SIGNAL_ISSUE,
 ]
 
 # Lightning Roulette
@@ -69,9 +76,17 @@ ROULETTE_ISSUE_TYPES = [
     "Sensor broken",
     "Winning number not captured",
     "Wrong winning number captured",
+    INTEGRITY_SIGNAL_ISSUE,
 ]
 
 SENSOR_ISSUES = ("Sensor malfunction TOP", "Sensor malfunction BOTTOM", "Sensor malfunction BOTH")
+
+# Available on every game type (Signals + Game).
+COMMON_ISSUE_TYPES = [
+    "Monitor stopped receiving video signal",
+    "Browser Crash",
+    "DM Closed",
+]
 
 _PLACEHOLDER_GAME_TYPES = ("", "—", "-", "(notintables.csv)", "(notableonsignal)", "(notableonsignal)")
 
@@ -137,6 +152,14 @@ def history_bucket(game_type: Optional[str]) -> str:
     return "other"
 
 
+def _with_common(values: list[str]) -> list[str]:
+    out = list(values)
+    for label in COMMON_ISSUE_TYPES:
+        if label not in out:
+            out.append(label)
+    return out
+
+
 def choices(game_type: str, roulette_variant: Optional[str] = None) -> list[str]:
     """Issue-type dropdown values for a tables.csv Game Type.
 
@@ -144,24 +167,24 @@ def choices(game_type: str, roulette_variant: Optional[str] = None) -> list[str]
     """
     gt = _norm(game_type)
     if gt in _PLACEHOLDER_GAME_TYPES or gt in ("(nottablesonsignal)", "(notableonsignal)", "(notintables.csv)"):
-        return ["(unknown game type)"]
+        return _with_common([])
     if gt.startswith("(") and gt.endswith(")"):
-        return ["(unknown game type)"]
+        return _with_common([])
     if "bacbo" in gt:
-        return list(BACBO_ISSUE_TYPES)
+        return _with_common(BACBO_ISSUE_TYPES)
     if is_scalable_blackjack(game_type):
-        return list(SCALABLE_BLACKJACK_ISSUE_TYPES)
+        return _with_common(SCALABLE_BLACKJACK_ISSUE_TYPES)
     if is_blackjack(game_type):
-        return list(BLACKJACK_ISSUE_TYPES)
+        return _with_common(BLACKJACK_ISSUE_TYPES)
     if "balloonrace" in gt or "megaball" in gt:
-        return list(BALL_GAME_ISSUE_TYPES)
+        return _with_common(BALL_GAME_ISSUE_TYPES)
     if "roulette" in gt:
         if roulette_variant == "Lightning Roulette":
-            return list(ROULETTE_ISSUE_TYPES)
-        return list(STANDARD_ROULETTE_ISSUE_TYPES)
+            return _with_common(ROULETTE_ISSUE_TYPES)
+        return _with_common(STANDARD_ROULETTE_ISSUE_TYPES)
     if "pachinko" in gt or "crazy" in gt:
-        return list(GAME_ISSUE_TYPES)
-    return [f"(no issue types for {game_type})"]
+        return _with_common(GAME_ISSUE_TYPES)
+    return list(COMMON_ISSUE_TYPES)
 
 
 def sensor_description(issue: str, top: int, bottom: int) -> Optional[str]:
@@ -179,6 +202,14 @@ def sensor_description(issue: str, top: int, bottom: int) -> Optional[str]:
 
 def jira_issue_type(game_type: str, label: str, *, undo_balls: bool = True):
     """Map (game type, label) to the backend ``issue_type`` value, or None if not supported."""
+    if label == "Monitor stopped receiving video signal":
+        return "table_equipment_monitor_video"
+    if label == "Browser Crash":
+        return "dealer_module_browser_crash"
+    if label == "DM Closed":
+        return "dealer_module_dm_closed"
+    if label == INTEGRITY_SIGNAL_ISSUE:
+        return "integrity_signal_false"
     if is_scalable_blackjack(game_type):
         if label == "Trap door issue":
             return "sbj_trap_door"
@@ -186,7 +217,7 @@ def jira_issue_type(game_type: str, label: str, *, undo_balls: bool = True):
             return "sbj_disposal_box"
         return None
     if is_blackjack(game_type):
-        return "blackjack_card_change_blue" if label in BLACKJACK_ISSUE_TYPES else None
+        return "blackjack_card_change_blue" if label == "Card change/Shuffle issues (Cards Blue)" else None
     if is_pachinko(game_type):
         return GAME_ISSUE_IDS.get(label)
     if is_bacbo(game_type):

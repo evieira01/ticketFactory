@@ -1192,6 +1192,65 @@ class SensorZones(QWidget):
         self._description.setVisible(show_desc)
 
 
+class IntegritySignalFalse(QWidget):
+    """Blackjack / Roulette — Integrity signal - False/ No issue found.
+
+    Tick INTEGRITY and/or INTEGRITY 2. Action ticks (Game resumed / Game settled
+    in BO) stay visible regardless of which signal(s) are selected.
+    """
+
+    ISSUE_LABEL = "Integrity signal - False/ No issue found"
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+
+        lay.addWidget(QLabel("Signal affected component(s)"))
+        self.integrity = QCheckBox("INTEGRITY signal")
+        self.integrity.setChecked(True)
+        self.integrity_2 = QCheckBox("INTEGRITY 2 signal")
+        lay.addWidget(self.integrity)
+        lay.addWidget(self.integrity_2)
+
+        lay.addSpacing(4)
+        lay.addWidget(QLabel("Actions taken"))
+        self.game_resumed = QCheckBox("Game resumed")
+        self.game_resumed.setChecked(True)
+        self.game_settled_bo = QCheckBox("Game settled in BO")
+        lay.addWidget(self.game_resumed)
+        lay.addWidget(self.game_settled_bo)
+
+        self.hide()
+
+    def reset(self) -> None:
+        self.integrity.setChecked(True)
+        self.integrity_2.setChecked(False)
+        self.game_resumed.setChecked(True)
+        self.game_settled_bo.setChecked(False)
+
+    def set_for_issue(self, issue: str) -> None:
+        self.setVisible(issue == self.ISSUE_LABEL)
+
+    def selection(self) -> Optional[dict]:
+        """Return flags, or None if no signal / no action is ticked."""
+        integrity = self.integrity.isChecked()
+        integrity_2 = self.integrity_2.isChecked()
+        resumed = self.game_resumed.isChecked()
+        settled = self.game_settled_bo.isChecked()
+        if not integrity and not integrity_2:
+            return None
+        if not resumed and not settled:
+            return None
+        return {
+            "integrity": integrity,
+            "integrity_2": integrity_2,
+            "game_resumed": resumed,
+            "game_settled_bo": settled,
+        }
+
+
 class WinningNumberComponents(QWidget):
     """Affected components for Roulette “Winning number not captured”.
 
@@ -1284,6 +1343,258 @@ class WinningNumberComponents(QWidget):
             "game_recalculated": bool(auto and recalculated),
             "winning_number_entered": bool(auto and entered),
             "nano_poler": nano,
+        }
+
+
+class TableEquipmentMonitor(QWidget):
+    """Table Equipment — Monitor stopped receiving video signal (all game types).
+
+    Components are tickable; actions (re-plug / hard re-boot) are implied in the
+    Jira payload. No game ID ⇒ Game Resolution is forced to Not affected.
+    """
+
+    ISSUE_LABEL = "Monitor stopped receiving video signal"
+    _RESOLUTION_IDS = {
+        "Resolved": "91586",
+        "Canceled": "91584",
+        "Not affected": "91585",
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._has_game_id = False
+        self._history_game_type = ""
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+
+        res_row = QHBoxLayout()
+        res_row.setContentsMargins(0, 0, 0, 0)
+        res_row.addWidget(QLabel("Game resolution"))
+        self.resolution = NoScrollComboBox()
+        self.resolution.addItems(["Resolved", "Canceled"])
+        self.resolution.setFixedWidth(120)
+        res_row.addWidget(self.resolution)
+        res_row.addStretch(1)
+        lay.addLayout(res_row)
+        self._resolution_hint = QLabel("No game ID → Not affected (no GAT required)")
+        self._resolution_hint.setStyleSheet(f"color: {theme.MUTED_TEXT}; font-size: 8pt;")
+        self._resolution_hint.hide()
+        lay.addWidget(self._resolution_hint)
+
+        lay.addWidget(QLabel("Affected component(s)"))
+        self.dealer_pc = QCheckBox("Dealer PC")
+        self.hdmi_receiver = QCheckBox("HDMI Ext. receiver")
+        self.hdmi_transmitter = QCheckBox("HDMI Ext. transmitter")
+        self.power_cable = QCheckBox("Power Cable")
+        for cb in (self.dealer_pc, self.hdmi_receiver, self.hdmi_transmitter, self.power_cable):
+            cb.setToolTip("Actions taken are set automatically when ticked")
+            lay.addWidget(cb)
+
+        lay.addWidget(QLabel("Unavailability start"))
+        self.start_edit = DateTimeEdit(placeholder="e.g. 2026-01-31 12:30")
+        lay.addWidget(self.start_edit)
+        lay.addWidget(QLabel("Unavailability end"))
+        self.end_edit = DateTimeEdit(placeholder="e.g. 2026-01-31 12:45")
+        lay.addWidget(self.end_edit)
+
+        self.description_edit = QPlainTextEdit()
+        self.description_edit.setPlaceholderText("Optional")
+        self.description_edit.setFixedHeight(60)
+        self._description_header, self._description_history_btn = make_description_heading(
+            "Description (optional)",
+            self.description_edit,
+            section="game",
+            game_type_getter=lambda: self._history_game_type,
+            use_bold=False,
+        )
+        lay.addWidget(self._description_header)
+        lay.addWidget(self.description_edit)
+
+        lay.addWidget(QLabel("Images / files"))
+        self.images = ImagePicker(90, 70)
+        lay.addWidget(self.images)
+
+        self.hide()
+
+    def set_history_game_type(self, game_type: str) -> None:
+        self._history_game_type = str(game_type or "")
+
+    def set_has_game_id(self, has_game_id: bool) -> None:
+        """When False, Jira Game Resolution is Not affected and GAT is not required."""
+        self._has_game_id = bool(has_game_id)
+        self.resolution.setEnabled(self._has_game_id)
+        self._resolution_hint.setVisible(not self._has_game_id)
+
+    def reset(self) -> None:
+        self.resolution.setCurrentText("Resolved")
+        for cb in (self.dealer_pc, self.hdmi_receiver, self.hdmi_transmitter, self.power_cable):
+            cb.setChecked(False)
+        self.start_edit.reset()
+        self.end_edit.reset()
+        self.description_edit.clear()
+        self.images.clear()
+        self.set_has_game_id(self._has_game_id)
+
+    def set_for_issue(self, issue: str) -> None:
+        self.setVisible(issue == self.ISSUE_LABEL)
+
+    def optional_description(self) -> str:
+        return self.description_edit.toPlainText().strip()
+
+    def selection(self) -> Optional[dict]:
+        """Return payload flags, or None if components / times incomplete."""
+        comps = {
+            "dealer_pc": self.dealer_pc.isChecked(),
+            "hdmi_receiver": self.hdmi_receiver.isChecked(),
+            "hdmi_transmitter": self.hdmi_transmitter.isChecked(),
+            "power_cable": self.power_cable.isChecked(),
+        }
+        if not any(comps.values()):
+            return None
+        start = self.start_edit.text().strip()
+        end = self.end_edit.text().strip()
+        if not start or not end:
+            return None
+        if self._has_game_id:
+            resolution = self.resolution.currentText().strip() or "Resolved"
+            if resolution not in ("Resolved", "Canceled"):
+                resolution = "Resolved"
+        else:
+            resolution = "Not affected"
+        return {
+            **comps,
+            "resolution": resolution,
+            "resolution_id": self._RESOLUTION_IDS[resolution],
+            "start": start,
+            "end": end,
+            "description": self.optional_description(),
+        }
+
+
+class DealerModuleBrowserCrash(QWidget):
+    """Dealer Module incidents shared by Browser Crash and DM Closed (all games).
+
+    Module is tickable; re-open is implied. With a game ID, resolution may be
+    Not affected; without a game ID only Resolved / Canceled.
+    """
+
+    ISSUE_LABEL = "Browser Crash"
+    ISSUE_LABELS = ("Browser Crash", "DM Closed")
+    _RESOLUTION_IDS = {
+        "Resolved": "91586",
+        "Canceled": "91584",
+        "Not affected": "91585",
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._has_game_id = False
+        self._history_game_type = ""
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+
+        res_row = QHBoxLayout()
+        res_row.setContentsMargins(0, 0, 0, 0)
+        res_row.addWidget(QLabel("Game resolution"))
+        self.resolution = NoScrollComboBox()
+        self.resolution.addItems(["Resolved", "Canceled"])
+        self.resolution.setFixedWidth(140)
+        res_row.addWidget(self.resolution)
+        res_row.addStretch(1)
+        lay.addLayout(res_row)
+        self._resolution_hint = QLabel("")
+        self._resolution_hint.setStyleSheet(f"color: {theme.MUTED_TEXT}; font-size: 8pt;")
+        self._resolution_hint.hide()
+        lay.addWidget(self._resolution_hint)
+
+        lay.addWidget(QLabel("Affected component(s)"))
+        self.module = QCheckBox("Module")
+        self.module.setChecked(True)
+        self.module.setToolTip("Actions taken → re-open (set automatically)")
+        lay.addWidget(self.module)
+
+        lay.addWidget(QLabel("Unavailability start"))
+        self.start_edit = DateTimeEdit(placeholder="e.g. 2026-01-31 12:30")
+        lay.addWidget(self.start_edit)
+        lay.addWidget(QLabel("Unavailability end"))
+        self.end_edit = DateTimeEdit(placeholder="e.g. 2026-01-31 12:45")
+        lay.addWidget(self.end_edit)
+
+        self.description_edit = QPlainTextEdit()
+        self.description_edit.setPlaceholderText("Optional")
+        self.description_edit.setFixedHeight(60)
+        self._description_header, self._description_history_btn = make_description_heading(
+            "Description (optional)",
+            self.description_edit,
+            section="game",
+            game_type_getter=lambda: self._history_game_type,
+            use_bold=False,
+        )
+        lay.addWidget(self._description_header)
+        lay.addWidget(self.description_edit)
+
+        lay.addWidget(QLabel("Images / files"))
+        self.images = ImagePicker(90, 70)
+        lay.addWidget(self.images)
+
+        self.hide()
+
+    def set_history_game_type(self, game_type: str) -> None:
+        self._history_game_type = str(game_type or "")
+
+    def set_has_game_id(self, has_game_id: bool) -> None:
+        self._has_game_id = bool(has_game_id)
+        current = self.resolution.currentText().strip()
+        self.resolution.blockSignals(True)
+        self.resolution.clear()
+        if self._has_game_id:
+            self.resolution.addItems(["Resolved", "Canceled", "Not affected"])
+            self._resolution_hint.setText("Game ID present — Not affected is allowed")
+        else:
+            self.resolution.addItems(["Resolved", "Canceled"])
+            self._resolution_hint.setText("No game ID — Resolved or Canceled")
+        if current in {self.resolution.itemText(i) for i in range(self.resolution.count())}:
+            self.resolution.setCurrentText(current)
+        else:
+            self.resolution.setCurrentText("Resolved")
+        self.resolution.blockSignals(False)
+        self._resolution_hint.show()
+
+    def reset(self) -> None:
+        self.module.setChecked(True)
+        self.start_edit.reset()
+        self.end_edit.reset()
+        self.description_edit.clear()
+        self.images.clear()
+        self.set_has_game_id(self._has_game_id)
+        self.resolution.setCurrentText("Resolved")
+
+    def set_for_issue(self, issue: str) -> None:
+        self.setVisible(issue in self.ISSUE_LABELS)
+
+    def optional_description(self) -> str:
+        return self.description_edit.toPlainText().strip()
+
+    def selection(self) -> Optional[dict]:
+        if not self.module.isChecked():
+            return None
+        start = self.start_edit.text().strip()
+        end = self.end_edit.text().strip()
+        if not start or not end:
+            return None
+        allowed = ("Resolved", "Canceled", "Not affected") if self._has_game_id else ("Resolved", "Canceled")
+        resolution = self.resolution.currentText().strip() or "Resolved"
+        if resolution not in allowed:
+            resolution = "Resolved"
+        return {
+            "module": True,
+            "resolution": resolution,
+            "resolution_id": self._RESOLUTION_IDS[resolution],
+            "start": start,
+            "end": end,
+            "description": self.optional_description(),
         }
 
 

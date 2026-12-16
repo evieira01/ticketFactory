@@ -9,10 +9,11 @@ function log(...args) {
   if (DEBUG && !dead) console.log("[TFA]", ...args);
 }
 function warn(...args) {
-  if (DEBUG && !dead) console.warn("[TFA]", ...args);
+  // Capture/bridge misses must stay visible even when DEBUG is off.
+  if (!dead) console.warn("[TFA]", ...args);
 }
 function error(...args) {
-  if (DEBUG && !dead) console.error("[TFA]", ...args);
+  if (!dead) console.error("[TFA]", ...args);
 }
 
 function extensionAlive() {
@@ -229,15 +230,18 @@ function saveSignal(data, source) {
   // Same table + same signal name is only a duplicate when we cannot tell tickets
   // apart (no ticketId) or this ticket was already captured.
   if (!updateOnly && ticket && savedTicketIds.has(ticket)) {
-    log("Duplicate skipped (same ticket already saved):", ticket, data.id, source || "");
+    warn("Duplicate skipped (same ticket already saved):", ticket, data.id, source || "");
     return;
   }
   if (!updateOnly && !ticket && dupKey && savedTableSignals.has(dupKey)) {
-    log("Duplicate skipped (same table + same signal, no ticket id):", dupKey, data.id, source || "");
+    warn("Duplicate skipped (same table + same signal, no ticket id):", dupKey, data.id, source || "");
     return;
   }
 
-  if (!extensionAlive()) return;
+  if (!extensionAlive()) {
+    warn("Signal save skipped (extension context gone):", data.id, data.name || "", source || "");
+    return;
+  }
   if (!updateOnly) rememberSavedSignal(data);
   const payload = { ...data };
   const src = source || "unknown";
@@ -1116,6 +1120,17 @@ function storeAssigned(msg) {
   tryFlushTicket(ticketId);
 }
 
+function assignmentIsFresh(entry) {
+  if (!entry) return false;
+  const raw = String(entry.assignedAt || entry.createdAt || "").trim();
+  if (!raw) return false;
+  const parsed = Date.parse(raw);
+  if (Number.isNaN(parsed)) return false;
+  // Only auto-capture "assigned to me" without a TAKE click for recent assigns.
+  // Avoids sucking in old tickets if the socket replays history after reconnect.
+  return Date.now() - parsed < 5 * 60 * 1000;
+}
+
 function tryFlushTicket(ticketId) {
   if (dead) return;
   const entry = ticketsById.get(ticketId);
@@ -1123,13 +1138,19 @@ function tryFlushTicket(ticketId) {
     captureSos(entry);
     return;
   }
-  if (!entry || !entry.assignedToMe || !myUserId || !entry.gameId) return;
+  if (!entry || !entry.assignedToMe || !myUserId) return;
   if (isIgnoredSignal(entry.name)) return;
+
+  // Click path is primary; WS-assigned is the backup when TAKE succeeded in
+  // Evolution but our click handler never saved. Previously we required gameId
+  // here, so a real assign with late/missing gameId never reached TF.
+  const pending = findPendingForEntry(entry, entry.name);
+  if (!entry.gameId && !pending && !assignmentIsFresh(entry)) return;
 
   saveSignal(
     {
       id: signalId(ticketId, entry.gameId, entry.number, entry.name),
-      gameId: entry.gameId,
+      gameId: entry.gameId || "",
       name: entry.name || "Unknown",
       number: entry.number || null,
       time: formatTime(entry.createdAt || entry.assignedAt),
@@ -1137,7 +1158,7 @@ function tryFlushTicket(ticketId) {
       assigneeId: myUserId,
       capturedAt: new Date().toISOString(),
     },
-    "WS-assigned"
+    entry.gameId ? "WS-assigned" : "WS-assigned-stub"
   );
 }
 

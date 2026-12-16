@@ -34,6 +34,9 @@ from util import (  # noqa: E402
     ScalableBlackjackExtras,
     SegmentedButton,
     SensorZones,
+    DealerModuleBrowserCrash,
+    IntegritySignalFalse,
+    TableEquipmentMonitor,
     WinningNumberComponents,
     bold,
     button,
@@ -163,17 +166,26 @@ class GamePage(Page):
 
         self.winning_number = WinningNumberComponents()
         lay.addWidget(self.winning_number)
+        self.integrity_signal = IntegritySignalFalse()
+        lay.addWidget(self.integrity_signal)
         self.scalable_bj = ScalableBlackjackExtras()
         lay.addWidget(self.scalable_bj)
+        self.table_equipment = TableEquipmentMonitor()
+        lay.addWidget(self.table_equipment)
+        self.dealer_module = DealerModuleBrowserCrash()
+        lay.addWidget(self.dealer_module)
         lay.addSpacing(8)
 
-        lay.addWidget(bold("Game ID"))
+        self._game_id_header = bold("Game ID")
+        lay.addWidget(self._game_id_header)
         self.game_id_entry = QLineEdit()
         self.game_id_entry.setPlaceholderText("From image name (24 hex) or enter manually")
         self.game_id_entry.editingFinished.connect(self._on_game_id_edited)
+        self.game_id_entry.textChanged.connect(self._sync_common_incident_game_id)
         lay.addWidget(self.game_id_entry)
         lay.addSpacing(8)
-        lay.addWidget(bold("Game Timestamp"))
+        self._game_ts_header = bold("Game Timestamp")
+        lay.addWidget(self._game_ts_header)
         ts_row = QHBoxLayout()
         ts_row.setSpacing(8)
         self.game_ts_entry = QLineEdit()
@@ -182,13 +194,20 @@ class GamePage(Page):
         self.retry_gat_btn = button("Retry", self._retry_gat_capture, "secondary", 72)
         self.retry_gat_btn.setToolTip("Re-scrape Start Time and re-capture the GAT screenshot")
         ts_row.addWidget(self.retry_gat_btn)
-        lay.addLayout(ts_row)
+        self._game_ts_row = QWidget()
+        self._game_ts_row.setLayout(ts_row)
+        lay.addWidget(self._game_ts_row)
         lay.addSpacing(8)
 
-        lay.addWidget(bold("Images"))
+        self._images_block = QWidget()
+        images_lay = QVBoxLayout(self._images_block)
+        images_lay.setContentsMargins(0, 0, 0, 0)
+        images_lay.setSpacing(4)
+        images_lay.addWidget(bold("Images"))
         self.images = ImagePicker(110, 90)
         self.images.paths_changed.connect(self._on_images_changed)
-        lay.addWidget(self.images)
+        images_lay.addWidget(self.images)
+        lay.addWidget(self._images_block)
         lay.addSpacing(4)
 
         self.status = label("", "small")
@@ -230,17 +249,44 @@ class GamePage(Page):
         text = self.table.text().strip()
         return text if text and text == self._resolved_table else None
 
+    def _common_incident_form(self):
+        if self.table_equipment.isVisible():
+            return self.table_equipment
+        if self.dealer_module.isVisible():
+            return self.dealer_module
+        return None
+
+    def _sync_common_incident_game_id(self, *_args) -> None:
+        form = self._common_incident_form()
+        paths = form.images.paths if form is not None else self.images.paths
+        gid = self.game_id_entry.text().strip() or _game_id_from_images(paths)
+        has = bool(gid)
+        self.table_equipment.set_has_game_id(has)
+        self.dealer_module.set_has_game_id(has)
+
     def _issue_changed(self, *_args) -> None:
         issue = self.issue.currentText()
         self.zones.set_history_game_type(self._game_type)
         self.winning_number.set_history_game_type(self._game_type)
         self.scalable_bj.set_history_game_type(self._game_type)
+        self.table_equipment.set_history_game_type(self._game_type)
+        self.dealer_module.set_history_game_type(self._game_type)
         self.zones.set_issue(issue)
         self.ball_frame.setVisible(issue == "Ball fell back into the bulb")
         self.undo_cb.setVisible(issue == "Balls not floating")
         self.shaker_frame.setVisible(issue == "Shaker issue")
         self.winning_number.set_for_issue(issue)
+        self.integrity_signal.set_for_issue(issue)
         self.scalable_bj.set_for_issue(issue)
+        self.table_equipment.set_for_issue(issue)
+        self.dealer_module.set_for_issue(issue)
+        common = issue in (
+            (TableEquipmentMonitor.ISSUE_LABEL,)
+            + DealerModuleBrowserCrash.ISSUE_LABELS
+        )
+        # Common forms have their own drop zone + unavailability; Game ID stays optional.
+        self._images_block.setVisible(not common)
+        self._sync_common_incident_game_id()
 
     def _apply_issue_types(self) -> None:
         if not self._game_type:
@@ -315,7 +361,10 @@ class GamePage(Page):
             for cb in self.shaker_cbs:
                 cb.setChecked(False)
             self.winning_number.reset()
+            self.integrity_signal.reset()
             self.scalable_bj.reset()
+            self.table_equipment.reset()
+            self.dealer_module.reset()
             self.ball_resolution.setCurrentText("Canceled")
             self._apply_issue_types()
 
@@ -564,11 +613,46 @@ class GamePage(Page):
                     "If Auto Capture is on, tick at least one action.",
                 )
                 return
+        integrity_signal = None
+        if issue_type == "integrity_signal_false":
+            integrity_signal = self.integrity_signal.selection()
+            if integrity_signal is None:
+                util.error(
+                    self,
+                    "Ticket",
+                    "Tick at least one INTEGRITY signal and at least one action taken.",
+                )
+                return
         card_issue = None
         if issue_type in ("sbj_trap_door", "sbj_disposal_box"):
             card_issue = self.scalable_bj.selection(issue_label)
             if card_issue is None:
                 util.error(self, "Ticket", "Select Cards Blue or Red and complete the trap door options.")
+                return
+        table_equipment = None
+        dealer_module = None
+        common_sel = None
+        if issue_type == "table_equipment_monitor_video":
+            self._sync_common_incident_game_id()
+            table_equipment = self.table_equipment.selection()
+            common_sel = table_equipment
+            if table_equipment is None:
+                util.error(
+                    self,
+                    "Ticket",
+                    "Tick at least one affected component and enter unavailability start/end.",
+                )
+                return
+        elif issue_type in ("dealer_module_browser_crash", "dealer_module_dm_closed"):
+            self._sync_common_incident_game_id()
+            dealer_module = self.dealer_module.selection()
+            common_sel = dealer_module
+            if dealer_module is None:
+                util.error(
+                    self,
+                    "Ticket",
+                    "Tick Module and enter unavailability start/end.",
+                )
                 return
         description = self.zones.description()
         if description is None:
@@ -585,58 +669,87 @@ class GamePage(Page):
         elif issue_type in ("sbj_trap_door", "sbj_disposal_box"):
             description = self.scalable_bj.optional_description()
             typed_description = description
+        elif issue_type == "table_equipment_monitor_video":
+            description = (table_equipment or {}).get("description") or self.table_equipment.optional_description()
+            typed_description = description
+        elif issue_type in ("dealer_module_browser_crash", "dealer_module_dm_closed"):
+            description = (dealer_module or {}).get("description") or self.dealer_module.optional_description()
+            typed_description = description
         if issue_type == "ball_fell_into_bulb" and self.ball_resolution.currentText() == "Resolved":
             issue_type = "ball_fell_into_bulb_resolved"
             description = "Game resumed as the ball was still in the tube."
             typed_description = ""
         if typed_description:
             util.note_description_used(typed_description, section="game", game_type=game_type)
-        images = list(self.images.paths)
-        game_id = self.game_id_entry.text().strip() or _game_id_from_images(images)
-        if not game_id:
-            util.error(self, "Ticket", "Add a game-ID image (24-hex filename) or enter a Game ID.")
-            self.game_id_entry.setFocus()
-            return
-        game_ts = self.game_ts_entry.text().strip()
-        if game_ts and not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC", game_ts, re.I):
-            util.error(self, "Ticket", "Game timestamp must look like YYYY-MM-DD HH:MM:SS UTC.")
-            self.game_ts_entry.setFocus()
-            return
 
-        # Start/end time come from the two timestamped screenshots
-        timed = []
-        for image in images:
-            t = util.parse_time_from_filename(image)
-            if t:
-                timed.append((t, image))
-        timed.sort()
-        if len(timed) < 2:
-            logger.warning("Need at least 2 images with a timestamp in the name, found %d: %s",
-                           len(timed), [Path(i).name for i in images])
-            util.warning(self, "Ticket",
-                         "Add at least 2 images with a timestamp in the file name "
-                         "(e.g. 2026-01-31_12-30-45).")
-            return
-        if len(timed) > 2:
-            logger.info("%d timestamped images found; using the 2 earliest for downtime, "
-                        "the rest are only uploaded: %s",
-                        len(timed), [Path(img).name for _, img in timed[2:]])
-        start_time = timed[0][0].strftime("%Y-%m-%d %H:%M")
-        end_time = timed[1][0].strftime("%Y-%m-%d %H:%M")
-        if issue_types.is_blackjack(game_type):
-            manual_start = self.start_edit.text().strip()
-            manual_end = self.end_edit.text().strip()
-            if manual_start or manual_end:
-                start_time, end_time = manual_start, manual_end
-        if not util.valid_time_range(self, start_time, end_time):
-            return
-        logger.info("Game times from file names: start=%s end=%s", start_time, end_time)
+        if common_sel is not None:
+            form = self._common_incident_form()
+            images = list(form.images.paths) if form is not None else []
+            game_id = self.game_id_entry.text().strip() or _game_id_from_images(images)
+            game_ts = self.game_ts_entry.text().strip()
+            if game_id and game_ts and not re.fullmatch(
+                r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC", game_ts, re.I
+            ):
+                util.error(self, "Ticket", "Game timestamp must look like YYYY-MM-DD HH:MM:SS UTC.")
+                self.game_ts_entry.setFocus()
+                return
+            if not game_id:
+                game_ts = ""
+            start_time = common_sel["start"]
+            end_time = common_sel["end"]
+            if not util.valid_time_range(self, start_time, end_time):
+                return
+            logger.info(
+                "Common incident times: start=%s end=%s game_id=%s issue=%s",
+                start_time, end_time, game_id or "(none)", issue_label,
+            )
+        else:
+            images = list(self.images.paths)
+            game_id = self.game_id_entry.text().strip() or _game_id_from_images(images)
+            if not game_id:
+                util.error(self, "Ticket", "Add a game-ID image (24-hex filename) or enter a Game ID.")
+                self.game_id_entry.setFocus()
+                return
+            game_ts = self.game_ts_entry.text().strip()
+            if game_ts and not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC", game_ts, re.I):
+                util.error(self, "Ticket", "Game timestamp must look like YYYY-MM-DD HH:MM:SS UTC.")
+                self.game_ts_entry.setFocus()
+                return
 
-        # Move the game-ID image (24 hex chars) to the front when present.
-        for i, image in enumerate(images):
-            if _GAME_ID_FILE_RE.match(Path(image).name):
-                images.insert(0, images.pop(i))
-                break
+            # Start/end time come from the two timestamped screenshots
+            timed = []
+            for image in images:
+                t = util.parse_time_from_filename(image)
+                if t:
+                    timed.append((t, image))
+            timed.sort()
+            if len(timed) < 2:
+                logger.warning("Need at least 2 images with a timestamp in the name, found %d: %s",
+                               len(timed), [Path(i).name for i in images])
+                util.warning(self, "Ticket",
+                             "Add at least 2 images with a timestamp in the file name "
+                             "(e.g. 2026-01-31_12-30-45).")
+                return
+            if len(timed) > 2:
+                logger.info("%d timestamped images found; using the 2 earliest for downtime, "
+                            "the rest are only uploaded: %s",
+                            len(timed), [Path(img).name for _, img in timed[2:]])
+            start_time = timed[0][0].strftime("%Y-%m-%d %H:%M")
+            end_time = timed[1][0].strftime("%Y-%m-%d %H:%M")
+            if issue_types.is_blackjack(game_type):
+                manual_start = self.start_edit.text().strip()
+                manual_end = self.end_edit.text().strip()
+                if manual_start or manual_end:
+                    start_time, end_time = manual_start, manual_end
+            if not util.valid_time_range(self, start_time, end_time):
+                return
+            logger.info("Game times from file names: start=%s end=%s", start_time, end_time)
+
+            # Move the game-ID image (24 hex chars) to the front when present.
+            for i, image in enumerate(images):
+                if _GAME_ID_FILE_RE.match(Path(image).name):
+                    images.insert(0, images.pop(i))
+                    break
 
         job = {
             "table": table,
@@ -645,7 +758,10 @@ class GamePage(Page):
             "description": description,
             "shakers": shakers,
             "winning_number": winning_number,
+            "integrity_signal": integrity_signal,
             "card_issue": card_issue,
+            "table_equipment": table_equipment,
+            "dealer_module": dealer_module,
             "start": start_time,
             "end": end_time,
             "images": images,
@@ -665,7 +781,10 @@ class GamePage(Page):
         self.issue.setCurrentIndex(0)
         self.zones.reset()
         self.winning_number.reset()
+        self.integrity_signal.reset()
         self.scalable_bj.reset()
+        self.table_equipment.reset()
+        self.dealer_module.reset()
         self.images.clear()
         self.start_edit.setText("")
         self.end_edit.setText("")
@@ -694,10 +813,12 @@ class GamePage(Page):
     @staticmethod
     def _execute(job: dict) -> int:
         """Runs in the worker thread. Uses only the job snapshot, never widgets."""
-        images = job["images"]
-        game_id = str(job.get("game_id") or "").strip() or Path(images[0]).stem
+        images = list(job["images"] or [])
+        game_id = str(job.get("game_id") or "").strip()
+        if not game_id and images:
+            game_id = Path(images[0]).stem
         timestamp = str(job.get("game_ts") or "").strip()
-        if not timestamp:
+        if not timestamp and game_id and images:
             try:
                 import ImageRecognition  # noqa: E402
                 timestamp = ImageRecognition.run(images[0]) or ""
@@ -710,6 +831,9 @@ class GamePage(Page):
             shakers=job.get("shakers"),
             winning_number=job.get("winning_number"),
             card_issue=job.get("card_issue"),
+            table_equipment=job.get("table_equipment"),
+            dealer_module=job.get("dealer_module"),
+            integrity_signal=job.get("integrity_signal"),
         )
 
     def _on_done(self, job: dict, rc: int) -> None:
