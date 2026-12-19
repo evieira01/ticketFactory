@@ -1,7 +1,8 @@
 if (typeof browser === "undefined") var browser = chrome;
 
+importScripts("bridge_config.js");
+
 // HTTP for signal/remove writes. WebSocket lives in offscreen.html (survives SW sleep).
-const BRIDGE = "http://127.0.0.1:8765";
 const OFFSCREEN_URL = "offscreen.html";
 const SIGNAL_KEEP_MS = 3 * 24 * 60 * 60 * 1000;
 const REFRESH_TABS_AFTER_RELOAD_KEY = "tfaRefreshTabsAfterReload";
@@ -331,18 +332,26 @@ async function removeSyncedId(id) {
   });
 }
 
+async function bridgeHttpBase() {
+  const bridge = await resolveBridge();
+  if (!bridge) throw new Error("Ticket Factory bridge not found for this Windows user");
+  return bridge.http;
+}
+
 function postBridge(path, payload) {
-  return fetch(`${BRIDGE}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  }).then(async (res) => {
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.ok === false) {
-      throw new Error((data && data.error) || `bridge HTTP ${res.status}`);
-    }
-    return data;
-  });
+  return bridgeHttpBase().then((base) =>
+    fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).then(async (res) => {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok === false) {
+        throw new Error((data && data.error) || `bridge HTTP ${res.status}`);
+      }
+      return data;
+    })
+  );
 }
 
 const gatCropPosted = new Set();
@@ -773,7 +782,8 @@ async function syncNow() {
   await pushUnsyncedSignals();
   // Catch-up if WS was down when TF Cleared
   try {
-    const res = await fetch(`${BRIDGE}/removals`, { cache: "no-store" });
+    const base = await bridgeHttpBase();
+    const res = await fetch(`${base}/removals`, { cache: "no-store" });
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
       if (data && Array.isArray(data.ids) && data.ids.length) {

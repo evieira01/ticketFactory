@@ -262,13 +262,18 @@ function applySignalFilter(filter) {
 function saveSharedNames(names) {
   applySignalFilter({ hide: hideCustomSignals, names });
   loadSignals();
-  fetch("http://127.0.0.1:8765/signal-filter", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ names: hiddenSignalNames }),
-  }).catch(() => {
-    /* Ticket Factory is closed — the names stay in the extension until it opens. */
-  });
+  resolveBridge()
+    .then((bridge) => {
+      if (!bridge) return;
+      return fetch(`${bridge.http}/signal-filter`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ names: hiddenSignalNames }),
+      });
+    })
+    .catch(() => {
+      /* Ticket Factory is closed — the names stay in the extension until it opens. */
+    });
 }
 
 function editorNames() {
@@ -404,8 +409,12 @@ browser.storage.local.get(["dark", "hideCustomSignals", "hideDuplicateSignals", 
   hideDuplicateSignals = Boolean(result.hideDuplicateSignals);
   hideDuplicates.checked = hideDuplicateSignals;
   loadSignals();
-  fetch("http://127.0.0.1:8765/signal-filter", { cache: "no-store" })
-    .then((res) => (res.ok ? res.json() : null))
+  resolveBridge()
+    .then((bridge) => {
+      if (!bridge) return null;
+      return fetch(`${bridge.http}/signal-filter`, { cache: "no-store" });
+    })
+    .then((res) => (res && res.ok ? res.json() : null))
     .then((data) => {
       if (!data || !data.ok) return;
       applySignalFilter({ hide: hideCustomSignals, names: data.names });

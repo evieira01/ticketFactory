@@ -8,9 +8,12 @@ Inbox: ~/Documents/factory/inbox/
   archive.jsonl         — soft-deleted signals (kept 3 days for restore)
   tfa_removals.json     — durable TF→TFA clear queue
 
-Local bridge on 127.0.0.1:8765:
+Local bridge on 127.0.0.1:8765 (or next free port through 8779):
   HTTP  POST /signal, /remove  (and legacy GET /health, /removals)
   WS    /ws  — push clears instantly; extension reconnects only when down
+
+If another Windows user still has Ticket Factory open, :8765 stays theirs;
+this session binds the next free port and stamps bridge.json for TFA.
 """
 
 from __future__ import annotations
@@ -26,6 +29,8 @@ import struct
 import threading
 import time
 import uuid
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -60,7 +65,10 @@ def _signal_record(data: dict, *, require_id: bool = True) -> Optional[dict]:
     return out
 
 BRIDGE_HOST = "127.0.0.1"
-BRIDGE_PORT = 8765
+DEFAULT_BRIDGE_PORT = 8765
+BRIDGE_PORT_MAX = 8779
+# Active listen port (may move when another Windows user still holds 8765).
+BRIDGE_PORT = DEFAULT_BRIDGE_PORT
 ARCHIVE_KEEP_DAYS = 3
 # Drop stale signal_*.json under inbox/ and inbox/processed/
 INBOX_SIGNAL_KEEP_DAYS = 3
@@ -280,6 +288,55 @@ def save_signal_filter(data: dict) -> dict:
 
 def bridge_url() -> str:
     return f"http://{BRIDGE_HOST}:{BRIDGE_PORT}"
+
+
+def windows_user_name() -> str:
+    return (
+        os.environ.get("USERNAME")
+        or os.environ.get("USER")
+        or Path.home().name
+        or "unknown"
+    )
+
+
+def _norm_inbox_path(path: str) -> str:
+    try:
+        return str(Path(path).resolve()).replace("/", "\\").rstrip("\\").casefold()
+    except (OSError, ValueError, TypeError):
+        return str(path or "").replace("/", "\\").rstrip("\\").casefold()
+
+
+def _probe_health(port: int) -> Optional[dict]:
+    """Best-effort GET /health on a localhost port (other TF session detection)."""
+    url = f"http://{BRIDGE_HOST}:{port}/health"
+    try:
+        with urllib.request.urlopen(url, timeout=0.4) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        data = json.loads(raw)
+        return data if isinstance(data, dict) and data.get("ok") else None
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError):
+        return None
+
+
+def write_tfa_bridge_config() -> None:
+    """Stamp host/port/inbox into the Load-unpacked TFA folder for this Windows user."""
+    try:
+        import tfa_install
+
+        dest = tfa_install.install_tfa_dir()
+        if not dest.is_dir():
+            return
+        cfg = {
+            "host": BRIDGE_HOST,
+            "port": BRIDGE_PORT,
+            "inbox": str(inbox_dir()),
+            "windowsUser": windows_user_name(),
+        }
+        (dest / "bridge.json").write_text(
+            json.dumps(cfg, indent=2) + "\n", encoding="utf-8"
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not write TFA bridge.json")
 
 
 def extension_connected() -> bool:
@@ -783,6 +840,7 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "port": BRIDGE_PORT,
                     "ws": f"ws://{BRIDGE_HOST}:{BRIDGE_PORT}/ws",
                     "clients": n_ws,
+                    "windowsUser": windows_user_name(),
                 },
             )
             return
@@ -974,22 +1032,55 @@ class _BridgeServer(ThreadingMixIn, HTTPServer):
 
 
 def start_bridge_server() -> str:
-    """Start localhost HTTP + WebSocket bridge on a background thread."""
-    global _http_server, _http_thread
+    """Start localhost HTTP + WebSocket bridge on a background thread.
+
+    Prefers :8765. If another Windows user's TF still holds a port (common when
+    the previous shift did not reboot), bind the next free port through :8779
+    and stamp bridge.json so TFA follows this user's inbox.
+    """
+    global _http_server, _http_thread, BRIDGE_PORT
     inbox_dir()
     if _http_server is not None:
+        write_tfa_bridge_config()
         return bridge_url()
 
-    try:
-        server = _BridgeServer((BRIDGE_HOST, BRIDGE_PORT), _BridgeHandler)
-    except OSError as e:
+    our_inbox = _norm_inbox_path(str(inbox_dir()))
+    last_err: Optional[BaseException] = None
+    server: Optional[_BridgeServer] = None
+    for port in range(DEFAULT_BRIDGE_PORT, BRIDGE_PORT_MAX + 1):
+        try:
+            server = _BridgeServer((BRIDGE_HOST, port), _BridgeHandler)
+            BRIDGE_PORT = port
+            break
+        except OSError as e:
+            last_err = e
+            other = _probe_health(port)
+            if other and _norm_inbox_path(str(other.get("inbox") or "")) != our_inbox:
+                logger.warning(
+                    "Port %s is Ticket Factory for another Windows user "
+                    "(windowsUser=%s, inbox=%s). Trying next port for %s / %s.",
+                    port,
+                    other.get("windowsUser") or "?",
+                    other.get("inbox"),
+                    windows_user_name(),
+                    inbox_dir(),
+                )
+            else:
+                logger.info("Port %s busy (%s); trying next", port, e)
+            server = None
+
+    if server is None:
         logger.error(
-            "Could not bind extension bridge on %s:%s: %s",
+            "Could not bind extension bridge on %s:%s-%s: %s",
             BRIDGE_HOST,
-            BRIDGE_PORT,
-            e,
+            DEFAULT_BRIDGE_PORT,
+            BRIDGE_PORT_MAX,
+            last_err,
         )
-        raise
+        raise OSError(
+            f"Could not bind extension bridge on {BRIDGE_HOST} "
+            f"ports {DEFAULT_BRIDGE_PORT}-{BRIDGE_PORT_MAX}: {last_err}"
+        )
 
     _http_server = server
     _http_thread = threading.Thread(
@@ -998,11 +1089,21 @@ def start_bridge_server() -> str:
         daemon=True,
     )
     _http_thread.start()
-    logger.info(
-        "Extension bridge listening on %s (ws=/ws, inbox=%s)",
-        bridge_url(),
-        inbox_dir(),
-    )
+    write_tfa_bridge_config()
+    if BRIDGE_PORT != DEFAULT_BRIDGE_PORT:
+        logger.warning(
+            "Extension bridge listening on %s (default %s held by another session). "
+            "TFA uses Documents\\factory\\extension\\tfa\\bridge.json — reload the extension if needed.",
+            bridge_url(),
+            DEFAULT_BRIDGE_PORT,
+        )
+    else:
+        logger.info(
+            "Extension bridge listening on %s (ws=/ws, inbox=%s, user=%s)",
+            bridge_url(),
+            inbox_dir(),
+            windows_user_name(),
+        )
     return bridge_url()
 
 

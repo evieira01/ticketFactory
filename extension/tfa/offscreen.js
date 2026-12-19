@@ -1,9 +1,10 @@
 /**
  * Long-lived Ticket Factory WebSocket.
  * Runs in an offscreen document so MV3 service-worker teardown (~30s) cannot flap it.
+ *
+ * Port is not hardcoded: resolveBridge() matches this user's bridge.json inbox
+ * (shared PC / previous Windows user still on :8765).
  */
-const BRIDGE_HTTP = "http://127.0.0.1:8765";
-const BRIDGE_WS = "ws://127.0.0.1:8765/ws";
 // Quiet /health probe first — retry often so TF open ≈ instant reconnect
 const RECONNECT_MIN_MS = 2000;
 const RECONNECT_MAX_MS = 8000;
@@ -14,6 +15,8 @@ let connectInflight = false;
 let reconnectTimer = null;
 let reconnectDelayMs = RECONNECT_MIN_MS;
 let pingTimer = null;
+let activeHttp = null;
+let activeWs = null;
 
 function scheduleReconnect() {
   if (reconnectTimer) return;
@@ -23,15 +26,6 @@ function scheduleReconnect() {
     reconnectTimer = null;
     void connect();
   }, delay);
-}
-
-async function bridgeReachable() {
-  try {
-    const res = await fetch(`${BRIDGE_HTTP}/health`, { method: "GET", cache: "no-store" });
-    return res.ok;
-  } catch (e) {
-    return false;
-  }
 }
 
 function clearPing() {
@@ -63,16 +57,18 @@ async function connect() {
   }
 
   connectInflight = true;
-  const up = await bridgeReachable();
-  if (!up) {
+  const bridge = await resolveBridge();
+  if (!bridge) {
     connectInflight = false;
     scheduleReconnect();
     return;
   }
+  activeHttp = bridge.http;
+  activeWs = bridge.ws;
 
   let ws;
   try {
-    ws = new WebSocket(BRIDGE_WS);
+    ws = new WebSocket(bridge.ws);
   } catch (e) {
     connectInflight = false;
     scheduleReconnect();
@@ -89,7 +85,7 @@ async function connect() {
     } catch (e) {
       /* ignore */
     }
-    chrome.runtime.sendMessage({ type: "offscreenWsOpen" }, () => {
+    chrome.runtime.sendMessage({ type: "offscreenWsOpen", port: bridge.port }, () => {
       void chrome.runtime.lastError;
     });
   };
@@ -166,9 +162,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     sendResponse({
       ok: true,
       open: !!(socket && socket.readyState === WebSocket.OPEN),
+      http: activeHttp,
+      port: activeHttp ? Number(String(activeHttp).split(":").pop()) : null,
     });
     return;
   }
 });
 
 void connect();
+

@@ -128,6 +128,11 @@ def install_or_update_tfa() -> dict:
         (dest / ".tf-bundled-version").write_text(version + "\n", encoding="utf-8")
     except OSError:
         pass
+    # Port/inbox for multi-user PCs (previous shift still on :8765).
+    try:
+        extension_bridge.write_tfa_bridge_config()
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not stamp TFA bridge.json after install")
     return {
         "ok": True,
         "action": action,
