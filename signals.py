@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QTextEdit,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -29,7 +30,6 @@ from PyQt6.QtWidgets import (
 
 import backend  # noqa: E402
 import extension_bridge  # noqa: E402
-import tts_dealers  # noqa: E402
 
 import issue_types  # noqa: E402
 import theme  # noqa: E402
@@ -603,8 +603,6 @@ class SignalsPage(Page):
             self.open_ticket.emit(sig)
             if game_id:
                 _open_gat(game_id)
-            if mode == "TTS":
-                extension_bridge.request_tts_gp_scrape(str(sig.get("id") or ""), game_id)
             return
         # GAT: open GAT, scrape, then archive
         if not game_id:
@@ -938,8 +936,10 @@ class TicketDialog(Page):
         # ---- read-only info ----
         top = QHBoxLayout()
         col1, col2 = QVBoxLayout(), QVBoxLayout()
-        col1.addWidget(bold("Table number"))
-        col2.addWidget(bold("Game Type"))
+        self.table_number_label = bold("Table number")
+        self.game_type_label = bold("Game Type")
+        col1.addWidget(self.table_number_label)
+        col2.addWidget(self.game_type_label)
         self.table_entry = self._ro_entry()
         self.game_type_entry = self._ro_entry()
         col1.addWidget(self.table_entry)
@@ -952,21 +952,6 @@ class TicketDialog(Page):
         lay.addWidget(bold("Table name"))
         self.name_entry = self._ro_entry()
         lay.addWidget(self.name_entry)
-        lay.addSpacing(8)
-        self.gp_block = QWidget()
-        gp_lay = QVBoxLayout(self.gp_block)
-        gp_lay.setContentsMargins(0, 0, 0, 0)
-        gp_lay.setSpacing(2)
-        gp_lay.addWidget(bold("Game Presenter"))
-        self.gp_name_entry = self._ro_entry()
-        self.gp_name_entry.setPlaceholderText("Waiting for Game Presenter…")
-        gp_lay.addWidget(self.gp_name_entry)
-        gp_lay.addSpacing(8)
-        gp_lay.addWidget(bold("Game Presenter ID"))
-        self.gp_id_entry = self._ro_entry()
-        gp_lay.addWidget(self.gp_id_entry)
-        lay.addWidget(self.gp_block)
-        self.gp_block.hide()
         lay.addSpacing(8)
         lay.addWidget(bold("Game ID"))
         self.game_id_entry = QLineEdit()
@@ -985,6 +970,23 @@ class TicketDialog(Page):
         ts_row.addWidget(self.retry_gat_btn)
         lay.addLayout(ts_row)
         lay.addSpacing(10)
+
+        self.tts_block = QWidget()
+        tts_lay = QVBoxLayout(self.tts_block)
+        tts_lay.setContentsMargins(0, 0, 0, 0)
+        tts_lay.setSpacing(2)
+        tts_lay.addWidget(bold("Login"))
+        self.login_entry = self._ro_entry()
+        self.login_entry.setPlaceholderText("Waiting for dealer login…")
+        tts_lay.addWidget(self.login_entry)
+        tts_lay.addSpacing(8)
+        tts_lay.addWidget(bold("Description"))
+        self.tts_description = QTextEdit()
+        self.tts_description.setPlaceholderText("Description")
+        self.tts_description.setFixedHeight(72)
+        tts_lay.addWidget(self.tts_description)
+        lay.addWidget(self.tts_block)
+        self.tts_block.hide()
 
         # ---- downtime ----
         self._game_ts_watch_gen = 0
@@ -1015,7 +1017,8 @@ class TicketDialog(Page):
         self.roulette_sel.hide()
         lay.addWidget(self.roulette_sel, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addSpacing(6)
-        lay.addWidget(bold("Issue type"))
+        self.issue_label = bold("Issue type")
+        lay.addWidget(self.issue_label)
         self.issue_combo = util.NoScrollComboBox()
         self.issue_combo.setFixedWidth(280)
         self.issue_combo.addItems(issue_types.GAME_ISSUE_TYPES)
@@ -1189,7 +1192,6 @@ class TicketDialog(Page):
         self.name_entry.setText(table_name)
         self.game_type_entry.setText(game_type)
         game_id = _signal_game_id(sig) if isinstance(sig, dict) else ""
-        self._arm_tts_gp_fields(sig if isinstance(sig, dict) else None)
         self.game_id_entry.setText(game_id)
         self.game_id_entry.setReadOnly(bool(game_id))
         self.game_id_entry.setPlaceholderText(
@@ -1226,6 +1228,7 @@ class TicketDialog(Page):
         self.scalable_bj.reset()
         self.table_equipment.reset()
         self.dealer_module.reset()
+        self._apply_ticket_mode()
         self._sync_common_incident_game_id()
         self.ball_resolution.setCurrentText("Canceled")
         self.undo_cb.setChecked(True)
@@ -1264,55 +1267,57 @@ class TicketDialog(Page):
                 util.error(self, "Table lookup", f"Could not look up table {table_num}: {exc}")
             run_job(lambda: backend._lookup_table(table_num), complete, failed)
 
-    def _arm_tts_gp_fields(self, sig: dict | None) -> None:
-        """TTS tickets show the scraped Game Presenter and the id from the GP list."""
-        tts = backend.normalize_signals_open_mode(
+    def _tts_mode(self) -> bool:
+        return backend.normalize_signals_open_mode(
             backend.load_signals_preferences().get("signals_open_mode", "Jira")
         ) == "TTS"
-        self.gp_block.setVisible(tts)
-        self.gp_name_entry.setText("")
-        self.gp_id_entry.setText("")
-        self._tts_gp_gen = getattr(self, "_tts_gp_gen", 0) + 1
-        if not tts or not sig:
-            return
-        self.gp_name_entry.setPlaceholderText("Waiting for Game Presenter…")
-        self.gp_id_entry.setPlaceholderText("")
-        self._watch_tts_gp(self._tts_gp_gen, str(sig.get("id") or ""))
 
-    def _watch_tts_gp(self, generation: int, signal_id: str, tries: int = 0) -> None:
-        if generation != getattr(self, "_tts_gp_gen", 0) or not signal_id:
+    def _apply_ticket_mode(self) -> None:
+        """TTS tickets keep table, game id, time, description, GAT picture and login."""
+        tts = self._tts_mode()
+        self.tts_block.setVisible(tts)
+        self.game_type_label.setVisible(not tts)
+        self.game_type_entry.setVisible(not tts)
+        self.downtime_cb.setVisible(not tts)
+        self.dt_fields.setVisible(not tts)
+        self.roulette_sel.setVisible(False if tts else self.roulette_sel.isVisible())
+        self.issue_label.setVisible(not tts)
+        self.issue_combo.setVisible(not tts)
+        for widget in (
+            self.zones,
+            self.ball_frame,
+            self.undo_cb,
+            self.shaker_frame,
+            self.winning_number,
+            self.integrity_signal,
+            self.scalable_bj,
+            self.table_equipment,
+            self.dealer_module,
+        ):
+            if tts:
+                widget.hide()
+        self._images_block.setVisible(True if tts else self._images_block.isVisible())
+        self.create_btn.setVisible(not tts)
+        self._login_gen = getattr(self, "_login_gen", 0) + 1
+        self.login_entry.setText("")
+        self.tts_description.clear()
+        if tts:
+            self.login_entry.setPlaceholderText("Waiting for dealer login…")
+            self._watch_dealer_login(self._login_gen)
+
+    def _watch_dealer_login(self, generation: int, tries: int = 0) -> None:
+        if generation != getattr(self, "_login_gen", 0) or not self._tts_mode():
             return
-        name = ""
-        ids: list[str] = []
-        list_ready = False
+        login = ""
         try:
-            name = tts_dealers.gp_name_for(signal_id)
-            list_ready = tts_dealers.saved_today(extension_bridge.desktop_dir())
-            if name and list_ready:
-                ids = tts_dealers.ids_for_name(
-                    name, extension_bridge.desktop_dir() / tts_dealers.XLSX_NAME
-                )
+            login = extension_bridge.dealer_login()
         except Exception:  # noqa: BLE001
-            logger.debug("TTS Game Presenter lookup failed", exc_info=True)
-        if name:
-            self.gp_name_entry.setText(name)
-            self.gp_name_entry.setPlaceholderText("")
-            if ids:
-                self.gp_id_entry.setText(", ".join(ids))
-                self.gp_id_entry.setPlaceholderText("")
-                return
-            if list_ready:
-                self.gp_id_entry.setPlaceholderText("Name not in today's GP list")
-                return
-            self.gp_id_entry.setPlaceholderText("Waiting for today's GP list…")
-            # The GP list retries every 10s until one successful fetch.
-            QTimer.singleShot(400, lambda: self._watch_tts_gp(generation, signal_id, tries + 1))
+            logger.debug("Dealer login lookup failed", exc_info=True)
+        if login:
+            self.login_entry.setText(login)
+            self.login_entry.setPlaceholderText("")
             return
-        if tries >= 50:  # ~20s, same window TFA keeps scraping
-            if not self.gp_name_entry.text().strip():
-                self.gp_name_entry.setPlaceholderText("Game Presenter not found")
-            return
-        QTimer.singleShot(400, lambda: self._watch_tts_gp(generation, signal_id, tries + 1))
+        QTimer.singleShot(400, lambda: self._watch_dealer_login(generation, tries + 1))
 
     def _arm_game_ts_watch(self, generation: int, tries: int = 0) -> None:
         """Poll ~10s for GAT Start Time (by signal gameId), then allow manual entry."""
@@ -1406,6 +1411,8 @@ class TicketDialog(Page):
     # ---------------- create ---------------- #
     def create_ticket(self) -> None:
         logger.info("Button pressed: Create Ticket (Signal)")
+        if self._tts_mode():
+            return
         if self._busy:
             logger.warning("Signal ticket create ignored — already in progress")
             return

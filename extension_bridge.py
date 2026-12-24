@@ -36,9 +36,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from socketserver import ThreadingMixIn
 from typing import Any, Dict, List, Optional, Set, Tuple
-from urllib.parse import parse_qs, urlparse
-
-import tts_dealers
+from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +84,8 @@ _inbox_io_lock = threading.Lock()
 _pending_signal_payloads: List[dict] = []
 _ws_clients: Set[Any] = set()
 _ws_lock = threading.Lock()
+_dealer_login = ""
+_dealer_login_lock = threading.Lock()
 # Offscreen probes /health then opens /ws; keep a short grace so reconnect flaps
 # don't flash the Signals button offline while the socket is mid-handshake.
 _EXTENSION_SEEN_GRACE_S = 12.0
@@ -201,6 +201,22 @@ def broadcast_ws(payload: dict) -> int:
     return sent
 
 
+def remember_dealer_login(login) -> str:
+    """Keep the dealer login from the /info response that includes dealerId."""
+    global _dealer_login
+    cleaned = str(login or "").strip()
+    if not cleaned:
+        return ""
+    with _dealer_login_lock:
+        _dealer_login = cleaned
+    return cleaned
+
+
+def dealer_login() -> str:
+    with _dealer_login_lock:
+        return _dealer_login
+
+
 def open_gat_in_extension(game_id: str, *, retry: bool = False) -> bool:
     """Ask TFA to open GAT in the browser where the extension is running."""
     gid = str(game_id or "").strip()
@@ -225,23 +241,6 @@ def open_gat_in_extension(game_id: str, *, retry: bool = False) -> bool:
 def retry_gat_scrape_and_capture(game_id: str) -> bool:
     """Re-scrape Start Time and re-capture the GAT screenshot for this gameId."""
     return open_gat_in_extension(game_id, retry=True)
-
-
-def request_tts_gp_scrape(signal_id: str, game_id: str = "") -> bool:
-    """Ask TFA to read the Game Presenter name for this signal."""
-    sid = str(signal_id or "").strip()
-    if not sid or not tts_dealers.is_dev():
-        return False
-    sent = broadcast_ws({
-        "type": "scrape_tts_gp",
-        "signalId": sid,
-        "gameId": str(game_id or "").strip(),
-    })
-    if sent:
-        logger.info("Asked TFA to scrape TTS Game Presenter (signal=%s, %s client(s))", sid, sent)
-        return True
-    logger.info("TFA not connected — cannot scrape TTS Game Presenter for signal=%s", sid)
-    return False
 
 
 def request_extension_reload() -> bool:
@@ -860,7 +859,6 @@ class _BridgeHandler(BaseHTTPRequestHandler):
                     "ws": f"ws://{BRIDGE_HOST}:{BRIDGE_PORT}/ws",
                     "clients": n_ws,
                     "windowsUser": windows_user_name(),
-                    "dev": tts_dealers.is_dev(),
                 },
             )
             return
@@ -874,23 +872,9 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             _mark_extension_seen()
             self._send(200, signal_filter_payload())
             return
-        if path == "/tts-gps" and tts_dealers.is_dev():
+        if path == "/dealer-login":
             _mark_extension_seen()
-            saved = tts_dealers.saved_today(desktop_dir())
-            self._send(200, {"ok": True, "saved": saved, "date": tts_dealers.today()})
-            return
-        if path == "/tts-gp" and tts_dealers.is_dev():
-            _mark_extension_seen()
-            query = parse_qs(urlparse(self.path).query)
-            sid = str((query.get("signalId") or [""])[0]).strip()
-            name = tts_dealers.gp_name_for(sid)
-            ids = tts_dealers.ids_for_name(name, desktop_dir() / tts_dealers.XLSX_NAME) if name else []
-            self._send(200, {
-                "ok": True,
-                "name": name,
-                "ids": ids,
-                "listReady": tts_dealers.saved_today(desktop_dir()),
-            })
+            self._send(200, {"ok": True, "login": dealer_login()})
             return
         self._send(404, {"ok": False, "error": "not found"})
 
@@ -1047,25 +1031,13 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             self._send(200, save_signal_filter(data))
             return
 
-        if path == "/tts-dealers" and tts_dealers.is_dev():
+        if path == "/dealer-login":
             _mark_extension_seen()
-            try:
-                written, count = tts_dealers.save_dealers(data.get("body"), desktop_dir())
-            except ValueError as e:
-                self._send(400, {"ok": False, "error": str(e)})
+            login = remember_dealer_login(data.get("login"))
+            if not login:
+                self._send(400, {"ok": False, "error": "missing login"})
                 return
-            self._send(200, {"ok": True, "file": written.name, "count": count})
-            return
-
-        if path == "/tts-gp" and tts_dealers.is_dev():
-            _mark_extension_seen()
-            sid = str(data.get("signalId") or "").strip()
-            name = str(data.get("name") or "").strip()
-            if not sid or not name:
-                self._send(400, {"ok": False, "error": "missing signalId or name"})
-                return
-            tts_dealers.remember_gp_name(sid, name)
-            self._send(200, {"ok": True})
+            self._send(200, {"ok": True, "login": login})
             return
 
         self._send(404, {"ok": False, "error": "not found"})

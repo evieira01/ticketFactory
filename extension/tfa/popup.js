@@ -438,30 +438,3 @@ function syncNow() {
 
 // One sync when the popup opens (periodic sync is in content/background)
 syncNow();
-
-/* ---- Dev only: Helpdesk (TTS) cookies + dealer dump. Hidden unless TF runs from source. ---- */
-const ttsStatus = document.getElementById("tts-status");
-
-function showTtsStatus(status) {
-  const cookiesRead = Boolean(status && status.cookies);
-  let text = cookiesRead ? "✓ TTS cookies read" : "TTS cookies not read: log in to Helpdesk";
-  if (status && status.error) text = `${cookiesRead ? "✓ TTS cookies read · " : "TTS: "}${status.error}`;
-  else if (cookiesRead && status.busy) text += " · dumping dealers…";
-  else if (cookiesRead && status.file) text += ` · ${status.count} dealers in ${status.file}`;
-  ttsStatus.textContent = text;
-  ttsStatus.classList.toggle("read", cookiesRead);
-}
-
-function requestTts(type) {
-  browser.runtime.sendMessage({ type }, (result) => {
-    if (browser.runtime.lastError || !result || !result.ok || !result.dev) return;
-    showTtsStatus(result.status);
-    ttsStatus.hidden = false;
-  });
-}
-
-ttsStatus.addEventListener("click", () => requestTts("ttsDump"));
-browser.storage.onChanged.addListener((changes, area) => {
-  if (area === "session" && changes.ttsStatus) showTtsStatus(changes.ttsStatus.newValue);
-});
-requestTts("ttsCheck");

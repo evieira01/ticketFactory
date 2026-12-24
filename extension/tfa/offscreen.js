@@ -125,15 +125,6 @@ async function connect() {
         void chrome.runtime.lastError;
       });
     }
-    if (msg.type === "scrape_tts_gp" && msg.signalId) {
-      chrome.runtime.sendMessage({
-        type: "ttsScrapeGp",
-        signalId: String(msg.signalId),
-        gameId: String(msg.gameId || ""),
-      }, () => {
-        void chrome.runtime.lastError;
-      });
-    }
     if (msg.type === "reload_extension") {
       chrome.runtime.sendMessage({ type: "reloadExtension" }, () => {
         void chrome.runtime.lastError;

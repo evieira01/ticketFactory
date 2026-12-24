@@ -134,21 +134,6 @@
   }
   .ghost:hover { border-color: var(--warn); color: var(--warn); }
 
-  .tts-status {
-    margin: 8px 14px 0;
-    padding: 0;
-    border: none;
-    background: transparent;
-    font-family: var(--font);
-    font-size: 12px;
-    font-weight: 600;
-    text-align: left;
-    color: var(--muted);
-    cursor: pointer;
-  }
-  .tts-status.read { color: #2ea043; }
-  .tts-status[hidden] { display: none; }
-
   .filter-row {
     padding: 8px 14px 0;
     display: flex;
@@ -348,8 +333,6 @@
     <div class="count-pill" id="status-line">0 signals</div>
     <button class="ghost" id="clear-all" type="button">Clear all</button>
   </div>
-
-  <button class="tts-status" id="tts-status" type="button" title="Click to dump the dealer list again" hidden></button>
 
   <div class="filter-row">
     <div class="filter-toggles">
