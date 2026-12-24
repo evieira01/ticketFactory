@@ -507,7 +507,7 @@ class SettingsPage(Page):
         self.gat_crop_desktop = QCheckBox("Save GAT screenshot to Desktop")
         self.gat_crop_desktop.setChecked(bool(prefs.get("signal_gat_crop_save_desktop", False)))
         self.gat_crop_desktop.setToolTip(
-            "When Ticket mode opens GAT and TFA captures the game cards, also copy that image to Desktop."
+            "When Jira mode opens GAT and TFA captures the game cards, also copy that image to Desktop."
         )
         self.gat_crop_desktop.toggled.connect(self._set_gat_crop_desktop)
         lay.addWidget(self.gat_crop_desktop)

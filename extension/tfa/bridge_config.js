@@ -39,7 +39,7 @@ async function probeBridgeHealth(port) {
 }
 
 /**
- * @returns {Promise<{host: string, port: number, http: string, ws: string, inbox: string}|null>}
+ * @returns {Promise<{host: string, port: number, http: string, ws: string, inbox: string, dev: boolean}|null>}
  */
 async function resolveBridge() {
   const pref = await loadBridgePreference();
@@ -62,6 +62,7 @@ async function resolveBridge() {
       http: `http://127.0.0.1:${port}`,
       ws: `ws://127.0.0.1:${port}/ws`,
       inbox,
+      dev: health.dev === true,
     };
     if (wantInbox) {
       if (normInboxPath(inbox) === wantInbox) return entry;

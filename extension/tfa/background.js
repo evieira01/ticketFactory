@@ -1,6 +1,6 @@
 if (typeof browser === "undefined") var browser = chrome;
 
-importScripts("bridge_config.js");
+importScripts("bridge_config.js", "tts.js");
 
 // HTTP for signal/remove writes. WebSocket lives in offscreen.html (survives SW sleep).
 const OFFSCREEN_URL = "offscreen.html";

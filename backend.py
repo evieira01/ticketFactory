@@ -2295,17 +2295,29 @@ def remember_recent_description(
     _write_description_history_file(sections)
 
 
+SIGNALS_OPEN_MODES = ("TTS", "Jira", "GAT")
+
+
+def normalize_signals_open_mode(mode) -> str:
+    """TTS / Jira / GAT. Legacy 'Ticket' maps to Jira."""
+    cleaned = str(mode or "Jira").strip()
+    if cleaned == "Ticket":
+        cleaned = "Jira"
+    return cleaned if cleaned in SIGNALS_OPEN_MODES else "Jira"
+
+
 def load_signals_preferences():
     """Load Signals display and ticket preferences."""
     data = _read_payout_preferences_raw()
     if "signals_open_mode" not in data:
         # Persist default so Settings / Signals share the same stored value.
-        _write_payout_preferences_merged({"signals_open_mode": "Ticket"})
-        mode = "Ticket"
+        _write_payout_preferences_merged({"signals_open_mode": "Jira"})
+        mode = "Jira"
     else:
-        mode = str(data.get("signals_open_mode") or "Ticket").strip()
-        if mode not in ("GAT", "Ticket"):
-            mode = "Ticket"
+        raw = str(data.get("signals_open_mode") or "Jira").strip()
+        mode = normalize_signals_open_mode(raw)
+        if mode != raw:
+            _write_payout_preferences_merged({"signals_open_mode": mode})
     return {
         "signals_open_mode": mode,
         "signal_ticket_downtime": bool(data.get("signal_ticket_downtime", False)),
@@ -2320,10 +2332,7 @@ def load_signals_preferences():
 
 
 def save_signals_open_mode(mode: str):
-    cleaned = str(mode or "Ticket").strip()
-    if cleaned not in ("GAT", "Ticket"):
-        cleaned = "Ticket"
-    _write_payout_preferences_merged({"signals_open_mode": cleaned})
+    _write_payout_preferences_merged({"signals_open_mode": normalize_signals_open_mode(mode)})
 
 
 def save_hide_custom_signals_preference(enabled: bool):

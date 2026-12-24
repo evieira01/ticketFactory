@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import (
 
 import backend  # noqa: E402
 import extension_bridge  # noqa: E402
+import tts_dealers  # noqa: E402
 
 import issue_types  # noqa: E402
 import theme  # noqa: E402
@@ -148,8 +149,12 @@ class SignalsPage(Page):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 12, 16, 12)
 
-        self.mode = SegmentedButton(["Ticket", "GAT"], prefs.get("signals_open_mode", "Ticket"),
-                                    width=148, height=32)
+        self.mode = SegmentedButton(
+            ["TTS", "Jira", "GAT"],
+            prefs.get("signals_open_mode", "Jira"),
+            width=210,
+            height=32,
+        )
         self.mode.changed.connect(self._mode_changed)
         back = button("Back", self.go_back.emit, width=80, height=32)
         outer.addWidget(make_header("Signals", self.mode, back))
@@ -207,15 +212,15 @@ class SignalsPage(Page):
 
     # ---------------- lifecycle ---------------- #
     def remember_scroll(self) -> None:
-        """Keep the signals list scroll so we can restore it after Ticket / Back."""
+        """Keep the signals list scroll so we can restore it after Jira / Back."""
         self._saved_scroll = self.tree.verticalScrollBar().value()
 
     def on_show(self) -> None:
         super().on_show()
         # Pick up Settings preference changes without restarting.
         prefs = backend.load_signals_preferences()
-        mode = prefs.get("signals_open_mode", "Ticket")
-        if mode in ("GAT", "Ticket") and self.mode.value() != mode:
+        mode = prefs.get("signals_open_mode", "Jira")
+        if mode in backend.SIGNALS_OPEN_MODES and self.mode.value() != mode:
             self.mode.set_value(mode)
             combo = getattr(self, "mode_combo", None)
             if combo is not None:
@@ -324,9 +329,8 @@ class SignalsPage(Page):
 
     # ---------------- list ---------------- #
     def _mode_changed(self, value: str) -> None:
-        mode = (value or "GAT").strip()
-        if mode not in ("GAT", "Ticket"):
-            mode = "Ticket"
+        mode = backend.normalize_signals_open_mode(value)
+        if self.mode.value() != mode:
             self.mode.set_value(mode)
         backend.save_signals_open_mode(mode)
 
@@ -592,13 +596,17 @@ class SignalsPage(Page):
             SosTicketDialog(sig, self).exec()
             return
         game_id = _signal_game_id(sig)
-        if (self.mode.value() or "Ticket") == "Ticket":
-            logger.info("Signals Ticket mode → Signal Ticket (id=%s gameId=%s)",
-                        sig.get("id"), game_id or "(missing)")
+        mode = backend.normalize_signals_open_mode(self.mode.value())
+        if mode in ("Jira", "TTS"):
+            logger.info("Signals %s mode → Signal Ticket (id=%s gameId=%s)",
+                        mode, sig.get("id"), game_id or "(missing)")
             self.open_ticket.emit(sig)
             if game_id:
                 _open_gat(game_id)
+            if mode == "TTS":
+                extension_bridge.request_tts_gp_scrape(str(sig.get("id") or ""), game_id)
             return
+        # GAT: open GAT, scrape, then archive
         if not game_id:
             util.warning(self, "Signal", "This signal has no game ID, so its GAT cannot be opened.")
             return
@@ -945,6 +953,21 @@ class TicketDialog(Page):
         self.name_entry = self._ro_entry()
         lay.addWidget(self.name_entry)
         lay.addSpacing(8)
+        self.gp_block = QWidget()
+        gp_lay = QVBoxLayout(self.gp_block)
+        gp_lay.setContentsMargins(0, 0, 0, 0)
+        gp_lay.setSpacing(2)
+        gp_lay.addWidget(bold("Game Presenter"))
+        self.gp_name_entry = self._ro_entry()
+        self.gp_name_entry.setPlaceholderText("Waiting for Game Presenter…")
+        gp_lay.addWidget(self.gp_name_entry)
+        gp_lay.addSpacing(8)
+        gp_lay.addWidget(bold("Game Presenter ID"))
+        self.gp_id_entry = self._ro_entry()
+        gp_lay.addWidget(self.gp_id_entry)
+        lay.addWidget(self.gp_block)
+        self.gp_block.hide()
+        lay.addSpacing(8)
         lay.addWidget(bold("Game ID"))
         self.game_id_entry = QLineEdit()
         self.game_id_entry.setPlaceholderText("Enter game ID if missing from the signal")
@@ -1166,6 +1189,7 @@ class TicketDialog(Page):
         self.name_entry.setText(table_name)
         self.game_type_entry.setText(game_type)
         game_id = _signal_game_id(sig) if isinstance(sig, dict) else ""
+        self._arm_tts_gp_fields(sig if isinstance(sig, dict) else None)
         self.game_id_entry.setText(game_id)
         self.game_id_entry.setReadOnly(bool(game_id))
         self.game_id_entry.setPlaceholderText(
@@ -1239,6 +1263,56 @@ class TicketDialog(Page):
                 self._apply_issue_types()
                 util.error(self, "Table lookup", f"Could not look up table {table_num}: {exc}")
             run_job(lambda: backend._lookup_table(table_num), complete, failed)
+
+    def _arm_tts_gp_fields(self, sig: dict | None) -> None:
+        """TTS tickets show the scraped Game Presenter and the id from the GP list."""
+        tts = backend.normalize_signals_open_mode(
+            backend.load_signals_preferences().get("signals_open_mode", "Jira")
+        ) == "TTS"
+        self.gp_block.setVisible(tts)
+        self.gp_name_entry.setText("")
+        self.gp_id_entry.setText("")
+        self._tts_gp_gen = getattr(self, "_tts_gp_gen", 0) + 1
+        if not tts or not sig:
+            return
+        self.gp_name_entry.setPlaceholderText("Waiting for Game Presenter…")
+        self.gp_id_entry.setPlaceholderText("")
+        self._watch_tts_gp(self._tts_gp_gen, str(sig.get("id") or ""))
+
+    def _watch_tts_gp(self, generation: int, signal_id: str, tries: int = 0) -> None:
+        if generation != getattr(self, "_tts_gp_gen", 0) or not signal_id:
+            return
+        name = ""
+        ids: list[str] = []
+        list_ready = False
+        try:
+            name = tts_dealers.gp_name_for(signal_id)
+            list_ready = tts_dealers.saved_today(extension_bridge.desktop_dir())
+            if name and list_ready:
+                ids = tts_dealers.ids_for_name(
+                    name, extension_bridge.desktop_dir() / tts_dealers.XLSX_NAME
+                )
+        except Exception:  # noqa: BLE001
+            logger.debug("TTS Game Presenter lookup failed", exc_info=True)
+        if name:
+            self.gp_name_entry.setText(name)
+            self.gp_name_entry.setPlaceholderText("")
+            if ids:
+                self.gp_id_entry.setText(", ".join(ids))
+                self.gp_id_entry.setPlaceholderText("")
+                return
+            if list_ready:
+                self.gp_id_entry.setPlaceholderText("Name not in today's GP list")
+                return
+            self.gp_id_entry.setPlaceholderText("Waiting for today's GP list…")
+            # The GP list retries every 10s until one successful fetch.
+            QTimer.singleShot(400, lambda: self._watch_tts_gp(generation, signal_id, tries + 1))
+            return
+        if tries >= 50:  # ~20s, same window TFA keeps scraping
+            if not self.gp_name_entry.text().strip():
+                self.gp_name_entry.setPlaceholderText("Game Presenter not found")
+            return
+        QTimer.singleShot(400, lambda: self._watch_tts_gp(generation, signal_id, tries + 1))
 
     def _arm_game_ts_watch(self, generation: int, tries: int = 0) -> None:
         """Poll ~10s for GAT Start Time (by signal gameId), then allow manual entry."""

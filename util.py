@@ -1209,7 +1209,6 @@ class IntegritySignalFalse(QWidget):
 
         lay.addWidget(QLabel("Signal affected component(s)"))
         self.integrity = QCheckBox("INTEGRITY signal")
-        self.integrity.setChecked(True)
         self.integrity_2 = QCheckBox("INTEGRITY 2 signal")
         lay.addWidget(self.integrity)
         lay.addWidget(self.integrity_2)
@@ -1225,7 +1224,7 @@ class IntegritySignalFalse(QWidget):
         self.hide()
 
     def reset(self) -> None:
-        self.integrity.setChecked(True)
+        self.integrity.setChecked(False)
         self.integrity_2.setChecked(False)
         self.game_resumed.setChecked(True)
         self.game_settled_bo.setChecked(False)
