@@ -2295,14 +2295,16 @@ def remember_recent_description(
     _write_description_history_file(sections)
 
 
-SIGNALS_OPEN_MODES = ("TTS", "Jira", "GAT")
+SIGNALS_OPEN_MODES = ("Jira", "GAT")
 
 
 def normalize_signals_open_mode(mode) -> str:
-    """TTS / Jira / GAT. Legacy 'Ticket' maps to Jira."""
+    """Jira / GAT. Legacy 'Ticket' maps to Jira. Removed 'TTS' maps to GAT."""
     cleaned = str(mode or "Jira").strip()
     if cleaned == "Ticket":
         cleaned = "Jira"
+    elif cleaned == "TTS":
+        cleaned = "GAT"
     return cleaned if cleaned in SIGNALS_OPEN_MODES else "Jira"
 
 

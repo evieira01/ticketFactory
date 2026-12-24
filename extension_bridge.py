@@ -84,8 +84,6 @@ _inbox_io_lock = threading.Lock()
 _pending_signal_payloads: List[dict] = []
 _ws_clients: Set[Any] = set()
 _ws_lock = threading.Lock()
-_dealer_login = ""
-_dealer_login_lock = threading.Lock()
 # Offscreen probes /health then opens /ws; keep a short grace so reconnect flaps
 # don't flash the Signals button offline while the socket is mid-handshake.
 _EXTENSION_SEEN_GRACE_S = 12.0
@@ -199,22 +197,6 @@ def broadcast_ws(payload: dict) -> int:
                 except OSError:
                     pass
     return sent
-
-
-def remember_dealer_login(login) -> str:
-    """Keep the dealer login from the /info response that includes dealerId."""
-    global _dealer_login
-    cleaned = str(login or "").strip()
-    if not cleaned:
-        return ""
-    with _dealer_login_lock:
-        _dealer_login = cleaned
-    return cleaned
-
-
-def dealer_login() -> str:
-    with _dealer_login_lock:
-        return _dealer_login
 
 
 def open_gat_in_extension(game_id: str, *, retry: bool = False) -> bool:
@@ -872,10 +854,6 @@ class _BridgeHandler(BaseHTTPRequestHandler):
             _mark_extension_seen()
             self._send(200, signal_filter_payload())
             return
-        if path == "/dealer-login":
-            _mark_extension_seen()
-            self._send(200, {"ok": True, "login": dealer_login()})
-            return
         self._send(404, {"ok": False, "error": "not found"})
 
     def _handle_websocket(self) -> None:
@@ -1029,15 +1007,6 @@ class _BridgeHandler(BaseHTTPRequestHandler):
         if path == "/signal-filter":
             _mark_extension_seen()
             self._send(200, save_signal_filter(data))
-            return
-
-        if path == "/dealer-login":
-            _mark_extension_seen()
-            login = remember_dealer_login(data.get("login"))
-            if not login:
-                self._send(400, {"ok": False, "error": "missing login"})
-                return
-            self._send(200, {"ok": True, "login": login})
             return
 
         self._send(404, {"ok": False, "error": "not found"})

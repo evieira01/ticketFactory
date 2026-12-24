@@ -2,25 +2,6 @@ if (typeof browser === "undefined") var browser = chrome;
 
 importScripts("bridge_config.js");
 
-const DEALER_LOGIN_KEY = "dealerLogin";
-
-async function rememberDealerLogin(login) {
-  const cleaned = String(login || "").trim();
-  if (!cleaned) return;
-  await chrome.storage.local.set({ [DEALER_LOGIN_KEY]: cleaned });
-  try {
-    await postBridge("/dealer-login", { login: cleaned });
-  } catch (e) {
-    console.warn("[TFA] dealer login post failed:", String((e && e.message) || e));
-  }
-}
-
-async function repostDealerLogin() {
-  const stored = await chrome.storage.local.get([DEALER_LOGIN_KEY]);
-  const login = String(stored[DEALER_LOGIN_KEY] || "").trim();
-  if (login) await rememberDealerLogin(login);
-}
-
 // HTTP for signal/remove writes. WebSocket lives in offscreen.html (survives SW sleep).
 const OFFSCREEN_URL = "offscreen.html";
 const SIGNAL_KEEP_MS = 3 * 24 * 60 * 60 * 1000;
@@ -895,12 +876,6 @@ browser.storage.local.get(["signals"], (result) => {
 
 browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || !message.type) return;
-  if (message.type === "dealerInfo") {
-    rememberDealerLogin(message.login)
-      .then(() => sendResponse({ ok: true }))
-      .catch((e) => sendResponse({ ok: false, error: String(e) }));
-    return true;
-  }
 
   // Offscreen-only / status chatter — ignore in the service worker
   if (
@@ -1245,4 +1220,3 @@ chrome.runtime.onStartup.addListener(() => {
 refreshEvolutionTabsAfterReload();
 
 void syncNow();
-void repostDealerLogin();

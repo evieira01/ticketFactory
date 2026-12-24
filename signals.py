@@ -21,7 +21,6 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
-    QTextEdit,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -150,9 +149,9 @@ class SignalsPage(Page):
         outer.setContentsMargins(16, 12, 16, 12)
 
         self.mode = SegmentedButton(
-            ["TTS", "Jira", "GAT"],
+            ["Jira", "GAT"],
             prefs.get("signals_open_mode", "Jira"),
-            width=210,
+            width=148,
             height=32,
         )
         self.mode.changed.connect(self._mode_changed)
@@ -597,9 +596,9 @@ class SignalsPage(Page):
             return
         game_id = _signal_game_id(sig)
         mode = backend.normalize_signals_open_mode(self.mode.value())
-        if mode in ("Jira", "TTS"):
-            logger.info("Signals %s mode → Signal Ticket (id=%s gameId=%s)",
-                        mode, sig.get("id"), game_id or "(missing)")
+        if mode == "Jira":
+            logger.info("Signals Jira mode → Signal Ticket (id=%s gameId=%s)",
+                        sig.get("id"), game_id or "(missing)")
             self.open_ticket.emit(sig)
             if game_id:
                 _open_gat(game_id)
@@ -936,10 +935,8 @@ class TicketDialog(Page):
         # ---- read-only info ----
         top = QHBoxLayout()
         col1, col2 = QVBoxLayout(), QVBoxLayout()
-        self.table_number_label = bold("Table number")
-        self.game_type_label = bold("Game Type")
-        col1.addWidget(self.table_number_label)
-        col2.addWidget(self.game_type_label)
+        col1.addWidget(bold("Table number"))
+        col2.addWidget(bold("Game Type"))
         self.table_entry = self._ro_entry()
         self.game_type_entry = self._ro_entry()
         col1.addWidget(self.table_entry)
@@ -971,23 +968,6 @@ class TicketDialog(Page):
         lay.addLayout(ts_row)
         lay.addSpacing(10)
 
-        self.tts_block = QWidget()
-        tts_lay = QVBoxLayout(self.tts_block)
-        tts_lay.setContentsMargins(0, 0, 0, 0)
-        tts_lay.setSpacing(2)
-        tts_lay.addWidget(bold("Login"))
-        self.login_entry = self._ro_entry()
-        self.login_entry.setPlaceholderText("Waiting for dealer login…")
-        tts_lay.addWidget(self.login_entry)
-        tts_lay.addSpacing(8)
-        tts_lay.addWidget(bold("Description"))
-        self.tts_description = QTextEdit()
-        self.tts_description.setPlaceholderText("Description")
-        self.tts_description.setFixedHeight(72)
-        tts_lay.addWidget(self.tts_description)
-        lay.addWidget(self.tts_block)
-        self.tts_block.hide()
-
         # ---- downtime ----
         self._game_ts_watch_gen = 0
         self._gat_crop_attached = ""
@@ -1017,8 +997,7 @@ class TicketDialog(Page):
         self.roulette_sel.hide()
         lay.addWidget(self.roulette_sel, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addSpacing(6)
-        self.issue_label = bold("Issue type")
-        lay.addWidget(self.issue_label)
+        lay.addWidget(bold("Issue type"))
         self.issue_combo = util.NoScrollComboBox()
         self.issue_combo.setFixedWidth(280)
         self.issue_combo.addItems(issue_types.GAME_ISSUE_TYPES)
@@ -1228,7 +1207,6 @@ class TicketDialog(Page):
         self.scalable_bj.reset()
         self.table_equipment.reset()
         self.dealer_module.reset()
-        self._apply_ticket_mode()
         self._sync_common_incident_game_id()
         self.ball_resolution.setCurrentText("Canceled")
         self.undo_cb.setChecked(True)
@@ -1266,58 +1244,6 @@ class TicketDialog(Page):
                 self._apply_issue_types()
                 util.error(self, "Table lookup", f"Could not look up table {table_num}: {exc}")
             run_job(lambda: backend._lookup_table(table_num), complete, failed)
-
-    def _tts_mode(self) -> bool:
-        return backend.normalize_signals_open_mode(
-            backend.load_signals_preferences().get("signals_open_mode", "Jira")
-        ) == "TTS"
-
-    def _apply_ticket_mode(self) -> None:
-        """TTS tickets keep table, game id, time, description, GAT picture and login."""
-        tts = self._tts_mode()
-        self.tts_block.setVisible(tts)
-        self.game_type_label.setVisible(not tts)
-        self.game_type_entry.setVisible(not tts)
-        self.downtime_cb.setVisible(not tts)
-        self.dt_fields.setVisible(not tts)
-        self.roulette_sel.setVisible(False if tts else self.roulette_sel.isVisible())
-        self.issue_label.setVisible(not tts)
-        self.issue_combo.setVisible(not tts)
-        for widget in (
-            self.zones,
-            self.ball_frame,
-            self.undo_cb,
-            self.shaker_frame,
-            self.winning_number,
-            self.integrity_signal,
-            self.scalable_bj,
-            self.table_equipment,
-            self.dealer_module,
-        ):
-            if tts:
-                widget.hide()
-        self._images_block.setVisible(True if tts else self._images_block.isVisible())
-        self.create_btn.setVisible(not tts)
-        self._login_gen = getattr(self, "_login_gen", 0) + 1
-        self.login_entry.setText("")
-        self.tts_description.clear()
-        if tts:
-            self.login_entry.setPlaceholderText("Waiting for dealer login…")
-            self._watch_dealer_login(self._login_gen)
-
-    def _watch_dealer_login(self, generation: int, tries: int = 0) -> None:
-        if generation != getattr(self, "_login_gen", 0) or not self._tts_mode():
-            return
-        login = ""
-        try:
-            login = extension_bridge.dealer_login()
-        except Exception:  # noqa: BLE001
-            logger.debug("Dealer login lookup failed", exc_info=True)
-        if login:
-            self.login_entry.setText(login)
-            self.login_entry.setPlaceholderText("")
-            return
-        QTimer.singleShot(400, lambda: self._watch_dealer_login(generation, tries + 1))
 
     def _arm_game_ts_watch(self, generation: int, tries: int = 0) -> None:
         """Poll ~10s for GAT Start Time (by signal gameId), then allow manual entry."""
@@ -1411,8 +1337,6 @@ class TicketDialog(Page):
     # ---------------- create ---------------- #
     def create_ticket(self) -> None:
         logger.info("Button pressed: Create Ticket (Signal)")
-        if self._tts_mode():
-            return
         if self._busy:
             logger.warning("Signal ticket create ignored — already in progress")
             return

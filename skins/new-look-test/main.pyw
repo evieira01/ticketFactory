@@ -509,7 +509,7 @@ def _restyle_signals(page: SignalsPage, on_apply_payout=None) -> None:
     # Compact "Mode: [GAT▾]" — SegmentedButton stays hidden as source of truth.
     combo = QComboBox()
     combo.setObjectName("modeCombo")
-    combo.addItems(["TTS", "Jira", "GAT"])
+    combo.addItems(["Jira", "GAT"])
     combo.setCurrentText(page.mode.value() or "Jira")
     combo.setFixedHeight(28)
     combo.setFixedWidth(96)

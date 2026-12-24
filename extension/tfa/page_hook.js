@@ -137,61 +137,17 @@
     };
   }
 
-  function requestUrl(input) {
-    if (typeof input === "string") return input;
-    if (input && typeof input.url === "string") return input.url;
-    return "";
-  }
-
-  function isInfoUrl(url) {
-    try {
-      const path = new URL(String(url || ""), location.href).pathname.replace(/\/+$/, "");
-      return path === "/info" || path.endsWith("/info");
-    } catch (e) {
-      return false;
-    }
-  }
-
-  /** Several calls are named info. Keep only the dealer record. */
-  function dealerFromInfo(node, depth) {
-    if (!node || typeof node !== "object" || depth > 3) return null;
-    if (!Array.isArray(node)) {
-      const dealerId = node.dealerId;
-      const login = node.login;
-      if (dealerId != null && String(dealerId).trim() && login != null && String(login).trim()) {
-        return { dealerId: String(dealerId).trim(), login: String(login).trim() };
-      }
-    }
-    const kids = Array.isArray(node) ? node : Object.values(node);
-    for (const kid of kids) {
-      if (kid && typeof kid === "object") {
-        const found = dealerFromInfo(kid, depth + 1);
-        if (found) return found;
-      }
-    }
-    return null;
-  }
-
-  function takeDealerInfo(url, text) {
-    if (!isInfoUrl(url)) return;
-    const dealer = dealerFromInfo(tryParse(text), 0);
-    if (dealer) emit("dealerInfo", dealer);
-  }
-
-  // Profile often arrives over HTTP before / instead of WS.
-  // Dealer login arrives on an /info response that includes dealerId.
+  // Profile often arrives over HTTP before / instead of WS
   if (window.fetch) {
     const nativeFetch = window.fetch.bind(window);
     window.fetch = function (...args) {
-      const url = requestUrl(args[0]);
       return nativeFetch(...args).then((response) => {
         try {
           const clone = response.clone();
           const ct = (clone.headers && clone.headers.get("content-type")) || "";
-          if (ct.includes("json") || ct.includes("text") || isInfoUrl(url) || isInfoUrl(response.url)) {
+          if (ct.includes("json") || ct.includes("text")) {
             clone.text().then((text) => {
               handleMessage(tryParse(text));
-              takeDealerInfo(url || response.url, text);
             }).catch(() => {});
           }
         } catch (e) {
@@ -199,27 +155,6 @@
         }
         return response;
       });
-    };
-  }
-
-  if (window.XMLHttpRequest) {
-    const nativeOpen = XMLHttpRequest.prototype.open;
-    const nativeSend = XMLHttpRequest.prototype.send;
-    XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-      this.__tfaUrl = url;
-      return nativeOpen.call(this, method, url, ...rest);
-    };
-    XMLHttpRequest.prototype.send = function (...args) {
-      this.addEventListener("load", () => {
-        try {
-          const text = typeof this.responseText === "string" ? this.responseText : "";
-          handleMessage(tryParse(text));
-          takeDealerInfo(this.__tfaUrl || this.responseURL, text);
-        } catch (e) {
-          /* ignore */
-        }
-      });
-      return nativeSend.apply(this, args);
     };
   }
 
